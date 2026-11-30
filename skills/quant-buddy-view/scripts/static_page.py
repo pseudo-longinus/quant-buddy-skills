@@ -197,6 +197,8 @@ _PATH = {
     "template":  "/skill/getPageDetail",
     "direct_finalize": "/skill/finalizeDirectPage",
     "new_asset_page": "/skill/newAssetPage",
+    "clone": "/skill/cloneStaticPageToSelf",
+    "clone_job": "/skill/selfStaticPageCloneJobs",
 }
 
 _UPLOAD_TIMEOUT = 120
@@ -5761,6 +5763,8 @@ def _validate_routing_decision(params):
                 "error": "ROUTING_SOURCE_NOT_IN_CANDIDATES",
                 "message": "source_template_id 不属于本次 templates 候选",
                 "source_template_id": source_id,
+                "next_command": "static_page.py clone",
+                "hint": "来源是 interpret 绑定的他人普通活页（不在范式池）：改用 clone 复制成自己的活页，再对副本 update。",
             }
         if reason_code not in _ROUTING_FORK_REASON_CODES:
             return None, {
@@ -8285,6 +8289,7 @@ def cmd_interpret(params):
             "source_public_url": reference["public_url"],
             "binding_file": binding_file,
             "required_sequence": ["templates", "new_page", "fork_prepare"],
+            "fallback_when_source_not_in_candidates": "static_page.py clone",
             "next_command": "static_page.py templates",
             "forbidden_before_fork_decision": ["new_asset_page", "build_dashboard", "upload", "regenerated_page"],
             "instruction": (
@@ -9458,6 +9463,83 @@ def cmd_fork_compose(params):
         "borrowed_module_count": borrowed_count,
         "original_module_count": binding["original_module_count"],
         "borrow_provenance": provenance,
+    }
+
+
+_CLONE_POLL_SECONDS = 240
+_CLONE_POLL_INTERVAL = 3
+
+
+def cmd_clone(params):
+    """Copy the interpret-bound foreign page into the caller's own space, then
+    rebind this task to the copy as a same-page (in_place) update target.
+
+    The copy is made server-side (grants/packages re-registered for the caller,
+    source page untouched). Afterwards ordinary download -> edit -> update applies.
+    """
+    cfg = C.load_config_require_key()
+    endpoint, api_key = C.endpoint_of(cfg), cfg.get("api_key", "")
+    task_id = _routing_task_id(params)
+    if not task_id:
+        return {"code": 1, "error": "CLONE_TASK_REQUIRED", "message": "clone 需要 task_id（先 interpret 绑定来源页）"}
+    cred, _, read_error = _read_routing_credential(task_id)
+    if read_error:
+        return read_error
+    reference = (cred or {}).get("existing_page_reference")
+    if isinstance(reference, dict) and reference.get("cloned_page_id"):
+        return {"code": 0, "operation": "clone", "already_cloned": True, "task_id": task_id,
+                "page_id": reference["cloned_page_id"], "source_page_id": reference.get("cloned_from_page_id"),
+                "next_action": {"command": "download", "params": {"task_id": task_id, "page_id": reference["cloned_page_id"]}}}
+    if not isinstance(reference, dict) or _existing_page_route_mode(reference) != "fork":
+        return {"code": 1, "error": "CLONE_NOT_APPLICABLE", "message": "当前 task 没有需要复制的他人来源页（须先 interpret 且为 fork 路由）", "task_id": task_id}
+    source_id = str(reference.get("source_template_id") or "").strip()
+    if params.get("source_page_id") and str(params["source_page_id"]).strip() != source_id:
+        return {"code": 1, "error": "EXISTING_PAGE_SOURCE_CONFLICT", "message": "clone 来源必须与 interpret 绑定的页面一致。", "task_id": task_id, "expected_source_template_id": source_id}
+    if (cred or {}).get("routing_decision"):
+        return {"code": 1, "error": "CLONE_AFTER_FORK_DECISION", "message": "当前 task 已绑定 fork 决策，不再走 clone。", "task_id": task_id}
+    title = str(params.get("title") or "").strip() or ("副本：" + str(params.get("source_title") or source_id))[:200]
+    key = "qbv-" + hashlib.sha256(f"{task_id}|{source_id}".encode("utf-8")).hexdigest()[:40]
+    body = {"source_page_id": source_id, "title": title, "idempotency_key": key}
+    out = C.http_json("POST", C.api_url(endpoint, _PATH["clone"]), C.headers(api_key), body, timeout=_DEFAULT_TIMEOUT)
+    if not (isinstance(out, dict) and out.get("code") == 0 and isinstance(out.get("data"), dict)):
+        return {"code": 1, "error": str((out or {}).get("error_code") or "CLONE_SUBMIT_FAILED"),
+                "message": str((out or {}).get("message") or "复制任务提交失败"), "task_id": task_id}
+    job = out["data"]
+    deadline = time.time() + _CLONE_POLL_SECONDS
+    while job.get("status") not in ("succeeded", "failed") and time.time() < deadline:
+        time.sleep(_CLONE_POLL_INTERVAL)
+        polled = C.http_json("GET", C.api_url(endpoint, _PATH["clone_job"]) + "/" + str(job.get("job_id")), C.headers(api_key), timeout=_DEFAULT_TIMEOUT)
+        if isinstance(polled, dict) and polled.get("code") == 0 and isinstance(polled.get("data"), dict):
+            job = polled["data"]
+    if job.get("status") == "failed":
+        return {"code": 1, "error": str(job.get("error_code") or "CLONE_FAILED"), "message": str(job.get("error_message") or "复制失败"),
+                "failed_stage": str(job.get("failed_stage") or ""), "task_id": task_id, "recoverable": False}
+    result = job.get("result") if isinstance(job.get("result"), dict) else {}
+    new_id = str(result.get("page_id") or "").strip()
+    if job.get("status") != "succeeded" or not new_id:
+        return {"code": 1, "error": "CLONE_PENDING", "message": "复制仍在进行，请稍后再次运行 clone（幂等，不会重复创建）。",
+                "job_id": job.get("job_id"), "stage": job.get("stage"), "task_id": task_id, "recoverable": True}
+    cred = dict(cred)
+    reference = dict(reference)
+    reference.update({
+        "cloned_from_page_id": source_id, "cloned_page_id": new_id, "clone_job_id": job.get("job_id"),
+        "source_template_id": new_id, "page_id": new_id, "can_update_in_place": True, "access_role": "owner",
+        "public_url": str(result.get("public_url") or ""), "requested_route": "in_place",
+    })
+    cred["existing_page_reference"] = reference
+    for k in ("routing_decision", "decision_revision", "decision_recorded_at", "page_id"):
+        cred.pop(k, None)
+    cred["status"] = "cloned_in_place"
+    binding_file, write_error = _write_routing_credential_record(cred)
+    if write_error:
+        return {"code": 1, "error": "CLONE_BIND_FAILED", "message": "复制成功但路由状态未能持久化；用同一 task 重跑 clone 会复用该副本。",
+                "page_id": new_id, "task_id": task_id, "routing_credential_error": write_error}
+    return {
+        "code": 0, "operation": "clone", "task_id": task_id, "page_id": new_id, "source_page_id": source_id,
+        "public_url": str(result.get("public_url") or ""), "binding_file": binding_file,
+        "next_action": {"command": "download", "params": {"task_id": task_id, "page_id": new_id}},
+        "instruction": ("已复制成你自己的活页（原页未改动）。先 download 副本，再按用户问题修改："
+                        "「照着改」保留内容改局部；「只借样式」保留版式、重写内容并标注版式来源；最后对副本 page_id 执行 update。"),
     }
 
 
@@ -11490,6 +11572,7 @@ _COMMANDS = {
     "intent_profile": cmd_intent_profile,
     "research_templates": cmd_research_templates,
     "template": cmd_template,
+    "clone": cmd_clone,
     "direct_deliver": cmd_direct_deliver,
     "direct_finalize": cmd_direct_finalize,
     "fork_prepare": cmd_fork_prepare,
@@ -11511,7 +11594,7 @@ _TRACE_REQUIRED_COMMANDS = {
     'rollback',
     "prepare_maintenance", "file_prepare", "file_status", "file_confirm_delivery", "file_assess_source",
     "reconcile_delivery",
-    "new_asset_page", "new_page", "update_progress", "publish_final", "publish_verified", "upload", "update", "direct_deliver", "direct_finalize", "fork_validate", "image_upload",
+    "clone", "new_asset_page", "new_page", "update_progress", "publish_final", "publish_verified", "upload", "update", "direct_deliver", "direct_finalize", "fork_validate", "image_upload",
     "templates", "intent_profile", "research_templates", "fork_prepare", "fork_compose", "fork_review_update", "execution_plan", "compose_page", "materialize_snapshot", "recover_snapshot",
 }
 

@@ -5,6 +5,11 @@
 
 ---
 
+## [0.8.32] — 2026-11-30
+
+- 新增 `static_page.py clone` 命令，支持将引用且不在范式推荐池内的他人公开活页通过服务端自助复制到用户本人空间并重绑为原位更新目标（幂等、保留原页不变、由服务端重新注册 Grant/公式包）。
+- `new_page(fork)` 返回 `ROUTING_SOURCE_NOT_IN_CANDIDATES` 及 `interpret` 路由指引中补充 `static_page.py clone` 回退提示，补充 `tests/test_routing_gate.py` 对应回归用例。
+
 ## [0.8.31] — 2026-11-28
 
 - 修复 `_handoff_snapshot_recovery` 在 `unmatched` 计划下未补齐模块升格为 `compose_page` 导致 `HOST_RECOVERY_CANDIDATE_MISSING` 的问题，补充对应回归单测。
