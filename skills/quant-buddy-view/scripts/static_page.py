@@ -3983,6 +3983,22 @@ def _validate_researched_static(params, plan, source_credential_count=0):
     return None
 
 
+def _unmatched_bespoke_exempt(plan, params):
+    """unmatched + flag + same-task QBS evidence + compiled bespoke HTML that passes the
+    direct gate and visibly labels its data as a snapshot. Never applies to other routes."""
+    import unmatched_direct
+    if not unmatched_direct.applies(plan):
+        return False
+    target = (params or {}).get("html_file")
+    try:
+        html = Path(target).read_text(encoding="utf-8") if target else str((params or {}).get("html") or "")
+    except (OSError, UnicodeError):
+        return False
+    if not re.search(r"SNAPSHOT|快照|LIVE", html):
+        return False
+    return unmatched_direct.static_only_exemption(plan, params, html)
+
+
 def _validate_publish_data_evidence(params, *, source_credential_count=0, allow_partial=False,
                                     enforce_live_delivery=False):
     params = params or {}
@@ -3994,6 +4010,7 @@ def _validate_publish_data_evidence(params, *, source_credential_count=0, allow_
     try:
         plan = EP.load(_fork_task_id(params))
         from delivery_requirements import live_delivery_error, live_required
+        unmatched_exempt = mode == "static_content_only" and _unmatched_bespoke_exempt(plan, params)
         if enforce_live_delivery:
             blocked = live_delivery_error(params, plan)
             if blocked:
@@ -4020,7 +4037,7 @@ def _validate_publish_data_evidence(params, *, source_credential_count=0, allow_
                         'task_id':plan['task_id'],'expected_revision':plan['revision'],
                         'revision_reason':'reconcile_publication_research_state'},
                         'instruction':'核对 conflicting_fields 与真实研究证据，补齐需修订的字段；合同变更仍须遵循当前用户要求。取得新计划后按返回命令重新构建，不进入方法页降级。'})
-        if plan and plan.get("target_scope", {}).get("kind") in ("single_asset", "basket", "sector", "index", "market") and mode == "static_content_only" and plan.get("delivery_kind") != "methodology":
+        if plan and not unmatched_exempt and plan.get("target_scope", {}).get("kind") in ("single_asset", "basket", "sector", "index", "market") and mode == "static_content_only" and plan.get("delivery_kind") != "methodology":
             return _evidence_error("PLAN_DATA_EVIDENCE_REQUIRED", "金融研究范围不能声明无行情数据；使用验证收据或明确的部分交付路径")
     except EP.PlanError as exc:
         return exc.as_dict()
@@ -4059,7 +4076,7 @@ def _validate_publish_data_evidence(params, *, source_credential_count=0, allow_
                 "来源页面包含 package/grant 实时凭证，不得声明为 static_content_only",
                 source_credential_count=source_credential_count,
             )
-        if params.get("market_data_required") is not False or str(params.get("asset") or "").strip():
+        if not unmatched_exempt and (params.get("market_data_required") is not False or str(params.get("asset") or "").strip()):
             return _evidence_error("STATIC_CONTENT_ONLY_FORBIDDEN", "资产分析、行情、估值、财务或计算指标页面不得使用 static_content_only")
         if params.get("route_receipt_file") or _receipt_files(params.get("validation_receipt_files")) or _receipt_files(params.get("grant_validation_receipt_files")) or _receipt_files(params.get("handoff_validation_receipt_files")):
             return _evidence_error("STATIC_CONTENT_ONLY_EVIDENCE_CONFLICT", "纯静态模式不得混入实时路由或实时验证收据")
@@ -5092,7 +5109,7 @@ def _write_routing_credential(task_id, recommend_scope, item_count, templates_fu
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
     if not read_error and isinstance(previous, dict):
-        for key in ("existing_page_reference", "routing_decision", "decision_revision", "page_id"):
+        for key in ("existing_page_reference", "routing_decision", "decision_revision", "page_id", "clone_terminal_failure"):
             if key in previous:
                 cred[key] = previous[key]
     _write_routing_credential_record(cred)
@@ -5294,6 +5311,13 @@ def _existing_page_update_error(params):
             and created_page_id == bound_target_page_id
         ):
             return None
+        clone_terminal_failure = (cred or {}).get("clone_terminal_failure")
+        if isinstance(clone_terminal_failure, dict):
+            bound_page_id = str((cred or {}).get("page_id") or "").strip()
+            source_ids = {source_template_id, str(reference.get("page_id") or "").strip()} - {""}
+            if (actual_page_id and actual_page_id not in source_ids
+                    and (not bound_page_id or actual_page_id == bound_page_id)):
+                return None
         return {
             "code": 1,
             "error": "EXISTING_PAGE_FORK_REQUIRED",
@@ -5364,6 +5388,14 @@ def _existing_page_mutation_error(params, *, action):
     if isinstance(decision, dict) and decision.get("mode") == "fork":
         actual_source = str(decision.get("source_template_id") or "").strip()
         if actual_source == expected_source:
+            return None
+    clone_terminal_failure = (cred or {}).get("clone_terminal_failure")
+    if isinstance(clone_terminal_failure, dict):
+        actual_page_id = str(params.get("page_id") or "").strip()
+        source_ids = {expected_source, str(reference.get("page_id") or "").strip()} - {""}
+        bound_page_id = str((cred or {}).get("page_id") or "").strip()
+        if (actual_page_id not in source_ids
+                and (not actual_page_id or not bound_page_id or actual_page_id == bound_page_id)):
             return None
     return {
         "code": 1,
@@ -5726,7 +5758,9 @@ def _validate_routing_decision(params):
             "preserve_page_id": True,
             "required_sequence": ["update"],
         }
-    if existing_reference and mode != "fork":
+    clone_terminal_failure = cred.get("clone_terminal_failure")
+    degraded_independent_new = isinstance(clone_terminal_failure, dict) and mode == "unmatched"
+    if existing_reference and mode != "fork" and not degraded_independent_new:
         return None, {
             "code": 1,
             "error": "EXISTING_PAGE_FORK_REQUIRED",
@@ -6083,7 +6117,9 @@ def cmd_new_asset_page(params):
         or ""
     ).strip()
     import page_continuation as CONT
-    page_route = CONT.route_request({**params, 'task_id': task_id, 'user_query': user_query, 'page_requested': True})
+    # new_asset_page 本身就是独立新建声明：路由核验不得再从 query 抓参考页 URL
+    # （问一问注入的前导会把独立快页劫持成 existing_page，见 1201 事故取证）。
+    page_route = CONT.route_request({**params, 'task_id': task_id, 'user_query': user_query, 'page_requested': True, 'independent_new': True})
     if page_route.get('code') != 0:
         return {'code': 1, 'error': page_route['error'], 'page_route': page_route,
                 'message': '无法核验固定个股快页范围，尚未创建页面；修复本地QBS分类器后重试。'}
@@ -8056,6 +8092,9 @@ def cmd_fork_validate(params):
     from prose_contract import research_claim_errors
     claim_error=research_claim_errors(_html_text(final_html),(plan or {}).get('research_status'))
     if claim_error: return claim_error
+    import unmatched_direct
+    direct_error = unmatched_direct.check(plan, final_html)
+    if direct_error: return direct_error
     params, template_resolution, template_error = _resolve_publish_agent_reply_template(params, html=final_html)
     if template_error:
         return template_error
@@ -9490,6 +9529,15 @@ def cmd_clone(params):
         return {"code": 0, "operation": "clone", "already_cloned": True, "task_id": task_id,
                 "page_id": reference["cloned_page_id"], "source_page_id": reference.get("cloned_from_page_id"),
                 "next_action": {"command": "download", "params": {"task_id": task_id, "page_id": reference["cloned_page_id"]}}}
+    terminal_failure = (cred or {}).get("clone_terminal_failure")
+    if isinstance(terminal_failure, dict):
+        return {"code": 1, "error": str(terminal_failure.get("error_code") or "CLONE_FAILED"),
+                "message": str(terminal_failure.get("error_message") or "复制失败"),
+                "failed_stage": str(terminal_failure.get("failed_stage") or ""), "task_id": task_id,
+                "recoverable": False, "already_terminal": True, "degraded_route": "independent_new",
+                "next_action": {"command": "new_page", "params": {"task_id": task_id, "mode": "unmatched"}},
+                "instruction": ("clone 已终态失败，不再重试 clone，也不改写原参考页；转为独立新建："
+                                "先 templates(recommend=\"all\")，再 new_page(mode=unmatched) 自建页面后正常发布。")}
     if not isinstance(reference, dict) or _existing_page_route_mode(reference) != "fork":
         return {"code": 1, "error": "CLONE_NOT_APPLICABLE", "message": "当前 task 没有需要复制的他人来源页（须先 interpret 且为 fork 路由）", "task_id": task_id}
     source_id = str(reference.get("source_template_id") or "").strip()
@@ -9512,14 +9560,37 @@ def cmd_clone(params):
         if isinstance(polled, dict) and polled.get("code") == 0 and isinstance(polled.get("data"), dict):
             job = polled["data"]
     if job.get("status") == "failed":
-        return {"code": 1, "error": str(job.get("error_code") or "CLONE_FAILED"), "message": str(job.get("error_message") or "复制失败"),
-                "failed_stage": str(job.get("failed_stage") or ""), "task_id": task_id, "recoverable": False}
+        error_code = str(job.get("error_code") or "CLONE_FAILED")
+        error_message = str(job.get("error_message") or "复制失败")
+        failed_stage = str(job.get("failed_stage") or "")
+        failure = {
+            "version": "existing_page_clone_terminal_failure_v1",
+            "error_code": error_code, "error_message": error_message, "failed_stage": failed_stage,
+            "job_id": str(job.get("job_id") or ""),
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        persistence_error = None
+        if isinstance(cred, dict):
+            cred = dict(cred)
+            cred["clone_terminal_failure"] = failure
+            cred["status"] = "clone_terminal_failed"
+            _, persistence_error = _write_routing_credential_record(cred)
+        out = {"code": 1, "error": error_code, "message": error_message, "failed_stage": failed_stage,
+               "task_id": task_id, "recoverable": False, "clone_terminal_failure": failure,
+               "degraded_route": "independent_new",
+               "next_action": {"command": "new_page", "params": {"task_id": task_id, "mode": "unmatched"}},
+               "instruction": ("clone 终态失败（服务端判定不可恢复），不再重试 clone，也不改写原参考页；"
+                               "转为独立新建：先 templates(recommend=\"all\")，再 new_page(mode=unmatched) 自建页面后正常发布。")}
+        if persistence_error:
+            out["clone_terminal_persistence_error"] = persistence_error
+        return out
     result = job.get("result") if isinstance(job.get("result"), dict) else {}
     new_id = str(result.get("page_id") or "").strip()
     if job.get("status") != "succeeded" or not new_id:
         return {"code": 1, "error": "CLONE_PENDING", "message": "复制仍在进行，请稍后再次运行 clone（幂等，不会重复创建）。",
                 "job_id": job.get("job_id"), "stage": job.get("stage"), "task_id": task_id, "recoverable": True}
     cred = dict(cred)
+    cred.pop("clone_terminal_failure", None)
     reference = dict(reference)
     reference.update({
         "cloned_from_page_id": source_id, "cloned_page_id": new_id, "clone_job_id": job.get("job_id"),

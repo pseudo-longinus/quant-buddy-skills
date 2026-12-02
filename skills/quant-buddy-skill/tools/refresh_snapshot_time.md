@@ -46,4 +46,5 @@ python scripts/call.py refreshSnapshotTime '{}'
 
 - `snapshot_time` 是 **12 位整数，格式为 YYYYMMDDHHMM**（如 `202604271345` 表示 2026-04-27 13:45），**不是** Unix 时间戳
 - 本工具会强制获取并覆盖该 session 当天的快照时间
+- 若同一 session 在某全市场分钟快照时刻（如 `10:00`）到点前曾访问过该时刻公式/数据，session 内旧缓存可能在收盘前都不会失效；过点后若仍未拿到当日快照，可调用本工具或新建 session 复核（单/多标的直接查数优先走 `fast_query`）
 - ⛔ 不要向 `runMultiFormulaBatchStream` 传 `refresh_snapshot_time`；该参数已移除

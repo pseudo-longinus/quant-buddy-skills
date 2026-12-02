@@ -34,6 +34,98 @@ def _written_preview(state, task, turn, page):
             'content_kind': 'progress' if write.get('content_kind') == 'progress' else 'candidate'}
 
 
+GENERIC_REPLY_TEMPLATE_REF = 'generic_live_page_delivery_v1'
+# Mirror of the Host reply-error-sanitizer allowlists (reply-error-sanitizer.js):
+# the exemption below must be at least as strict as the Host's own leak check.
+_TEMPLATE_SHAPE_ERROR_CODES = frozenset({'REQUIRED_SECTION_MISSING', 'REQUIRED_MARKER_MISSING'})
+_ALLOWED_UPPER_CODES = frozenset({
+    'PE_TTM', 'PB_MRQ', 'PS_TTM', 'PCF_TTM', 'EV_EBITDA', 'A_SHARE', 'HK_STOCK', 'US_STOCK',
+    'WS_TEST_OK', 'ISO_8601', 'UTC_PLUS_8', 'CSI_300', 'CSI_500', 'CSI_1000', 'SSE_50',
+})
+_ALLOWED_SNAKE_IDENTIFIERS = frozenset({
+    'self_iv', 'self_delta', 'self_gamma', 'self_theta', 'self_vega', 'self_rho',
+    'pe_ttm', 'pe_lyr', 'pb_mrq', 'ps_ttm', 'pcf_ttm', 'ev_ebitda',
+    'roe_ttm', 'roa_ttm', 'eps_ttm', 'bps_mrq', 'dps_ttm',
+    'pct_chg', 'turnover_rate', 'market_cap', 'float_market_cap', 'total_mv', 'circ_mv',
+    'dividend_yield', 'net_profit', 'net_profit_yoy', 'revenue_yoy', 'gross_margin', 'net_margin',
+    'free_cash_flow', 'operating_cash_flow', 'total_revenue',
+    'close', 'open', 'high', 'low', 'volume', 'amount', 'trade_date', 'pre_close', 'adj_close',
+    'vol_ratio', 'net_inflow', 'main_inflow', 'north_inflow', 'limit_up', 'limit_down',
+    'max_drawdown', 'sharpe_ratio', 'annual_return', 'win_rate',
+    'impl_vol', 'hist_vol', 'hv_20', 'hv_60', 'iv_rank', 'iv_percentile',
+    'put_call_ratio', 'strike_price', 'expiry_date', 'days_to_expiry',
+    'ma_5', 'ma_10', 'ma_20', 'ma_60', 'ma_120', 'ma_250', 'ema_12', 'ema_26',
+    'macd_dif', 'macd_dea', 'rsi_6', 'rsi_12', 'rsi_14', 'kdj_k', 'kdj_d', 'kdj_j',
+    'boll_upper', 'boll_mid', 'boll_lower',
+    'a_share', 'hk_stock', 'us_stock', 'csi_300', 'csi_500', 'csi_1000', 'sse_50',
+})
+_STATUS_PAIR_RE = re.compile(r'`?\b(?:published|verified|written|reachable|is_live)\s*=\s*(?:true|false)\b`?', re.I)
+_ERROR_CODE_RE = re.compile(r'\b[A-Z]{2,}(?:_[A-Z0-9]+)*_(?:REQUIRED|MISSING|INVALID|MISMATCH|FAILED|ERROR|FORBIDDEN|BLOCKED|CONFLICT|UNKNOWN|STALE|UNAVAILABLE|DENIED|REJECTED|INCOMPLETE|EXPIRED|EXHAUSTED|NOT_SATISFIED|NOT_FOUND|INTERRUPTED|OVERFLOW)\b')
+_INTERNAL_ASSIGNMENT_RE = re.compile(r'(?<![A-Za-z0-9_])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\s*=\s*[A-Za-z0-9_.-]+\b')
+_BACKTICK_SNAKE_RE = re.compile(r'(?<!`)`([a-zA-Z][a-zA-Z0-9]*(?:_[a-zA-Z0-9]+)+)`(?!`)')
+_URL_TOKEN_RE = re.compile(r'https?://[^\s<>`"\'()\[\]]+', re.I)
+_PAGE_URL_RE = re.compile(r'(?:^|/)page_[A-Za-z0-9_-]+(?:\.html)?/?$', re.I)
+_UNVERIFIED_WORDING_RE = re.compile(r'交付待核验|尚未完成核验|暂不提供本轮结果链接')
+
+
+def _has_foreign_page_link(text, url):
+    host = urlsplit(url).hostname
+    for token in _URL_TOKEN_RE.findall(str(text or '')):
+        token = token.rstrip('.,;!?')
+        if token == url:
+            continue
+        try:
+            parts = urlsplit(token)
+        except ValueError:
+            continue
+        path = parts.path or ''
+        if _PAGE_URL_RE.search(path):
+            return True
+        if parts.hostname == host and path.startswith('/pages/'):
+            return True
+    return False
+
+
+def _has_internal_status_leak(text):
+    masked = _URL_TOKEN_RE.sub(' ', str(text or ''))
+    if _STATUS_PAIR_RE.search(masked) or _UNVERIFIED_WORDING_RE.search(masked):
+        return True
+    for code in _ERROR_CODE_RE.findall(masked):
+        if code not in _ALLOWED_UPPER_CODES:
+            return True
+    for match in _INTERNAL_ASSIGNMENT_RE.finditer(masked):
+        key = match.group(1)
+        if len(key) >= 4 and key.lower() not in _ALLOWED_SNAKE_IDENTIFIERS:
+            return True
+    for match in _BACKTICK_SNAKE_RE.finditer(masked):
+        ident = match.group(1)
+        if len(ident) >= 4 and ident.lower() not in _ALLOWED_SNAKE_IDENTIFIERS:
+            return True
+    return False
+
+
+def _accepts_generic_composed_reply(contract, state, turn, result, reply_text, errors):
+    """answer-first 组合文本豁免：仅当 sealed 泛用模板交付已发布已验收、链接
+    归属当前 turn 的 confirmed 写入、文本仅缺模板章节/标记、含本页公开链接、
+    无外页链接与内部状态泄露时，接受宿主组合文本。任何其他错误码、他页链接
+    或键值对状态泄露都不豁免，维持原拒绝行为。"""
+    text = str(reply_text or '')
+    url = result.get('result_url')
+    if (contract.get('template_ref') != GENERIC_REPLY_TEMPLATE_REF
+            or any(error.get('code') not in _TEMPLATE_SHAPE_ERROR_CODES for error in (errors or []))):
+        return False
+    good = state.get('last_good_version') or {}
+    write = state.get('last_write') or {}
+    if (contract.get('public_url') != good.get('url') or contract.get('public_url') != url
+            or contract.get('page_id') != state.get('page_id')
+            or write.get('status') != 'confirmed' or str(write.get('turn_id') or '') != str(turn)
+            or write.get('remote') != good
+            or not url or url not in text or len(text.strip()) < 200
+            or _has_foreign_page_link(text, url) or _has_internal_status_leak(text)):
+        return False
+    return True
+
+
 def _verify_final_reply(result, task, turn, plan, state, reply_text, finalize_reply):
     """Check the text being delivered, even if a different draft passed earlier.
 
@@ -56,7 +148,8 @@ def _verify_final_reply(result, task, turn, plan, state, reply_text, finalize_re
                 MR.check_binding(contract, task, observe=False, turn_id=turn)
             from validate_agent_reply import validate_reply
             checked = validate_reply(contract, reply_text)
-            if checked.get('valid') is True:
+            if checked.get('valid') is True or _accepts_generic_composed_reply(
+                    contract, state, turn, result, reply_text, checked.get('errors')):
                 return {**result, 'reply_markdown_sha256': hashlib.sha256(reply_text.encode('utf-8')).hexdigest()}
             error = 'FINAL_REPLY_CONTRACT_INVALID'
     except (EP.PlanError, ValueError, TypeError, KeyError, OSError):
@@ -119,6 +212,8 @@ def export(task, turn, reply_text='', *, finalize_reply=False, plan_only=False):
                         projected = {'schema_version': 1, 'task_id': task, 'turn_id': turn, 'status': 'succeeded',
                                 'page_delivery_required': True, 'page_id': page,
                                 'result_url': _url(good['url']), 'version_no': good['version_no']}
+                        if write.get('status') == 'confirmed':
+                            projected['write_outcome'] = 'confirmed'
                         if state.get('live_data_mode'):
                             projected['live_data_mode'] = state['live_data_mode']
                         if state.get('degraded_live_fallback') is True and state.get('live_data_mode') in ('verified_snapshot', 'researched_static'):

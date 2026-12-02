@@ -1,7 +1,7 @@
 # Auto-generated business catalog; do not edit records by hand.
 schema_version: 2
 category: macro_strategy
-record_count: 125
+record_count: 160
 records:
   - {id: "6a1e83c7031ae7c8e9b89731", index_title: "A股中单资金当日流量净占比"}
   - {id: "6a1e83af031ae7c8e9b893fe", index_title: "A股中单资金当日流量净额"}
@@ -35,21 +35,56 @@ records:
   - {id: "65670e1d1c9fd3c9c6a9b82f", index_title: "中证800指数成分股"}
   - {id: "6a753b57c8a907c178f6b1b7", index_title: "中证A500指数成分股"}
   - {id: "6a3e4c440bd77498e4967c74", index_title: "中证红利指数成分股"}
+  - {id: "69ca3e014f760ff70564e016", index_title: "全市场09:31价格"}
+  - {id: "69ca3e014f760ff70564e019", index_title: "全市场09:31成交量"}
+  - {id: "69ca3e014f760ff70564e020", index_title: "全市场09:31成交额"}
+  - {id: "69ca3e014f760ff70564e018", index_title: "全市场09:31最低价"}
+  - {id: "69ca3e014f760ff70564e017", index_title: "全市场09:31最高价"}
   - {id: "69ca3e014f760ff70564e001", index_title: "全市场10:00价格"}
   - {id: "69ca3e014f760ff70564e010", index_title: "全市场10:00成交量"}
   - {id: "69ca3e014f760ff70564e011", index_title: "全市场10:00成交额"}
   - {id: "69ca3e014f760ff70564e003", index_title: "全市场10:00最低价"}
   - {id: "69ca3e014f760ff70564e002", index_title: "全市场10:00最高价"}
+  - {id: "69ca3e014f760ff70564e021", index_title: "全市场10:30价格"}
+  - {id: "69ca3e014f760ff70564e024", index_title: "全市场10:30成交量"}
+  - {id: "69ca3e014f760ff70564e025", index_title: "全市场10:30成交额"}
+  - {id: "69ca3e014f760ff70564e023", index_title: "全市场10:30最低价"}
+  - {id: "69ca3e014f760ff70564e022", index_title: "全市场10:30最高价"}
+  - {id: "69ca3e014f760ff70564e026", index_title: "全市场11:00价格"}
+  - {id: "69ca3e014f760ff70564e029", index_title: "全市场11:00成交量"}
+  - {id: "69ca3e014f760ff70564e030", index_title: "全市场11:00成交额"}
+  - {id: "69ca3e014f760ff70564e028", index_title: "全市场11:00最低价"}
+  - {id: "69ca3e014f760ff70564e027", index_title: "全市场11:00最高价"}
   - {id: "69ca3e014f760ff70564e004", index_title: "全市场11:30价格"}
   - {id: "69ca3e014f760ff70564e012", index_title: "全市场11:30成交量"}
   - {id: "69ca3e014f760ff70564e013", index_title: "全市场11:30成交额"}
   - {id: "69ca3e014f760ff70564e006", index_title: "全市场11:30最低价"}
   - {id: "69ca3e014f760ff70564e005", index_title: "全市场11:30最高价"}
+  - {id: "69ca3e014f760ff70564e031", index_title: "全市场13:01价格"}
+  - {id: "69ca3e014f760ff70564e034", index_title: "全市场13:01成交量"}
+  - {id: "69ca3e014f760ff70564e035", index_title: "全市场13:01成交额"}
+  - {id: "69ca3e014f760ff70564e033", index_title: "全市场13:01最低价"}
+  - {id: "69ca3e014f760ff70564e032", index_title: "全市场13:01最高价"}
+  - {id: "69ca3e014f760ff70564e036", index_title: "全市场13:30价格"}
+  - {id: "69ca3e014f760ff70564e039", index_title: "全市场13:30成交量"}
+  - {id: "69ca3e014f760ff70564e040", index_title: "全市场13:30成交额"}
+  - {id: "69ca3e014f760ff70564e038", index_title: "全市场13:30最低价"}
+  - {id: "69ca3e014f760ff70564e037", index_title: "全市场13:30最高价"}
+  - {id: "69ca3e014f760ff70564e041", index_title: "全市场14:00价格"}
+  - {id: "69ca3e014f760ff70564e044", index_title: "全市场14:00成交量"}
+  - {id: "69ca3e014f760ff70564e045", index_title: "全市场14:00成交额"}
+  - {id: "69ca3e014f760ff70564e043", index_title: "全市场14:00最低价"}
+  - {id: "69ca3e014f760ff70564e042", index_title: "全市场14:00最高价"}
   - {id: "69ca3e014f760ff70564e007", index_title: "全市场14:30价格"}
   - {id: "69ca3e014f760ff70564e014", index_title: "全市场14:30成交量"}
   - {id: "69ca3e014f760ff70564e015", index_title: "全市场14:30成交额"}
   - {id: "69ca3e014f760ff70564e009", index_title: "全市场14:30最低价"}
   - {id: "69ca3e014f760ff70564e008", index_title: "全市场14:30最高价"}
+  - {id: "69ca3e014f760ff70564e046", index_title: "全市场14:50价格"}
+  - {id: "69ca3e014f760ff70564e049", index_title: "全市场14:50成交量"}
+  - {id: "69ca3e014f760ff70564e050", index_title: "全市场14:50成交额"}
+  - {id: "69ca3e014f760ff70564e048", index_title: "全市场14:50最低价"}
+  - {id: "69ca3e014f760ff70564e047", index_title: "全市场14:50最高价"}
   - {id: "69ae209b26fa007702ee253d", index_title: "全市场1分钟开盘价"}
   - {id: "69ae209b26fa007702ee2541", index_title: "全市场1分钟成交量"}
   - {id: "69ae209b26fa007702ee2542", index_title: "全市场1分钟成交额"}

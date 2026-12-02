@@ -1,6 +1,6 @@
 {
   "version": "share-shell-v2",
-  "revision": 5,
+  "revision": 7,
   "required_capabilities": [
     "research_warehouse",
     "brand_warehouse_navigation",
@@ -9,6 +9,7 @@
     "agent_page_refresh",
     "official_header_iframe",
     "web_agent_auto_submit",
-    "public_page_serial_update"
+    "public_page_serial_update",
+    "phone_web_agent_dock"
   ]
 }

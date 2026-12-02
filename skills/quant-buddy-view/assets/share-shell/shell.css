@@ -84,3 +84,12 @@
   .qb-web-agent-sheet-grip{display:block;position:absolute;z-index:3;top:0;left:50%;width:76px;height:20px;transform:translateX(-50%);cursor:ns-resize;touch-action:none;user-select:none}
   .qb-web-agent-sheet-grip:focus-visible{outline:2px solid #80694f;outline-offset:-2px;border-radius:8px}
 }
+.qb-web-agent-modal.qb-web-agent-phone-dock{
+  inset:auto max(8px,env(safe-area-inset-right)) calc(var(--qb-web-agent-dock-offset,0px) + max(8px,env(safe-area-inset-bottom))) max(8px,env(safe-area-inset-left));
+  height:var(--qb-web-agent-dock-height,154px);z-index:79;background:transparent;backdrop-filter:none
+}
+.qb-web-agent-phone-dock .qb-web-agent-sheet{width:100%;height:100%;border:0;border-radius:14px;background:transparent;box-shadow:0 6px 24px rgb(32 23 19 / .19)}
+.qb-web-agent-phone-dock .qb-web-agent-sheet::before,.qb-web-agent-phone-dock .qb-web-agent-sheet-grip{display:none}
+.qb-web-agent-phone-dock .qb-web-agent-sheet>iframe{background:transparent}
+.qb-web-agent-dock-clearance{flex:none;width:100%;pointer-events:none}
+.qb-web-agent-dock-clearance[hidden]{display:none!important}

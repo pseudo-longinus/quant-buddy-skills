@@ -8,7 +8,7 @@
 - `shell.html`：官网页头 iframe Host、轻量 fallback、页尾、投研仓/鉴权/Web Agent iframe 与分享海报弹层结构。
 - `shell.css`：页头 Host/fallback、暗色品牌外壳、弹层和移动端约束；完整可见页头视觉在官网 endpoint 中维护。
 - `poster.js`：固定海报页头/页尾、大二维码、canvas 绘制；默认前端截取页面主体作为预览，失败时再程序化降级，宁缺毋滥。
-- `shell.js`：官网页头 Parent Bridge、刷新、投研仓与鉴权通信、移动端 Web Agent 底部对话框、桌面端 Playground 跳转、页面问题携题自动发送、分享弹层、复制链接、复制图片、下载 PNG 行为。
+- `shell.js`：官网页头 Parent Bridge、刷新、投研仓与鉴权通信、手机 Web Agent 底部浮层及旧版对话框、桌面端 Playground 跳转、页面问题携题自动发送、分享弹层、复制链接、复制图片、下载 PNG 行为。
 
 ## 模板契约
 
@@ -40,11 +40,16 @@ load();
 
 ## 版本与 artifact 契约
 
-- 当前目标为 `share-shell-v2 / revision 5`，必须包含 `research_warehouse`、`brand_warehouse_navigation`、`mobile_web_agent_sheet`、`desktop_playground_navigation`、`agent_page_refresh`、`official_header_iframe`、`web_agent_auto_submit`、`public_page_serial_update` 八项能力。
+- 本源码构建 `share-shell-v2 / revision 7`，在 revision 5 的八项能力上增加 `phone_web_agent_dock`，保留旧 `mobile_web_agent_sheet` 路径。能力清单以 `contract.json` 为准。
 - 编译后的 HTML 注入 `QB_SHARE_SHELL_VERSION` 和 `QB_SHARE_SHELL_REVISION`，供服务端 fail-closed 检测；未识别版本或 revision 不得标记为 verified。
 - `scripts/share_shell_contract.py` 只提取 `QB_SHELL_CSS/HEADER/RESEARCH_WAREHOUSE/FOOTER/MODAL/JS` 六组 Marker，统一换行和区块首尾空白后计算 SHA-256。当前标准 artifact hash 由 canonical managed shell 生成，并必须与后台目标策略一致。
 - `refresh_share_shell:true` 只能替换这六组 Marker；正文、Data Kernel、实时数据脚本和 Card Runtime 必须保持不变。
 - 完整可见页头由官网 `/embed/live-page-header` 托管：纯视觉与排版调整只更新官网 endpoint，不需要逐页刷新。只有 Parent Bridge、`qb-live-page-header-v1` 通信协议或能力契约变化才提升 `contract.json` revision，并同步检测规则、后台目标策略和回归测试。
+
+### 手机问一问部署说明
+
+- 浮层所需的样式和 Parent Bridge 内嵌在独立活页 HTML 中。先部署兼容 `phone-dock-v1` 的官网 `/embed/web-agent` 和识别相应 revision 的检测服务，再发布新外壳。已发布的活页可按需用 `refresh_share_shell:true` 重建外壳来启用；仅部署官网不会变更这些存量 HTML。
+- 管理端的全量迁移目标不是交互开关。若后续提升该目标，须同步发布的能力清单和 canonical artifact hash；不要用此功能的上线替代其他 revision 的迁移计划。
 
 ## 海报策略
 
@@ -82,13 +87,13 @@ load();
 ## 验收
 
 - 页头固定为 `QuantBuddy · 宽宝`，右侧固定 `刷新数据 / 收藏 / 分享 / 问一问`。
-- “问一问”按当前公开页 URL 生成对应 `/playground/<owner path>/<page_id>`：移动端（`max-width: 680px`）在当前页打开 `75dvh` 的 chat-only `/embed/web-agent` 底部对话框，桌面端继续经当前页鉴权 iframe 进入 Playground。
-- Web Agent 回答结束后，可信 `turn-complete` 调用页面 `onRefresh` 刷新实时数据；检测到活页 HTML 更新时，可信 `page-updated` 关闭对话框并重载当前页。
+- “问一问”按当前公开页 URL 生成对应 `/playground/<owner path>/<page_id>`：顶层公开活页中识别为手机时，和 `/embed/web-agent` 协商 `phone-dock-v1`，使用底部非模态输入区；不根据窄视口推断手机。其余设备保留原 `max-width: 680px` 可拖动对话框或鉴权后进入 Playground 的行为。旧官网嵌入页未确认新协议时降级为原对话框。
+- Web Agent 回答结束后，可信 `turn-complete` 调用页面 `onRefresh` 刷新实时数据；手机检测到活页 HTML 更新时由用户主动查看新版，其他设备保留收到可信 `page-updated` 时重载的行为。
 - 收藏和 Web Agent 通信都必须同时校验官网/本地允许 origin、精确 iframe source、channel 与 `page_id`；Web Agent 额外只接受匹配的官方 `page_url`。
 - 投研仓 iframe 五秒未通信时降级为新窗口；静态页不读取 Cookie，也不接收 Token、用户名或文件夹明细。
 - 页面中不再出现旧的“手机扫码查看”二维码块或模板自带刷新按钮。
 - 分享海报可预览、复制链接、复制图片、下载 PNG，二维码尺寸可扫。
-- 移动端 320px 无横向溢出，Web Agent 底部对话框约占 3/4 屏，遮罩、关闭按钮和 Escape 均可关闭。
+- 手机 320px 无横向溢出，底部面板收起时 iframe 不卸载；活页可滚动，输入区随可视视口和键盘调整。只在登录等显式对话框打开时临时扩大 iframe。
 
 ## 公开页两步更新（revision 5）
 

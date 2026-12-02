@@ -94,6 +94,9 @@ python scripts/data_grant.py refresh '{"grant_id":"dg_xxx","rotate_signature":tr
 // fast_query —— A股沪深场内 ETF 份额与折溢价（支持直接注册，份额/净申购 T+1 更新）
 { "assets": ["SH510300"], "query_type": "window", "fields": ["收盘价","ETF基金份额","ETF净申购","ETF折溢价率"], "window_days": 30 }
 
+// fast_query —— 全市场定点分钟快照（10个北京时间时刻 09:31~14:50；覆盖 A股/港股/期货，不含美股；股票历史仅近数月）
+{ "assets": ["600519.SH", "0700.HK"], "query_type": "window", "fields": ["全市场10:00价格","全市场14:30成交额"], "window_days": 20 }
+
 // fast_query —— 固定日期的日频行情/估值快照；单值时可按字段实际更新时间对齐
 { "assets": ["600519.SH"], "query_type": "snapshot", "fields": ["收盘价","PE_TTM","PB"],
   "start_date": 20260917, "end_date": 20260917 }
@@ -220,7 +223,7 @@ kind为 `fast_query_minute_range_multi`，接入现有验证→注册→query→
 - current_trade_day禁止所有日期/回看参数，返回最近已开始交易日，休市不保证有新记录。自动日期模式跨日历域必须拆开。
 - start_minute/end_minute为每日过滤窗口，HH:MM/HHMM（整数或字符串），含边界，null不限、0为00:00；timezone默认Asia/Shanghai，仅过滤分钟，不改变trade_date。美股当地窗口用America/New_York，外盘期货当地窗口用America/Chicago，由服务端处理夏冬令时；外盘默认日期按上游会话日规则，不跳过节假日。
 - 股票正向窗口；反向窗口支持国内期货+Asia/Shanghai（例如21:00～02:30）或境外期货+America/Chicago（例如17:00～02:30）；夜盘依trade_date，不按自然日重分组。
-- with_adjustment默认false，仅附股票split事件，不复权。分钟覆盖先读[覆盖表](../references/minute-data-coverage.md)，新接口不扩大来源覆盖。
+- with_adjustment默认true，仅附股票窗口内除权除息/拆股变动事件（adj_event/split），原始价格不复权（计算公式与口径同 QBS `fast_query_minute_range_multi`）。分钟覆盖先读[覆盖表](../references/minute-data-coverage.md)，新接口不扩大来源覆盖。
 - 注册强制真实试跑，不能validate_data=false。冻结资产/市场与日期规则，rolling/current_trade_day每次取数重算日期；market冻结范围规则，不冻结当天名单。_contract_version由服务端内部保存，客户端不传。
 - 历史窗口和交易中/收盘缓冲期单日分成两份授权。不要反复刷新包含实时数据的历史CSV，不自行裁剪日期绕过服务端检查。
 - 查询只提交grant_id/signature，禁止覆盖资产/日期。refreshDataGrant为重新验证，日常刷新使用queryDataGrant；动态计费归owner，不叠加旧授权固定查询费。

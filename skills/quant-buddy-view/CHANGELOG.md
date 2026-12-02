@@ -5,6 +5,19 @@
 
 ---
 
+## [0.8.34] — 2026-12-02
+
+- 交付出口：已验收泛用模板（`generic_live_page_delivery_v1`）的 answer-first 组合回复不再因缺 4 个固定章节/标记被误判 `FINAL_REPLY_CONTRACT_INVALID`；豁免仅在错误码全部为章节/标记缺失、链接与当前 turn 的 confirmed 写入一致、含本页公开链接且无外页链接与内部键值对泄露时生效，其余仍严格拦截。
+- 无 plan 的 succeeded 投影补充 `write_outcome=confirmed`，供宿主 link-only 判定与“已发布已验收”口径使用。
+
+## [0.8.33] — 2026-12-02
+
+- 修复 `unmatched` 自建实时页发布预检误拦公开 Grant / Formula Package 标识；私密凭据和静态豁免中的运行标识仍被阻断。
+- Compose 安全排版白名单新增 `text-wrap`，其余 CSS 安全约束不变。
+- 独立活页公共外壳 revision 7 新增 `phone_web_agent_dock`：仅手机协商底部非模态「问一问」；不锁活页滚动，原平板、电脑和旧 Agent 嵌入页维持原行为。
+- clone 终态失败记入路由凭据（`clone_terminal_failure`）：clone 重跑幂等回显 `recoverable:false` / `already_terminal` 与降级指引，不再重复提交服务端任务；凭据携带终态标记时放行 `new_page(independent_new)` 降级，源参考页与 page_owned 页仍恒拦。
+- `new_asset_page` 显式声明 `independent_new=true`，路由核验不再从问一问注入的前导参考页 URL 抓取建页目标（1201 劫持事故修复），路由/续跑/建页单测同步覆盖。
+
 ## [0.8.32] — 2026-11-30
 
 - 新增 `static_page.py clone` 命令，支持将引用且不在范式推荐池内的他人公开活页通过服务端自助复制到用户本人空间并重绑为原位更新目标（幂等、保留原页不变、由服务端重新注册 Grant/公式包）。

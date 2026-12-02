@@ -1,11 +1,12 @@
 (function(){
   const VERSION = "share-shell-v2";
-  const REVISION = 5;
+  const REVISION = 7;
   const OFFICIAL_ORIGIN = "https://www.quantbuddy.cn";
   const PAGES_ORIGIN = "https://pages.quantbuddy.cn";
   const WAREHOUSE_CHANNEL = "qb-research-warehouse-v1";
   const AUTH_CHANNEL = "qb-auth-continue-v1";
   const WEB_AGENT_CHANNEL = "qb-web-agent-v1";
+  const WEB_AGENT_PHONE_DOCK = "phone-dock-v1";
   const HEADER_CHANNEL = "qb-live-page-header-v1";
   const HEADER_PROTOCOL_VERSION = 1;
   const HEADER_READY_TIMEOUT_MS = 4000;
@@ -30,6 +31,14 @@
   let pendingWebAgentAsk=null;
   let webAgentAskSequence=0;
   let webAgentSheetDrag=null;
+  let webAgentOpen=false;
+  let webAgentPhoneDock=false;
+  let webAgentDockCapable=null;
+  let webAgentDockHeight=154;
+  let webAgentDockHasDialog=false;
+  let webAgentDockAvailable=0;
+  let webAgentDockSpacer=null;
+  let webAgentPreviousOverflow=null;
   let headerReady=false;
   let headerReadyTimer=0;
   let favoriteState=false;
@@ -584,6 +593,10 @@
   function postWebAgentHello(){
     const frame=webAgentFrame(), message=buildWebAgentHello(pageContext);
     if(!frame || !frame.contentWindow || !message) return false;
+    if(webAgentPhoneDock && webAgentDockCapable!==false){
+      message.layout=WEB_AGENT_PHONE_DOCK;
+      message.max_height=webAgentDockAvailable || 320;
+    }
     frame.contentWindow.postMessage(message,serviceOrigin());
     return true;
   }
@@ -618,6 +631,52 @@
       if(window.matchMedia) return window.matchMedia("(max-width: 680px)").matches;
       return typeof window.innerWidth==="number" && window.innerWidth<=680;
     }catch(e){ return false; }
+  }
+  function isStandalonePhoneAsk(){
+    if(window.parent!==window || isWebAgentPreviewContext()) return false;
+    const ua=navigator.userAgent || "";
+    if(/\b(?:iPad|Tablet|Kindle)\b|\bSilk\//i.test(ua)) return false;
+    if(/\b(?:iPhone|iPod|Windows Phone)\b/i.test(ua)) return true;
+    if(/\b(?:Macintosh|Windows NT|CrOS)\b/i.test(ua)) return false;
+    return /\bAndroid\b/i.test(ua) && (/\bMobile\b/i.test(ua) || navigator.userAgentData?.mobile===true);
+  }
+  function syncWebAgentDock(sendViewport){
+    const modal=$("webAgentModal");
+    if(!modal || !webAgentOpen || !webAgentPhoneDock || webAgentDockCapable===false) return;
+    const viewport=window.visualViewport, layoutHeight=window.innerHeight;
+    const visibleHeight=viewport?.height || layoutHeight;
+    const offset=Math.max(0,layoutHeight-(viewport?.offsetTop || 0)-visibleHeight);
+    const available=Math.min(4096,Math.max(80,Math.floor(visibleHeight-24)));
+    const changed=available!==webAgentDockAvailable;
+    webAgentDockAvailable=available;
+    modal.style.setProperty("--qb-web-agent-dock-offset",offset+"px");
+    modal.style.setProperty("--qb-web-agent-dock-height",(webAgentDockHasDialog ? available : Math.min(available,webAgentDockHeight))+"px");
+    if(!webAgentDockSpacer){
+      webAgentDockSpacer=document.createElement("div");
+      webAgentDockSpacer.className="qb-web-agent-dock-clearance";
+      webAgentDockSpacer.setAttribute("aria-hidden","true");
+      document.body.appendChild(webAgentDockSpacer);
+    }
+    webAgentDockSpacer.hidden=false;
+    webAgentDockSpacer.style.height=(Math.min(available,webAgentDockHeight)+12)+"px";
+    if(sendViewport && changed) postWebAgentHello();
+  }
+  function renderWebAgentShell(modal){
+    if(webAgentPhoneDock && webAgentDockCapable!==false){
+      modal.classList.add("qb-web-agent-phone-dock");
+      modal.setAttribute("role","region");
+      modal.removeAttribute("aria-modal");
+      syncWebAgentDock(false);
+      return;
+    }
+    if(webAgentPhoneDock){
+      modal.classList.remove("qb-web-agent-phone-dock");
+      modal.setAttribute("role","dialog");
+      modal.setAttribute("aria-modal","true");
+      if(webAgentDockSpacer) webAgentDockSpacer.hidden=true;
+    }
+    if(webAgentPreviousOverflow===null) webAgentPreviousOverflow=document.documentElement.style.overflow || "";
+    document.documentElement.style.overflow="hidden";
   }
   function bindWebAgentSheetGrip(modal){
     const grip=$("webAgentSheetGrip");
@@ -654,13 +713,15 @@
     if(event && typeof event.preventDefault==="function") event.preventDefault();
     const modal=$("webAgentModal");
     if(!modal || !pageContext) return false;
-    pendingWebAgentTrigger=event && event.currentTarget ? event.currentTarget : null;
+    webAgentOpen=true;
+    webAgentPhoneDock=isStandalonePhoneAsk();
+    pendingWebAgentTrigger=event && event.currentTarget ? event.currentTarget : webAgentPhoneDock ? headerFrame() : null;
+    renderWebAgentShell(modal);
     ensureWebAgentFrame();
     if(webAgentReady) postWebAgentHello();
     else scheduleWebAgentHelloRetries();
     modal.classList.add("open");
     modal.setAttribute("aria-hidden","false");
-    document.documentElement.style.overflow="hidden";
     return true;
   }
   function askWebAgent(question,event){
@@ -674,6 +735,7 @@
   function closeWebAgent(restoreFocus){
     stopWebAgentHelloRetries();
     webAgentSheetDrag=null;
+    webAgentOpen=false;
     const grip=$("webAgentSheetGrip");
     if(grip){
       grip.parentElement.style.removeProperty("--qb-web-agent-sheet-height");
@@ -684,8 +746,14 @@
       modal.classList.remove("open");
       modal.setAttribute("aria-hidden","true");
     }
-    document.documentElement.style.overflow="";
-    if(restoreFocus!==false && pendingWebAgentTrigger && typeof pendingWebAgentTrigger.focus==="function") pendingWebAgentTrigger.focus();
+    if(webAgentDockSpacer) webAgentDockSpacer.hidden=true;
+    if(webAgentPreviousOverflow!==null){
+      document.documentElement.style.overflow=webAgentPreviousOverflow;
+      webAgentPreviousOverflow=null;
+    }
+    if(restoreFocus!==false && pendingWebAgentTrigger && typeof pendingWebAgentTrigger.focus==="function"){
+      pendingWebAgentTrigger.focus(webAgentPhoneDock && webAgentDockCapable!==false ? {preventScroll:true} : undefined);
+    }
     pendingWebAgentTrigger=null;
     pendingWebAgentAsk=null;
   }
@@ -710,7 +778,24 @@
     const frame=webAgentFrame();
     if(!isTrustedWebAgentMessage(event,frame,pageContext)) return;
     const data=event.data;
-    if(data.type==="ready"){ webAgentReady=true; stopWebAgentHelloRetries(); postPendingWebAgentAsk(); return; }
+    if(data.type==="ready"){
+      webAgentReady=true;
+      stopWebAgentHelloRetries();
+      if(webAgentPhoneDock){
+        webAgentDockCapable=data.layout===WEB_AGENT_PHONE_DOCK;
+        const modal=$("webAgentModal");
+        if(webAgentOpen && modal) renderWebAgentShell(modal);
+      }
+      postPendingWebAgentAsk();
+      return;
+    }
+    if(data.type==="phone-dock-size" && webAgentPhoneDock && webAgentDockCapable!==false
+        && Number.isInteger(data.height) && data.height>0 && data.height<=4096){
+      webAgentDockHeight=data.height;
+      webAgentDockHasDialog=data.modal===true;
+      syncWebAgentDock(false);
+      return;
+    }
     if(data.type==="ask-accepted" && pendingWebAgentAsk && data.request_id===pendingWebAgentAsk.requestId){
       const requestId=pendingWebAgentAsk.requestId;
       pendingWebAgentAsk=null;
@@ -722,6 +807,10 @@
     if(data.type==="page-updated") reloadAfterAgentUpdate();
   }
   function openAsk(event){
+    if(isStandalonePhoneAsk()){
+      if(webAgentOpen && webAgentDockCapable!==false){ closeWebAgent(true); return true; }
+      return openWebAgent(event);
+    }
     if(isMobileAsk()) return openWebAgent(event);
     return openAuthenticatedTarget(event,pageContext ? pageContext.playgroundUrl : OFFICIAL_ORIGIN+"/playground");
   }
@@ -817,6 +906,10 @@
     if(!document.documentElement.dataset.qbShareEsc){
       document.addEventListener("keydown",e=>{ if(e.key==="Escape"){ closeSharePoster(); closeWarehouse(); closeAuthContinue(true); closeWebAgent(true); } });
       window.addEventListener("message",e=>{ onHeaderMessage(e); onWarehouseMessage(e); onAuthMessage(e); onWebAgentMessage(e); });
+      const resizeDock=()=>syncWebAgentDock(true);
+      window.addEventListener("resize",resizeDock);
+      window.visualViewport?.addEventListener("resize",resizeDock);
+      window.visualViewport?.addEventListener("scroll",resizeDock);
       document.documentElement.dataset.qbShareEsc="1";
     }
   }

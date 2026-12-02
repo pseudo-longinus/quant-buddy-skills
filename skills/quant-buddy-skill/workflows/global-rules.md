@@ -329,6 +329,7 @@ B 级证据中附带的任何数值（如 description 里的 last_value）不得
   - 数组长度可短于 `formulas`，缺失位置默认 `true`；只接受布尔 `false`，`null` / 字符串 `"false"` 不生效
 - 禁止省略 `begin_date` 和 `include_description`
 - 禁止传 `refresh_snapshot_time`；需要强制刷新分钟数据截止时间时，先调用独立 `refreshSnapshotTime` 工具
+- **全市场分钟快照（`全市场{09:31..14:50}{价格|最高价|最低价|成交量|成交额}`）**：单/多标的查数优先走 `fast_query`（`SnapshotResolver` 按 `snapshot_time` 版本化缓存）；若因全市场横截面筛选走公式/`readData`，**严禁在目标时刻未到前于同一 session 内提前查询**（到点前访问会写入 session 缓存且收盘前可能不失效，过点后缺当日数据需调 `refreshSnapshotTime` 或新建 session 复核），且 `09:31`/`13:01` 必须核对返回日期、股票历史仅近数月、不含美股、期货含昨夜盘
 
 ### readData
 - 各场景的 readData 模式选择**以对应 leaf workflow 为准**（quick-snapshot / quick-window / quick-report-period 各有明确规定）

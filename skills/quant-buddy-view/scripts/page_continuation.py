@@ -42,7 +42,8 @@ def route_request(params):
     requested = params.get('page_requested') is True or bool(params.get('page_workflow')) or bool(reference)
     payload = {'user_query': params.get('user_query', ''), 'page_requested': requested,
                'page_reference': reference,
-               'persistence_confirmed': params.get('persistence_confirmed') is True}
+               'persistence_confirmed': params.get('persistence_confirmed') is True,
+               'independent_new': params.get('independent_new') is True}
     route = _classify(payload)
     # An explicit opt-out also wins over an unreadable old plan.
     if route.get('route') == 'none' and 'static_image_only' in route.get('route_reason', []):

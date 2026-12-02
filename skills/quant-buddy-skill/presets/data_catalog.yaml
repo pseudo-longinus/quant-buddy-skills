@@ -376,6 +376,43 @@ etf:
     intention_alias: 折溢价率,ETF溢价率,溢价率
     description: "A股沪深场内 ETF 折溢价率（%），公式 (不复权收盘价 / IOPV - 1) * 100；已是百分比数值（如 1.23 表示 1.23%，不得再乘 100），正值=溢价，负值=折价；IOPV 缺失或为 0 时为空"
 
+# ── 全市场分钟快照（数值，二维矩阵，10 时刻 × 5 类字段）────────
+# ⚠️ 覆盖 A 股 / 港股 / 期货（期货含昨日夜盘），不含美股；股票历史仅近数月；
+#    10 个北京时间时刻：09:31 / 10:00 / 10:30 / 11:00 / 11:30 / 13:01 / 13:30 / 14:00 / 14:30 / 14:50
+#    到点阶跃更新；单/多标的查数优先走 fast_query（SnapshotResolver 版本缓存），
+#    公式链路慎用 session 内到点前提前查询（可能收盘前不失效）。
+minute_snapshot:
+  - index_title: 全市场09:31价格
+    dimension: two
+    is_bool: false
+    description: "北京时间 09:31 定点快照价格（该时刻及之前最后一根已入库分钟 K 线收盘价），覆盖 A股/港股/期货，不含美股；股票历史仅近数月。查 10:00/10:30/11:00/11:30/13:01/13:30/14:00/14:30/14:50 将时间替换即可（完整 50 条见 index_info_catalog/macro_strategy.yaml）"
+
+  - index_title: 全市场10:00价格
+    dimension: two
+    is_bool: false
+    description: "北京时间 10:00 定点快照价格，覆盖 A股/港股/期货，不含美股；股票历史仅近数月"
+
+  - index_title: 全市场11:30价格
+    dimension: two
+    is_bool: false
+    description: "北京时间 11:30 午盘定点快照价格，覆盖 A股/港股/期货，不含美股；股票历史仅近数月"
+
+  - index_title: 全市场14:30价格
+    dimension: two
+    is_bool: false
+    description: "北京时间 14:30 定点快照价格，覆盖 A股/港股/期货，不含美股；股票历史仅近数月"
+
+  - index_title: 全市场14:50价格
+    dimension: two
+    is_bool: false
+    description: "北京时间 14:50 尾盘定点快照价格，覆盖 A股/港股/期货，不含美股；股票历史仅近数月"
+
+  - index_title: 全市场14:50成交额
+    dimension: two
+    is_bool: false
+    unit: 元
+    description: "当日交易时段起点至北京时间 14:50 的累计成交额（元；期货含昨日夜盘），覆盖 A股/港股/期货，不含美股"
+
 # ── 常见派生指标（需用公式自行计算，非平台内置）─────
 # 以下指标不是平台数据集，而是由上述基础数据用公式组合得到。
 # 直接用 confirmDataMulti 搜索这些名词会失败。

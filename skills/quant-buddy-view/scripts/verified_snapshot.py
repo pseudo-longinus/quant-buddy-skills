@@ -97,6 +97,15 @@ def materialize_registered(params):
             if not proof.get('snapshot_receipt_file') and proof.get('tool_name') == 'validate_package_set':
                 import formula_snapshot
                 return formula_snapshot.materialize(task, params['validation_receipt_file'], proof)
+            if not proof.get('snapshot_receipt_file') and proof.get('data_id'):
+                import formula_snapshot
+                if formula_snapshot.direct_bridge_enabled():
+                    try:
+                        return formula_snapshot.materialize_direct(task, params['validation_receipt_file'], proof)
+                    except EP.PlanError as direct_exc:
+                        # Direct read is best-effort: fall through to the original bridge guidance.
+                        if direct_exc.code in ('SNAPSHOT_VALIDATION_REQUIRED',):
+                            raise
             if not proof.get('snapshot_receipt_file'):
                 return {
                     'code': 1,

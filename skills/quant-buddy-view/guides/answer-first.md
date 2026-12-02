@@ -27,7 +27,7 @@ WebAgent 宿主明确金融问题统一交付“问答＋活页”时，一次�
 - 仅上述完整个股画像快页在完整业务回复后调用 `new_asset_page`；其他请求继续各自页面路由，不能用页面生成后的草稿冒充提前首答。快指减少模板、重复查询和布局等待，不是减少分析内容；按 bridge 返回的 `after_business_answer.tool/params` 执行，只有工具为 `static_page.py new_asset_page` 才调用快页。模板/Compose 与部分研究页也会返回续执行指引，不能将其当成快页参数。完整首答已通过非终止消息实际发出后，快页使用 `reply_mode:"page_followup"`，工具生成的短草稿补页面说明和链接，不重复六章。该参数只选呈现方式，不证明首答送达；必须用真实消息时间线验证。宿主不支持中途可见首答时继续建页并用默认 `full_answer`，不可只交链接或等待最终回复后自动续跑。无论哪种模式，仍须通过同一公开验收和实际回复校验，禁止自行删改草稿。
 - 多资产：同一参数文件使用 `assets:[...]`，不能把多个资产或行业集合塞进单个 asset。
 - 行业全截面挑模板时，先检查候选是否支持多行业排名。个股模板只借布局时选择 `compose`，不选 `inherit/inherit_augment` 后才改路；无合适范式则按真实能力缺口选择 `unmatched`。`INDUSTRY_UNIVERSE_TEMPLATE_MISMATCH` 在建页前返回，修正路由后仍需遵守原有授权、数据绑定与发布门禁。
-- 申万一级行业全截面不是一只资产。不要向 `resolve_asset_data` 传“申万一级行业指数”。通过 bridge 的 `runMultiFormulaBatchStream` 执行 `行业近N日涨跌幅=成分平均汇总(涨跌幅("全市场每日收盘价",N),"申万资产所属指数")`，用 `readData` 的 `last_column_full` 验证全部行业，再按原值排序给前后榜。当前盘中截面使用 `use_minute_data:true`，N=1 表示日涨跌幅，不是最近一分钟收益。历史区间保持日频。说明成分股算术平均口径，不称为行业指数涨幅。
+- 申万一级行业全截面不是一只资产。不要向 `resolve_asset_data` 传“申万一级行业指数”。若需全行业**成分股等权平均**涨跌幅排名，通过 bridge 的 `runMultiFormulaBatchStream` 执行 `行业近N日涨跌幅=成分平均汇总(涨跌幅("全市场每日收盘价",N),"申万资产所属指数")`，用 `readData` 的 `last_column_full` 验证全部行业，再按原值排序给前后榜（当前盘中截面使用 `use_minute_data:true`，N=1 表示日涨跌幅，历史区间保持日频，并说明成分股算术平均口径）。若需**申万指数（`.SI`）自身**的盘中行情/涨跌幅，`.SI` 指数已纳入 `全市场每日收盘价（分钟刷新）` 及 `cn_index_minute_data`，可按需直查并注明指数自身口径。
 - 公式 bridge 调用沿用同一 task_id，参数通过 UTF-8 JSON 文件；具体调用名与 QBS 相同：`python scripts/qbs_bridge.py runMultiFormulaBatchStream @params.json`、`python scripts/qbs_bridge.py readData @read.json`。不先为找数据而调用模板。
 
 完整业务答案要和后续页面工具调用位于同一持续执行流程。宿主只能记录最终消息时，首答提前可见列为未验证，不靠文本自述计为通过。使用工具返回的绝对文件路径，不猜下载产物文件名；一个结构化 CLI 错误后查对应工具合同修正，不连续猜参数消耗轮数。

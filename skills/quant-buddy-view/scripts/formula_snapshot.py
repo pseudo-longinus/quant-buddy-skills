@@ -1,5 +1,7 @@
 """Materialize only output IDs bound by successful QBS package validation."""
+import hashlib
 import json
+import os
 import subprocess
 import sys
 from datetime import date
@@ -72,3 +74,78 @@ def materialize(task, proof_file, proof):
     EP.atomic_json(cache, saved)
     return {'code': 0, **saved, 'data_mode': 'snapshot', 'reused_validation_result': False,
             'message': '从已验证公式产出读取并冻结；未注册新包、未重算公式，不会自动更新'}
+
+
+_DATA_BODY_KEYS = ('range_data', 'last_value', 'last_day_stats', 'last_column_full', 'last_valid_per_asset')
+
+
+def _has_body(entry):
+    return any(isinstance(entry.get(k), (dict, list)) and entry.get(k) for k in _DATA_BODY_KEYS)
+
+
+def _truncated(entry):
+    body = entry.get('range_data') or entry.get('last_column_full')
+    return isinstance(body, dict) and body.get('is_truncated') is True
+
+
+def direct_bridge_enabled():
+    """Feature flag QBV_QBS_DIRECT_READ_BRIDGE (default on); set 0/false/off to roll back."""
+    return os.environ.get('QBV_QBS_DIRECT_READ_BRIDGE', '1').strip().lower() not in ('0', 'false', 'off', 'no')
+
+
+def materialize_direct(task, proof_file, proof, reader=None):
+    """Freeze a same-task QBS formula/backtest readData result as a SNAPSHOT.
+
+    Admission: the receipt is task-bound, successful, completed and names the data_id
+    QBS produced. The data is re-read through readData (never taken from model text),
+    must be non-empty and id-matched, and is always labelled SNAPSHOT (no auto update).
+    """
+    import verified_snapshot as VS
+    import build_dashboard as BD
+    if not isinstance(proof, dict) or proof.get('task_id') != task or proof.get('success') is not True             or proof.get('status') != 'completed':
+        raise EP.PlanError('SNAPSHOT_VALIDATION_REQUIRED', '需要当前任务已完成的QBS验证收据')
+    data_id = str(proof.get('data_id') or '').strip()
+    if not data_id:
+        raise EP.PlanError('SNAPSHOT_READ_SOURCES_REQUIRED', 'QBS收据缺少data_id，无法直读')
+    raw = Path(proof_file).read_bytes()
+    receipt_sha = hashlib.sha256(raw).hexdigest()
+    cache = C.task_temp_path(task, 'verified-snapshots/direct-' + receipt_sha + '.json')
+    if cache.exists():
+        saved = json.loads(cache.read_text(encoding='utf-8'))
+        VS.load(task, saved['snapshot_receipt_file'], saved['snapshot_receipt_sha256'])
+        return {'code': 0, **saved, 'data_mode': 'snapshot', 'snapshot_label': 'SNAPSHOT', 'reused_validation_result': True}
+    query = C.current_trace_context().get('user_query') or '直读已验证QBS公式/回测快照'
+    # Backtest NAV is a 1-D time series: read the continuous range first; a 2-D cross-section
+    # (or a series the backend answers only as a section) falls back to last_column_full.
+    attempts = []
+    start = proof.get('begin_date') or proof.get('start_date')
+    lookback = {} if start else {'lookback_days': 3660}
+    range_params = RDE.read_data_params('range_data', lookback, today=date.today())
+    if start:
+        range_params['start_date'] = int(start)
+    attempts.append(('range_data', range_params))
+    attempts.append(('last_column_full', RDE.read_data_params('last_column_full', None, today=date.today())))
+    reader = reader or read_qbs
+    matching, used_mode = [], ''
+    for mode, params in attempts:
+        params = dict(params, task_id=task, ids=[data_id], user_query=query)
+        try:
+            response = reader(task, params)
+        except EP.PlanError:
+            continue
+        entries = RDE.extract_read_data_items(response)
+        found = [e for e in entries if str(e.get('id') or e.get('data_id') or e.get('indexinfo_id') or '') == data_id]
+        if len(found) == 1 and not found[0].get('error') and BD._inspect_output_data(found[0]) is None                 and _has_body(found[0]) and not _truncated(found[0]):
+            matching, used_mode = found, mode
+            break
+    if not matching:
+        # An id-only, empty, truncated or id-mismatched record is never frozen as a "snapshot".
+        raise EP.PlanError('SNAPSHOT_READ_DATA_INVALID', 'QBS直读结果为空、被截断或ID不匹配', data_id=data_id)
+    contract = {'schema_version': 'qbs_direct_read_snapshot_v1', 'data_id': data_id,
+                'receipt_sha256': receipt_sha, 'formula': str(proof.get('formula') or '')[:2000],
+                'read_mode': used_mode,
+                'reads': [{'output': 'qbs_readdata', 'read_mode': used_mode}]}
+    saved = VS.capture(task, contract, {'code': 0, 'outputs': {'qbs_readdata': {'data': matching[0]}}}, resource='package')
+    EP.atomic_json(cache, saved)
+    return {'code': 0, **saved, 'data_mode': 'snapshot', 'snapshot_label': 'SNAPSHOT', 'reused_validation_result': False,
+            'message': '已从同任务QBS验证产出直读并冻结为SNAPSHOT；不会自动更新，页面须标明数据时点'}

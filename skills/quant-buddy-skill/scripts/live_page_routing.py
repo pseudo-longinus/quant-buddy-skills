@@ -357,6 +357,7 @@ def route_live_page(
     page_reference: Any = None,
     persistence_confirmed: bool = False,
     page_requested: bool = False,
+    independent_new: bool = False,
 ) -> Dict[str, Any]:
     """Return a deterministic QBS-side routing decision.
 
@@ -366,6 +367,8 @@ def route_live_page(
     query = _compact_text(user_query)
     if type(page_requested) is not bool:
         raise LivePageRoutingError('INVALID_PAGE_INTENT', 'page_requested 必须是 boolean，来自真实建页意图')
+    if type(independent_new) is not bool:
+        raise LivePageRoutingError('INVALID_INDEPENDENT_NEW', 'independent_new 必须是 boolean，来自独立新建声明')
     # WebAgent calls this router for finance tasks. Its delivery policy is a
     # page request even for one-field questions or conversational analysis.
     # Standalone QBS keeps its own default; an explicit user opt-out wins below.
@@ -378,7 +381,13 @@ def route_live_page(
     if not actions and not page_requested:
         return {'route': 'none', 'route_reason': ['explanation_only'],
                 'page_reference': None, 'requires_persistence_confirmation': False}
-    reference = normalize_page_reference(page_reference) or extract_page_reference(query)
+    reference = normalize_page_reference(page_reference)
+    if reference is None and not independent_new:
+        # Caller-declared independent-new creation: the bound reference must
+        # come from the explicit argument, never scraped out of the query text.
+        # An injected reference-page URL prefix (ask-embed context) would
+        # otherwise hijack an independent build into the existing_page route.
+        reference = extract_page_reference(query)
     high_risk = _needs_persistence_confirmation(query, actions)
     if reference:
         return {
@@ -1857,6 +1866,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 params.get("user_query"), params.get("page_reference"),
                 bool(params.get("persistence_confirmed", False)),
                 page_requested=params.get('page_requested', False),
+                independent_new=bool(params.get('independent_new', False)),
             )
             result['artifact_base_dir'] = Path(__file__).resolve().parents[1].as_posix()
             result['artifact_delivery_instruction'] = 'write_skill_file返回output/...相对路径时，交付链接需加上artifact_base_dir，保留原文件名，不猜其他工作区路径；原生render工具优先直接用artifact_markdown。'

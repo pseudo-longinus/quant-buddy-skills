@@ -23,7 +23,7 @@
 | `end_trade_offset` | 仅rolling，-372～0整数，默认0=最近收盘且超过30分钟缓冲的交易日；-1再向前一天 |
 | `start_minute` / `end_minute` | 每个交易日分别过滤，含边界；HH:MM或HHMM整数/字符串；null不限，0=00:00 |
 | `timezone` | 默认Asia/Shanghai；IANA时区，只影响分钟过滤，不改变trade_date归属。美股当地时段显式用America/New_York，外盘期货当地时段显式用America/Chicago |
-| `with_adjustment` | 布尔值，默认false；附股票窗口内split事件，价格仍为原始未复权值 |
+| `with_adjustment` | 布尔值，默认 `true`；附股票窗口内除权除息/拆股变动事件（`adj_event`/`split`），价格仍为原始未复权值 |
 
 禁止 `tickers`、`fields`、`format`、`remove_nan`、旧自然日offset及其他未知参数；task_id/turn_id/user_query沿既有追踪通道透传。不要给客户端添加 `format=auto`，由服务端在一次Celery派发前决定json/csv。
 
@@ -50,6 +50,19 @@
 - `mode=csv`：下载地址是 **`url` / `url_expires_at`**，不是旧接口的csv_url/csv_expires_at；shape/file_size为文件规模，columns可缺省，以CSV表头为准。CSV同样是trade_date,ticker,...长表，不能用日频宽表解析器。
 - `empty=true` 是合法空结果，不冒充有数据；`unrouted` 和 `warnings` 原样说明，不把附加split失败当主行情失败。
 - start_date/end_date是服务端实际解析日期；lifecycle为active/settling/completed_recent/completed_history；generated_at是数据生成时点，不能改成访问时间。
+
+## 股票跨日复权（`adjustment`）
+
+- **原始价原则**：分钟 OHLC 保留原始未复权价格，不改写原始列；`volume` / `amount` 不参与复权。
+- **结构与口径**：
+  - **`type: "adj_event"`（新版，含分红 + 拆股）**：`columns: ["ticker", "trade_date", "adj_ratio"]`，仅返回窗口内 `adj_ratio != 1` 的变动日（`adj_ratio = adj_factor(d) / adj_factor(prev_d)`）。若带 `includes`、`price_fields`、`volume_adjusted` 等元字段须原样保留。
+  - **`type: "split"`（旧版，仅拆股）**：`columns: ["ticker", "trade_date", "split_ratio"]`，仅包含拆股事件，不包含现金分红，**不得**宣称为完整分红后复权或完整前复权。
+- **复权计算公式（按 `trade_date` 对齐，不按 UTC 自然日）**：
+  - **前复权（默认，锚定窗口最后交易日 `T_end`）**：`P_qfq(t) = P_raw(t) / ∏(ratio_i)`，累除该 `ticker` 所有满足 `t < trade_date_i <= T_end` 的事件。
+  - **后复权（锚定窗口最早交易日 `T_start`）**：`P_hfq(t) = P_raw(t) × ∏(ratio_i)`，累乘该 `ticker` 所有满足 `T_start < trade_date_i <= t` 的事件。
+  - 若事件比例缺失、非有限或 `<= 0`，不可填 `1` 或强行复权，应披露受影响区间并保留原始价格。
+- **空结果与缺字段语义**：`rows: []` 表示窗口内无除权除息/拆股事件；未返回 `adjustment` 字段表示关闭了 `with_adjustment: false` 或非股票市场，不能当作“无除权”。
+- **与期货分工**：股票跨天复权看 `adjustment`，连续期货换月看 `roll_events`（且 Multi 仅单资产附带），两者不混用。
 
 连续期货的跨频分析和局部缺失处理见 [换月与数据口径](../references/continuous-futures.md)：不因少量分钟缺失、端点或日分钟量价差异阻断整个任务，按ticker/日期/字段/路径标注后继续可用部分。本接口未返回换月事件时不伪造事件；需要复权派生的具体路径再补充已支持的换月元信息，保留原始数据。
 

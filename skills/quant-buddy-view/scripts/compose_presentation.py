@@ -24,13 +24,19 @@ MAX_PRESENTATION_BYTES = 1024 * 1024
 ALLOWED_TAGS = {
     "main", "section", "article", "div", "header", "h1", "h2", "h3", "p", "span",
     "strong", "em", "ul", "ol", "li", "figure", "figcaption", "details", "summary",
-    "table", "thead", "tbody", "tr", "th", "td", "style",
+    "table", "thead", "tbody", "tr", "th", "td", "style", "h4", "br",
 }
-VOID_TAGS = set()
-ALLOWED_ATTRS = {"class", "id", "open", "style"}
+# Harmless presentational aliases are normalised instead of rejected.
+TAG_ALIASES = {"b": "strong", "i": "em"}
+# <br> is the only void element; it is emitted self-closed and never pushed on the stack.
+VOID_TAGS = {"br"}
+ALLOWED_ATTRS = {"class", "id", "open", "style", "aria-label", "role"}
+# role is limited to harmless landmark/structure values; anything else is rejected.
+ALLOWED_ROLES = {"img", "list", "listitem", "region", "group", "figure", "table", "row", "cell", "columnheader", "rowheader", "note", "status", "presentation", "none"}
 ALLOWED_DATA_ATTRS = {
     "data-qb-panel", "data-qb-summary", "data-qb-metric", "data-qb-page-design",
-    "data-qb-page-title", "data-qb-sources",
+    "data-qb-page-title", "data-qb-sources", "data-qb-bar-list", "data-qb-bar-row",
+    "data-qb-delivery-kind", "data-qb-research-status",
 }
 ALLOWED_CSS_PROPERTIES = {
     "align-items", "background", "background-color", "border", "border-collapse",
@@ -43,8 +49,16 @@ ALLOWED_CSS_PROPERTIES = {
     "margin-right", "margin-top", "max-height", "max-inline-size", "max-width",
     "min-height", "min-width", "opacity", "overflow", "overflow-wrap", "overflow-x",
     "overflow-y", "padding", "padding-bottom", "padding-left", "padding-right",
-    "padding-top", "position", "right", "table-layout", "text-align", "top",
-    "vertical-align", "white-space", "width", "word-break", "word-wrap", "z-index",
+    "padding-top", "position", "border-top", "border-bottom", "border-left", "border-right",
+    "border-top-color", "border-bottom-color", "border-left-color", "border-right-color",
+    "border-top-width", "border-bottom-width", "border-left-width", "border-right-width",
+    "border-top-style", "border-bottom-style", "border-left-style", "border-right-style",
+    "border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius",
+    "border-bottom-right-radius", "text-decoration", "text-transform", "text-overflow",
+    "font-style", "list-style", "list-style-type", "align-self", "justify-items", "place-items",
+    "row-gap", "column-gap", "flex-grow", "flex-shrink", "flex-basis", "order", "aspect-ratio",
+    "min-inline-size", "inline-size", "object-fit", "writing-mode", "font-variant-numeric", "right", "table-layout", "text-align", "top",
+    "vertical-align", "white-space", "width", "word-break", "word-wrap", "text-wrap", "z-index",
 }
 FORBIDDEN_HTML_PATTERN = re.compile(
     r"(?i)(api[_-]?key|authorization|access[_-]?token|secret|signature|grant_id|package_id|\bdg_[a-z0-9_-]+\b|\bpkg_[a-z0-9_-]+\b)"
@@ -62,16 +76,24 @@ def _error(code: str, message: str, **details: Any) -> PresentationError:
 
 def _safe_css(text: str) -> str:
     lowered = text.lower()
-    if any(token in lowered for token in ("@import", "url(", "expression", "<", ">", "\\", "!important", "position:fixed")):
+    if any(token in lowered for token in ("@import", "url(", "expression", "<", "\\", "!important", "position:fixed")):
         raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation CSS 禁止外部引用、fixed 定位或高风险声明")
     if "position" in lowered and re.search(r"position\s*:\s*fixed", text, re.I):
         raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation CSS 禁止 position:fixed")
     output_blocks = []
     for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", text):
         selectors = [item.strip() for item in selector.split(",") if item.strip()]
-        selector_pattern = r"[.#]?[A-Za-z_][A-Za-z0-9_.:-]*(?:\s+[.#]?[A-Za-z_][A-Za-z0-9_.:-]*)*"
-        if not selectors or any(not re.fullmatch(selector_pattern, item) for item in selectors):
+        # Token-wise validation avoids nested-quantifier backtracking.
+        compound = r"(?:[.#]?[A-Za-z_][A-Za-z0-9_.:-]*|\*)"
+        def selector_ok(item: str) -> bool:
+            tokens = [t for t in re.split(r"\s*([>+~])\s*|\s+", item) if t]
+            if not tokens or tokens[0] in ">+~" or tokens[-1] in ">+~":
+                return False
+            return all(t in (">", "+", "~") or re.fullmatch(compound, t) for t in tokens)
+        if not selectors or any(not selector_ok(item) for item in selectors):
             raise _error("PRESENTATION_CSS_SELECTOR_INVALID", "Presentation CSS 选择器必须使用简单 class/id/tag/伪类选择器")
+        if ">" in body:
+            raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation CSS 声明中禁止 > 字符")
         declarations = []
         for declaration in body.split(";"):
             key, sep, value = declaration.partition(":")
@@ -134,6 +156,8 @@ class _SafePresentationParser(HTMLParser):
                 raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", f"Presentation 禁止属性 {key}")
             if key == "style":
                 value = _safe_style_attribute(value)
+            if key == "role" and value.strip().lower() not in ALLOWED_ROLES:
+                raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", f"role 不支持取值 {value}")
             if key not in allowed and not (key.startswith("data-qb-") and key in ALLOWED_DATA_ATTRS):
                 raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", f"标签 <{tag}> 不支持属性 {key}")
             if FORBIDDEN_HTML_PATTERN.search(value):
@@ -154,7 +178,7 @@ class _SafePresentationParser(HTMLParser):
         return (" " + " ".join(pieces)) if pieces else ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        tag = tag.lower()
+        tag = TAG_ALIASES.get(tag.lower(), tag.lower())
         if tag not in ALLOWED_TAGS:
             raise _error("PRESENTATION_TAG_FORBIDDEN", f"Presentation 不允许标签 <{tag}>")
         self.counts[tag] = self.counts.get(tag, 0) + 1
@@ -181,6 +205,10 @@ class _SafePresentationParser(HTMLParser):
             self.main_parts.append('<div class="qb-compose-presentation">')
             self.stack.append(tag)
             return
+        if tag in VOID_TAGS:
+            if self.main_depth:
+                self.main_parts.append(f"<{tag}{attr_text}>")
+            return
         if self.main_depth:
             self.main_parts.append(f"<{tag}{attr_text}>")
         self.stack.append(tag)
@@ -188,12 +216,14 @@ class _SafePresentationParser(HTMLParser):
             self.details_depth += 1
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        # The v1 grammar intentionally contains no void elements.
         self.handle_starttag(tag, attrs)
-        self.handle_endtag(tag)
+        if tag.lower() not in VOID_TAGS:
+            self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
-        tag = tag.lower()
+        tag = TAG_ALIASES.get(tag.lower(), tag.lower())
+        if tag in VOID_TAGS:  # stray </br>: harmless, ignore
+            return
         if tag not in self.stack:
             raise _error("PRESENTATION_HTML_INVALID", f"Presentation 标签未正确闭合: <{tag}>")
         while self.stack:
