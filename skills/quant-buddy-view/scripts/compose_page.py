@@ -14,6 +14,8 @@ import compose_inputs as CI
 import delivery_recovery as DR
 import compose_presentation as CP
 import compose_quality as CQ
+import page_style as PS
+import page_blocks as PB
 
 RECEIPT_FILE = 'receipts/compose-build.json'
 SUPPORTED = {'layout', 'layout+style', 'original'}
@@ -316,6 +318,15 @@ def build(params):
         if presentation_info is not None:
             css += '\n' + presentation_info['css']
         document = document.replace('</head>', '<style>' + css + '\n' + '\n'.join(styles) + '</style></head>', 1)
+        import page_baseline
+        chosen_style = PS.selected_style(params)
+        try:
+            preset = (PS.latest(chosen_style) if chosen_style else
+                      page_baseline.observed_preset({**params, 'page_id': plan['target_page_id']}))
+            if preset:
+                document = PS.apply(document, preset[0], revision=preset[1])
+        except (PS.StyleError, PB.BlockError) as exc:
+            raise EP.PlanError('PAGE_STYLE_CANDIDATE_INVALID', str(exc)) from exc
         document, title_check = PTC.prepare(document, params)
         artifact.write_text(document, encoding='utf-8')
         built['size'] = artifact.stat().st_size
@@ -344,7 +355,10 @@ def build(params):
                    'market_data_required', 'agent_intent', 'asset', 'turn_id', 'handoff_validation_receipt_files',
                    'sources_manifest_file','expected_current_version_id') if k in params}
         publish.update(page_id=plan['target_page_id'], html_file=str(artifact), plan_hash=plan['plan_hash'], require_live_data=plan.get('require_live_data',False))
-        import page_baseline
+        if chosen_style:
+            publish['page_style'] = chosen_style
+        if params.get('page_style_override') == 'custom':
+            publish['page_style_override'] = 'custom'
         baseline=page_baseline.expected(publish)
         if baseline: publish['expected_current_version_id']=baseline
         publish['compose_quality'] = compose_quality

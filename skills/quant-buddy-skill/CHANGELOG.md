@@ -5,6 +5,11 @@
 
 ---
 
+## [4.25.80] — 2026-12-03
+
+- `live_page_routing` 兼容 WebAgent 显式活页风格预设选择：选择固定预设风格时不再被固定模板单股快页劫持。
+- A 股资产库补充 28 只场内 ETF 并修正 2 只 ETF 名称（`presets/assets_db/stock_a.yaml`）。
+
 ## [4.25.79] — 2026-12-02
 
 - `live_page_routing` 新增 `independent_new` 显式声明：独立新建时仅认显式 page_reference，阻断问一问注入的前导参考页 URL 把建页劫持成原位更新；路由契约单测同步覆盖。

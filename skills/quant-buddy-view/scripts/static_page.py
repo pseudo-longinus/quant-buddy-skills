@@ -1283,8 +1283,9 @@ def _shell_bootstrap_script():
     if (window.BOOT && BOOT.mode === 'live' && typeof window.fetchLive === 'function') return window.fetchLive();
     if (window.BOOT && typeof window.renderAll === 'function') return window.renderAll(BOOT.outputs || {});
   }
-  document.addEventListener('DOMContentLoaded', function(){
-    if (!window.QBShareShell || window.__QB_STATIC_SHELL_INIT__) return;
+  function boot(){
+    // Let a successful custom initializer keep its refresh and poster hooks.
+    if (!window.QBShareShell || window.__QB_STATIC_SHELL_INIT__ || document.documentElement.dataset.qbShareEsc === '1') return;
     window.__QB_STATIC_SHELL_INIT__ = true;
     QBShareShell.init({
       templateName: document.title || 'QuantBuddy 页面',
@@ -1294,7 +1295,9 @@ def _shell_bootstrap_script():
       onRefresh: refresh,
       getPosterData: posterData
     });
-  });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, {once: true});
+  else boot();
 })();
 </script>"""
 
@@ -1517,7 +1520,11 @@ def _ensure_share_shell(html, params):
             raise ValueError("公共页头页尾检查失败：HTML 缺少 </body>，无法插入 share shell JS")
         actions.append("inserted_shell_js")
 
-    if "QBShareShell.init" not in html and "qb-static-shell-guard" not in html:
+    # A call written before the shared script may never execute. On modern pages
+    # the fallback defers to a custom initializer only after it actually ran.
+    if "qb-static-shell-guard" not in html and (
+        "data-qb-live-page-header-host" in html or "QBShareShell.init" not in html
+    ):
         html, n = _inject_before(r"</body>", _shell_bootstrap_script(), html, flags=re.I)
         if not n:
             raise ValueError("公共页头页尾检查失败：HTML 缺少 </body>，无法插入公共 shell 初始化脚本")
@@ -2903,12 +2910,31 @@ def _prepare_page_title(params, document, *, immutable=False):
     return {**params, 'title': check['title']}, updated, check
 
 
+def _page_style_error(params, html):
+    """Check final bytes; never mutate a browser- or plan-bound candidate here."""
+    if (params.get('_progress_write_sentinel') is _PROGRESS_WRITE_SENTINEL
+            or params.get('_planned_content_kind') == 'progress'
+            or _is_preserve_html_qbs_live(params)):
+        return None
+    import page_baseline
+    import page_blocks as PB
+    import page_style as PS
+    try:
+        chosen = PS.selected_style(params)
+        expected, revision = (PS.latest(chosen) if chosen else page_baseline.observed_preset(params)) or (None, None)
+        PS.validate_candidate(html, expected=expected, revision=revision)
+    except (PS.StyleError, PB.BlockError) as exc:
+        return {'code': 1, 'error': 'PAGE_STYLE_CANDIDATE_INVALID', 'message': str(exc)}
+    return None
+
+
 def cmd_upload(params):
     from delivery_requirements import restore_boundary
     blocked=restore_boundary(params)
     if blocked: return blocked
     from delivery_requirements import is_authorized_recovery_fallback, live_required
-    if live_required(params) and params.get('_progress_write_sentinel') is not _PROGRESS_WRITE_SENTINEL:
+    require_live = live_required(params) and params.get('_progress_write_sentinel') is not _PROGRESS_WRITE_SENTINEL
+    if require_live:
         if params.get('live_data_mode') not in ('live','mixed'):
             if not is_authorized_recovery_fallback(params):
                 return _evidence_error('LIVE_REQUIREMENT_NOT_SATISFIED','本轮自动更新要求不能以静态上传完成')
@@ -2936,6 +2962,9 @@ def cmd_upload(params):
     html, err = _read_html(params)
     if err:
         return err
+    style_error = _page_style_error(params, html)
+    if style_error:
+        return style_error
     try:
         params, html, title_check = _prepare_page_title(params, html)
     except PTC.TitleError as exc:
@@ -3043,12 +3072,24 @@ def cmd_upload(params):
                     out["live_data_mode"] = inferred_mode
             _attach_agent_reply_contract(out, operation="upload")
             if direct_upload_task:
+                if require_live and params.get('live_data_mode') in ('live', 'mixed') and out.get('is_live') is True:
+                    # Only carry the requested mode after validating route evidence
+                    # and observing the service's confirmation of a live page.
+                    _attach_reply_data_contract(out, params)
+                    out['live_data_mode'] = params['live_data_mode']
                 binding_error = _record_direct_upload_delivery(params, direct_upload_task, out, body, html)
                 if binding_error:
                     out.update(binding_error)
                     out.update({"code": 1, "published": True, "verified": False,
                                 "operation": "upload",
                                 "message": "页面已创建，但任务交付登记失败；不要重复创建页面，按 next_action 恢复登记"})
+                else:
+                    out['next_action'] = _verify_published_action({'task_id': direct_upload_task, 'page_id': DS._remote(out)['page_id']})
+                if require_live:
+                    out['written'] = True
+                    out['verified'] = False
+                    if isinstance(out.get('agent_reply_contract'), dict):
+                        out['agent_reply_contract'] = {**out['agent_reply_contract'], 'terminal': False}
     return out
 
 
@@ -3162,7 +3203,95 @@ def _record_direct_upload_delivery(params, task, out, body, html):
         return {"code": 1, "error": "DIRECT_UPLOAD_DELIVERY_STATE_INVALID", "message": str(exc)}
 
 
-def _record_direct_update_delivery(params, task, out, body, html):
+def _guard_block_reference(meta, reference):
+    import page_baseline
+    import page_blocks
+    url = _record_url(meta)
+    if not url:
+        raise EP.PlanError('BLOCK_BASE_REQUIRED', '无法核验当前活页区块；未写入')
+    source, error = _fetch_oss(url)
+    if error or not isinstance(source, str) or hashlib.sha256(source.encode()).hexdigest() != meta.get('sha256'):
+        raise EP.PlanError('BLOCK_BASE_HASH_MISMATCH', '原页 HTML 与版本哈希不一致，未写入')
+    try:
+        catalog = page_blocks.inspect(source)
+    except page_blocks.BlockError as exc:
+        raise EP.PlanError('PAGE_BLOCK_CONTRACT_INVALID', str(exc)) from exc
+    clarification = page_baseline.block_clarification(catalog, reference)
+    if clarification:
+        raise clarification
+
+
+def _prepare_direct_block_update(body, *, scope=None):
+    """Derive history from the candidate and the exact server version it will replace."""
+    import page_blocks as PB
+    candidate = PB.inspect(body['html'])
+    if candidate is None and scope is None:
+        return None
+    if scope is not None:
+        body.setdefault('expected_current_version_id', scope['version_id'])
+    if not body.get('expected_current_version_id'):
+        raise EP.PlanError('BLOCK_BASE_REQUIRED', '请先读取当前活页版本再编辑区块，未写入')
+    page = body['page_id']
+    observed = cmd_template({'page_id': page})
+    meta = _template_record(observed)
+    version = meta.get('current_version_id') or meta.get('version_id')
+    if observed.get('code') != 0 or meta.get('page_id') != page or not version or not meta.get('url'):
+        raise EP.PlanError('BLOCK_BASE_REQUIRED', '无法核验活页区块的原始版本，未写入')
+    return _prepare_block_update(body, meta, candidate, scope=scope)
+
+
+def _prepare_block_update(body, meta, candidate=None, *, scope=None):
+    """Use the plan's observation (or the direct edit's) as the exact base."""
+    import page_blocks as PB
+    import page_style as PS
+    try:
+        candidate = PB.inspect(body['html']) if candidate is None else candidate
+    except PB.BlockError as exc:
+        raise EP.PlanError('PAGE_BLOCK_CONTRACT_INVALID', str(exc)) from exc
+    if candidate is None and scope is None:
+        return None
+    version = meta.get('current_version_id') or meta.get('version_id')
+    if scope and (version != scope['version_id'] or meta.get('sha256') != scope['sha256']):
+        raise EP.PlanError('BLOCK_EDIT_BASE_CHANGED', '已锁定的活页版本发生变化；未写入')
+    if body.get('expected_current_version_id') != version:
+        raise EP.PlanError('BLOCK_BASE_VERSION_CHANGED', '活页版本已变化，请重新下载后编辑，未写入')
+    url = _record_url(meta)
+    if not version or not url:
+        raise EP.PlanError('BLOCK_BASE_REQUIRED', '无法核验活页区块的原始版本，未写入')
+    source, error = _fetch_oss(url)
+    if error or not isinstance(source, str) or hashlib.sha256(source.encode('utf-8')).hexdigest() != meta.get('sha256'):
+        raise EP.PlanError('BLOCK_BASE_HASH_MISMATCH', '原页 HTML 与版本哈希不一致，未写入')
+    try:
+        before_preset, after_preset = PS.inspect_preset(source), PS.inspect_preset(body['html'])
+        if before_preset and not after_preset:
+            raise PS.StyleError('同页维护须保留当前版预设风格；明确切换时改用另一预设')
+        after_style = after_preset[0] if after_preset else None
+        style_note = ''
+        if after_preset and before_preset != after_preset:
+            label = PS.LABELS[after_style]
+            style_note = (f'升级{label}为深色终端（v2）' if before_preset == ('financial_terminal', 'v1')
+                          and after_preset == ('financial_terminal', 'v2') else f'切换为{label}')
+        previous = PB.inspect(source)
+        if scope:
+            try:
+                if style_note:
+                    raise PB.BlockError('定点修改不能同时切换整页风格')
+                changed = PB.validate_target_edit(previous, candidate, scope['block_id'])
+            except PB.BlockError as exc:
+                raise EP.PlanError('BLOCK_EDIT_OUT_OF_SCOPE', str(exc)) from exc
+            if not changed:
+                raise EP.PlanError('BLOCK_EDIT_UNCHANGED', '目标区块未发生变化，不新增版本')
+        changes = PB.compare(previous, candidate, style_note=style_note)
+    except (PB.BlockError, PS.StyleError) as exc:
+        raise EP.PlanError('PAGE_BLOCK_CONTRACT_INVALID', str(exc)) from exc
+    body['expected_current_version_id'] = version
+    if changes['change_note']:
+        body['change_note'] = changes['change_note']
+    return {**changes, 'candidate_blocks_sha256': EP.digest(candidate),
+            **({'style_changed': after_style} if style_note else {})}
+
+
+def _record_direct_update_delivery(params, task, out, body, html, block_changes=None):
     """Journal a successful unplanned same-page update for host delivery."""
     try:
         remote = DS._remote(out)
@@ -3200,6 +3329,23 @@ def _record_direct_update_delivery(params, task, out, body, html):
         state = DS.record_write(plan, out)
         state["plan_hash"] = plan_hash
         state["direct_maintenance"] = True
+        if (block_changes or {}).get('style_changed'):
+            state['last_write']['block_edit'] = {'style_changed': block_changes['style_changed']}
+        state.pop('block_changes', None)
+        state.pop('pending_block_changes', None)
+        version_id = _template_record(out).get('version_id') or _template_record(out).get('current_version_id')
+        if (block_changes and isinstance(version_id, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,160}', version_id)
+                and version_id != body.get('expected_current_version_id') and out.get('idempotent') is not True):
+            added = block_changes['added_block_ids']
+            updated = block_changes['updated_block_ids']
+            if added or updated:
+                state['pending_block_changes'] = {
+                    'version_id': version_id, 'version_no': remote['version_no'], 'sha256': remote['sha256'],
+                    'candidate_blocks_sha256': block_changes['candidate_blocks_sha256'],
+                    'candidate_document_sha256': hashlib.sha256(html.encode('utf-8')).hexdigest(),
+                    'added_block_ids': added, 'updated_block_ids': updated,
+                    **({'focus_block_id': added[0]} if added else {}),
+                }
         if require_live:
             state["require_live_data"] = True
         else:
@@ -3249,7 +3395,14 @@ def cmd_update(params):
     route_error = _existing_page_update_error(params)
     if route_error:
         return route_error
+    import page_baseline
     try:
+        block_scope = page_baseline.block_edit_scope(_fork_task_id(params), params['page_id'])
+        if block_scope and (_is_preserve_html_qbs_live(params)
+                            or params.get('_progress_write_sentinel') is _PROGRESS_WRITE_SENTINEL
+                            or params.get('_planned_content_kind') == 'progress'):
+            return EP.PlanError('BLOCK_EDIT_OUT_OF_SCOPE', '定点修改须沿当前页候选发布，不能另写进度或转换版本').as_dict()
+        block_reference = page_baseline.host_block_reference()
         publication_plan = EP.load(_fork_task_id(params))
         if publication_plan and params.get("_planned_update_sentinel") is not _PLANNED_UPDATE_SENTINEL:
             return _retired_path_error("PLANNED_PUBLISH_REQUIRED", "计划任务不能直接update绕过候选和浏览器验收；使用publish_verified", params)
@@ -3264,11 +3417,29 @@ def cmd_update(params):
         return binding_error
 
 
+    if block_reference and not publication_plan:
+        try:
+            observed = cmd_template({'page_id': params['page_id']})
+            meta = _template_record(observed)
+            version = meta.get('current_version_id') or meta.get('version_id')
+            if observed.get('code') != 0 or meta.get('page_id') != params['page_id'] or not version:
+                raise EP.PlanError('BLOCK_BASE_REQUIRED', '无法核验当前活页版本；未写入')
+            expected = page_baseline.expected(params)
+            if expected and expected != version:
+                raise EP.PlanError('BLOCK_BASE_VERSION_CHANGED', '活页版本已变化，请重新下载后编辑，未写入')
+            _guard_block_reference(meta, block_reference)
+            params = {**params, 'expected_current_version_id': version}
+        except EP.PlanError as exc:
+            return exc.as_dict()
+
     if publication_plan and _is_preserve_html_qbs_live(params):
         return {"code": 1, "error": "PLANNED_TRANSFORMATION_ROUTE_REQUIRED", "message": "文件转换需独立对齐计划，不能绕过条件发布入口"}
     html, err = _read_html(params, check_chart=False)
     if err:
         return err
+    style_error = _page_style_error(params, html)
+    if style_error:
+        return style_error
     maintenance_preservation = None
     if not publication_plan and params.get('_progress_write_sentinel') is not _PROGRESS_WRITE_SENTINEL:
         import maintenance_reply as MR
@@ -3377,13 +3548,41 @@ def cmd_update(params):
     if "agent_reply_template" in params and params.get("agent_reply_template") is None:
         body["agent_reply_template"] = None
     direct_update_task = "" if publication_plan else _routing_task_id(params)
+    turn = C.current_trace_context().get('turn_id')
+    if direct_update_task and turn:
+        try:
+            if DS.confirmed_style_write(DS.load(direct_update_task, body['page_id']), turn):
+                return DS.style_recheck(direct_update_task, body['page_id'])
+        except EP.PlanError as exc:
+            # A direct write may follow file publication or a separate owned
+            # page in the same conversation; it cannot reuse that page's receipt.
+            if exc.code != 'DELIVERY_STATE_IDENTITY_CONFLICT':
+                return exc.as_dict()
+    block_changes = None
+    if (not publication_plan and params.get('_planned_update_sentinel') is not _PLANNED_UPDATE_SENTINEL
+            and params.get('_progress_write_sentinel') is not _PROGRESS_WRITE_SENTINEL
+            and (block_scope or 'data-qb-page-blocks' in html)):
+        import page_blocks as PB
+        try:
+            block_changes = _prepare_direct_block_update(body, scope=block_scope)
+        except PB.BlockError as exc:
+            return {"code": 1, "error": "PAGE_BLOCK_CONTRACT_INVALID", "message": str(exc)}
+        except EP.PlanError as exc:
+            return exc.as_dict()
     if publication_plan:
         def observe_publication():
             result = cmd_template({"page_id": params["page_id"]})
             return _template_record(result) if isinstance(result, dict) and result.get("code") == 0 else result
+        if block_scope:
+            body.setdefault('expected_current_version_id', block_scope['version_id'])
         out = PT.write(publication_plan, body, endpoint, api_key, observe_publication,
                        content_kind=params.get("_planned_content_kind", "candidate"),
-                       read_only=params.get('verify_existing_publication') is True)
+                       read_only=params.get('verify_existing_publication') is True,
+                       **({'before_new_write': lambda current: _guard_block_reference(current, block_reference)}
+                          if block_reference else {}),
+                       **({'prepare_block_edit': lambda candidate_body, current: _prepare_block_update(
+                           candidate_body, current, scope=block_scope)}
+                          if block_scope or 'data-qb-page-blocks' in html else {}))
     else:
         if not body.get('expected_current_version_id'):
             observed = cmd_template({'page_id':params['page_id']})
@@ -3426,7 +3625,7 @@ def cmd_update(params):
             _attach_agent_reply_contract(out, operation="update")
             if direct_update_task:
                 binding_error = _record_direct_update_delivery(
-                    params, direct_update_task, out, body, html
+                    params, direct_update_task, out, body, html, block_changes
                 )
                 if binding_error:
                     out.update(binding_error)
@@ -6144,6 +6343,10 @@ def _split_page_first_reply(markdown, marker):
 
 
 def cmd_new_asset_page(params):
+    import page_style as PS
+    if PS.host_style():
+        return {'code': 1, 'error': 'PAGE_STYLE_NEEDS_AUTHORED_PAGE',
+                'message': '固定模板快页不支持风格预设；沿普通研究路线取数并准备可排版的候选。'}
     params = dict(params or {})
     delivery_mode = str(params.get("delivery_mode") or "standard").strip()
     if delivery_mode not in ("standard", "page_first_fast"):
@@ -6983,6 +7186,9 @@ def cmd_publish_final(params):
     final_html, final_html_error = _read_html(params)
     if final_html_error:
         return final_html_error
+    style_error = _page_style_error(params, final_html)
+    if style_error:
+        return style_error
     try:
         params = _prepare_final_publish_title(params, final_html)
     except PTC.TitleError as exc:
@@ -7221,6 +7427,9 @@ def _publish_verified_once(params):
             original_target, original_bytes = target, candidate_bytes
             publication_plan = EP.load(_fork_task_id(params))
             document = candidate_bytes.decode('utf-8')
+            style_error = _page_style_error(params, document)
+            if style_error:
+                return {**style_error, 'published': False, 'verified': False}
             if not _is_preserve_html_qbs_live(params):
                 params, normalized, title_check = _prepare_page_title(params, document, immutable=bool(publication_plan))
                 if normalized != document:
@@ -7338,7 +7547,9 @@ def _publish_verified_once(params):
         try:
             plan = EP.load(_fork_task_id(params))
             if plan:
-                DS.mark_verified(plan, stages["publish_final"], complete=verified, failure_kind=failure_kind, params=params)
+                block_proof = _verified_block_proof(DS.load(plan['task_id'], plan['target_page_id']), public_url) if verified else None
+                DS.mark_verified(plan, stages["publish_final"], complete=verified, failure_kind=failure_kind,
+                                 params=params, **({'block_proof': block_proof} if block_proof else {}))
         except EP.PlanError as exc:
             return {**exc.as_dict(), "published": True, "verified": False, "stages": stages}
         result = {
@@ -7361,6 +7572,8 @@ def _publish_verified_once(params):
         if ((stages.get('metadata_title') or {}).get('code') == 1
                 or any('PAGE_TITLE_' in str(problem) for problem in stages['public_smoke'].get('problems', []))):
             result['error'] = 'PAGE_TITLE_POSTCHECK_FAILED'
+        if not verified and plan and DS.confirmed_style_write(DS.load(plan['task_id'], plan['target_page_id']), C.current_trace_context().get('turn_id')):
+            result.update(DS.style_recheck(plan['task_id'], plan['target_page_id']))
         return _finalize_public_publication(params, stages, result, public_url, verified)
     finally:
         if temp_path:
@@ -7635,6 +7848,28 @@ def _finalize_public_publication(params, stages, result, public_url, verified):
     return result
 
 
+def _verified_block_proof(state, public_url):
+    pending = state.get('pending_block_changes')
+    write = state.get('last_write') or {}
+    remote = write.get('remote') or {}
+    if (not pending or not write.get('turn_id') or write['turn_id'] != state.get('turn_id')
+            or pending.get('version_no') != remote.get('version_no') or pending.get('sha256') != remote.get('sha256')):
+        return None
+    if pending.get('candidate_document_sha256') == remote['sha256']:
+        return pending  # The browser already verified those exact bytes.
+    # The publication service may inject a tracker outside the business blocks.
+    # Re-read the published document and prove its blocks still match the candidate.
+    import page_blocks as PB
+    try:
+        html, error = _fetch_oss(public_url)
+        if (not error and isinstance(html, str) and hashlib.sha256(html.encode('utf-8')).hexdigest() == remote['sha256']
+                and EP.digest(PB.inspect(html)) == pending['candidate_blocks_sha256']):
+            return pending
+    except (OSError, ValueError, KeyError):
+        pass
+    return None
+
+
 def cmd_verify_published(params):
     """Read-only public check of an already written target page.
 
@@ -7790,6 +8025,7 @@ def cmd_verify_published(params):
     verified, failure_kind = _confirm_public_publication(evidence, stages, record)
     if not verified and failure_kind is None:
         failure_kind = "content"
+    block_proof = _verified_block_proof(state, public_url) if verified and not historical else None
     try:
         with EP.locked(task_id):
             latest = DS.load(task_id, page_id)
@@ -7821,7 +8057,8 @@ def cmd_verify_published(params):
             if effective_mode and (not str(record.get("live_data_mode") or "").strip() or record.get("live_data_mode") == "unknown"):
                 record = dict(record)
                 record["live_data_mode"] = effective_mode
-            DS.mark_verified(plan, record, complete=verified, failure_kind=None if verified else failure_kind, params=merged_params)
+            DS.mark_verified(plan, record, complete=verified, failure_kind=None if verified else failure_kind, params=merged_params,
+                             **({"block_proof": block_proof} if block_proof else {}))
             result = {**base, "code": 0 if verified else 1, "published": True, "verified": verified, "written": True,
                       "public_reachable": verified or failure_kind != _NETWORK_UNREACHABLE,
                       "public_url": _delivery_public_url(public_url), "stages": stages, "timing": timings}
@@ -7829,7 +8066,9 @@ def cmd_verify_published(params):
                 record.pop("agent_reply_contract", None)
                 result["failure_kind"] = failure_kind
                 result["failure_summary"] = _publish_failure_summary({"code": 1, "stages": stages, "published": True})
-                if failure_kind == _NETWORK_UNREACHABLE:
+                if DS.confirmed_style_write(latest, turn_id):
+                    result.update(DS.style_recheck(task_id, page_id))
+                elif failure_kind == _NETWORK_UNREACHABLE:
                     result.update(error="PUBLIC_URL_UNREACHABLE", next_action=_verify_published_action(current_params),
                                   message="本机仍无法访问公开链接；页面已写入。请稍后复验，不要修订计划或重新发布")
                 else:
@@ -8033,6 +8272,15 @@ def _planned_publish_next_action(task_id):
     if pointer.get("plan_hash") == plan["plan_hash"] and pointer.get("params_file"):
         return {"command": "compose_page", "params_file": pointer["params_file"],
                 "instruction": f"python scripts/static_page.py compose_page @{pointer['params_file']}，再按其返回的 publish_verified 参数发布"}
+    # 自研（bespoke）计划没有 compose 候选产物；跨轮次重做/更新同页时，
+    # 支持路径是「重新生成本轮候选 HTML → publish_verified」，不是 compose_page，
+    # 更不是已被退役的 upload/update/clone。防覆盖与浏览器验收门禁不变。
+    if plan.get("build_mode") in ("unmatched", "direct"):
+        return {"command": "publish_verified",
+                "params": {"task_id": task_id, "page_id": plan["target_page_id"], "plan_hash": plan["plan_hash"]},
+                "instruction": (f"已绑定自有页（build_mode={plan['build_mode']}）：用本轮新候选 HTML 直接执行 "
+                                "python scripts/static_page.py publish_verified（传 task_id/page_id/plan_hash 及本轮取数收据）；"
+                                "不要重试 upload/update/clone，防覆盖与浏览器验收门禁照常执行")}
     return {"command": "delivery_status", "params": {"task_id": task_id},
             "instruction": "查看计划状态后用 compose_page 构建候选，再执行其返回的 publish_verified"}
 
@@ -8093,6 +8341,15 @@ def cmd_publish_verified(params):
     if blocked: return blocked
     import delivery_recovery as recovery
     try:
+        task, page = _fork_task_id(params), params.get('page_id')
+        turn = C.current_trace_context().get('turn_id')
+        if task and page and turn and not params.get('verify_existing_publication'):
+            try:
+                if DS.confirmed_style_write(DS.load(task, page), turn):
+                    return DS.style_recheck(task, page)
+            except EP.PlanError as exc:
+                if exc.code != 'DELIVERY_STATE_IDENTITY_CONFLICT':
+                    raise
         blocked = recovery.before(params)
         if blocked:
             return blocked
@@ -8573,8 +8830,67 @@ def cmd_download(params):
     if not sha_ok:
         return {'code':1,'error':'PAGE_DOWNLOAD_HASH_MISMATCH','page_id':meta.get('page_id')}
     import page_baseline
+    import page_style as PS
+    preset = None
+    if PS.ROOT in html.lower() or PS.SHEET in html.lower():
+        try:
+            preset = PS.inspect_preset(html)
+        except PS.StyleError as exc:
+            out['page_style_warning'] = str(exc)
+    observed_style, revision = preset or (None, None)
+    if observed_style:
+        out.update(page_style=observed_style, page_style_revision=revision)
     page_baseline.remember(params.get('task_id') or C.current_trace_context().get('task_id'),
-                           meta.get('page_id'),meta.get('current_version_id'))
+                           meta.get('page_id'),meta.get('current_version_id'),page_style=observed_style,
+                           page_style_revision=revision)
+
+    if 'data-qb-page-blocks' in html:
+        import page_blocks as PB
+        try:
+            blocks = PB.inspect(html)
+        except PB.BlockError as exc:
+            # Keep the original document available for repairing invalid metadata.
+            out['page_blocks_warning'] = str(exc)
+        else:
+            if blocks is not None:
+                out['block_edit_rule'] = {
+                    'update_existing': ('编辑 HTML 前用 interpret 确认同页维护权限，再看当前 page_blocks 及必要的正文。'
+                                        '唯一定位后，按 lock_target 再次 download 锁定这个已有 ID，使用锁定时下载的底稿只改该区块。'),
+                    'lock_target': {'command': 'download', 'params': {
+                        'page_id': out['page_id'], 'expected_current_version_id': out['expected_current_version_id'],
+                        'target_block_id': '<page_blocks 中实际存在的 ID>'}},
+                    'ambiguous_target': ('找不到或有多个合理候选时，列出当前区块标题请用户指明，本轮不修改、不发布。'
+                                         '旧对话或最近一次改动不能替代用户确认。'),
+                    'add_new': ('仅在用户明确要求新增时创建新区块 ID。只插入新块，保留已有区块的 ID、顺序及正文，'
+                                '包括已有显示序号；无需锁定单块。'),
+                }
+                out['page_blocks'] = [{k: b[k] for k in ('id', 'title', 'purpose')} for b in blocks]
+                clarification = page_baseline.block_clarification(blocks, page_baseline.host_block_reference())
+                if clarification:
+                    if 'target_block_id' in params:
+                        return clarification.as_dict()
+                    out['block_target_clarification'] = clarification.as_dict()
+                    out['block_edit_rule'] = {'ambiguous_target': str(clarification)}
+
+    # Optional read-only selection freezes the real ID for this turn. The
+    # subsequent publisher checks it even if the next command omits it.
+    if 'target_block_id' in params:
+        observed = params.get('expected_current_version_id')
+        if observed and observed != meta.get('current_version_id'):
+            return EP.PlanError('BLOCK_EDIT_BASE_CHANGED', '匹配目标后活页版本已变化，请重新读取区块目录').as_dict()
+        block_id = params['target_block_id']
+        matched = next((b for b in out.get('page_blocks', []) if b['id'] == block_id), None)
+        if matched is None:
+            return {'code': 1, 'error': 'BLOCK_EDIT_TARGET_NOT_FOUND',
+                    'message': '当前版本没有这个有效区块，请先查看区块目录；未写入',
+                    'page_blocks': out.get('page_blocks', [])}
+        try:
+            scope = page_baseline.select_block(_fork_task_id(params), meta.get('page_id'),
+                                               meta.get('current_version_id'), meta.get('sha256'), block_id)
+        except EP.PlanError as exc:
+            return exc.as_dict()
+        out['target_block'] = {**matched, 'version_id': scope['version_id']}
+        out['block_edit_rule'] = {'update_existing': '本轮已锁定 target_block。只编辑该区块，保留原 ID、位置、其他区块、整页风格和数据绑定。'}
 
     # 4) 落盘或回传 html
     save = params.get("save")
@@ -9670,7 +9986,13 @@ def cmd_clone(params):
                 "instruction": ("clone 已终态失败，不再重试 clone，也不改写原参考页；转为独立新建："
                                 "先 templates(recommend=\"all\")，再 new_page(mode=unmatched) 自建页面后正常发布。")}
     if not isinstance(reference, dict) or _existing_page_route_mode(reference) != "fork":
-        return {"code": 1, "error": "CLONE_NOT_APPLICABLE", "message": "当前 task 没有需要复制的他人来源页（须先 interpret 且为 fork 路由）", "task_id": task_id}
+        out = {"code": 1, "error": "CLONE_NOT_APPLICABLE", "message": "当前 task 没有需要复制的他人来源页（须先 interpret 且为 fork 路由）", "task_id": task_id}
+        # 已绑定自有页的计划没有可 clone 的来源；把真正可用的发布路径一并给出，
+        # 避免跨轮次重做时在 upload/update/clone 之间全部撞退役门禁。
+        handoff = _planned_publish_next_action(task_id)
+        if handoff and handoff.get("command") == "publish_verified":
+            out["next_action"] = handoff
+        return out
     source_id = str(reference.get("source_template_id") or "").strip()
     if params.get("source_page_id") and str(params["source_page_id"]).strip() != source_id:
         return {"code": 1, "error": "EXISTING_PAGE_SOURCE_CONFLICT", "message": "clone 来源必须与 interpret 绑定的页面一致。", "task_id": task_id, "expected_source_template_id": source_id}
@@ -10171,6 +10493,10 @@ def _complete_direct_job(params, task_id, result):
 
 
 def cmd_direct_deliver(params):
+    import page_style as PS
+    if PS.host_style():
+        return _direct_failure('PAGE_STYLE_NEEDS_AUTHORED_PAGE',
+                               '固定模板直接交付不支持风格预设；使用 Compose 或自主候选。')
     """Execute the evidence-producing portion of a direct delivery exactly once.
 
     Except for feishu-group, the caller must already have emitted the selected

@@ -4,7 +4,7 @@ slug: quant-buddy-view
 displayName: QuantBuddy 宽宝活页
 summary: 将量化分析与多媒体成果一键生成可分享的 QuantBuddy 活页与实时看板，支持实时数据绑定、自适应多端展示与持续原位更新。
 author: guanzhao
-version: 0.8.35
+version: 0.8.36
 description: |
   将量化分析或已有 JPG/PNG、HTML、PDF 发布为 Quant Buddy 可分享活页或实时看板，并支持创建、更新、复用、验收和公开链接交付。适用于个股画像、估值财务、指数异动、多因子筛选、商品日报、模板、分享壳及卡片等页面。
   国内期货期权页面支持部分商品、国内股指及部分 ETF 期权（明细见 guides/cn-index-options.md）；日频槽位行情经 QBS 验证后用公式包绑定，完整期权链 T 型报价/分钟与槽位分钟使用对应 Data Grant。
@@ -14,7 +14,7 @@ description: |
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 0.8.35
+  version: 0.8.36
   author: guanzhao
   category: quant-finance
   tags: [quant, dashboard, formula-package, static-page, publish, visualization]
@@ -90,7 +90,9 @@ runtimeRequirements:
 - 金融静态快照仍须绑定已验证数据：复用当前任务的验证收据，经 `materialize_snapshot` 取得快照并绑定 `snapshot_roles`，以 `verified_snapshot` 发布；不能把手写数值的 HTML 声明成 `static_content_only`。单一字段页按实际范围选择回复模板，不擅自扩成完整个股分析。
 - 恢复 V1 按[历史版本恢复](workflows/page-version-restore.md)执行 `versions → version → rollback`，保留原链接；即使已经恢复过，也必须本轮调用 `rollback` 取得只读核验证明，再说明无需恢复，不凭历史 hash 直接收尾。恢复新增版本的编号与目标 V1 编号分开记录。不得用重新研究或方法页代替恢复，验收通过才报成功。
 - 已发布成果先只读核验，再复用 Capsule / Handoff / 验证收据；缺少草稿不能推断公开页没有数据。
+- 用户要求「修改/改写/更新页面里的 XXX」且只涉及一个已有区块时，按[区块维护](guides/page-blocks.md)读取当前区块目录，唯一定位后用 `download(target_block_id=真实区块ID)` 锁定该轮目标，原位修改并保留 ID。若找不到或有多个合理候选，先问用户，不能把修改转换为追加。明确要求新增时走新增路线。
 - 最终回复依据本轮核验收据说明发布和取数状态；静态快照不得称为实时页，未核验通过不得称为完成。
+- 自建实时页 `upload` 返回的是已写入的候选版本；先按 `next_action` 调用 `verify_published`。单独运行浏览器检查不能替代本轮发布凭据。
 - 宿主托管的 Data Grant 和 Formula Package 以服务端核验的账号与环境为准，对同一合同复用已有授权，不比对代理地址或 Key 指纹。遇到 `AUTH_CONTEXT_UNAVAILABLE`、`ACCOUNT_OR_ENV_MISMATCH` 或 `LEGACY_PROOF_REQUIRED`，保留已有结果并说明不能自动更新的部分；遇到 `REGISTRATION_OUTCOME_UNKNOWN` 先查状态，不重复注册。禁止自行更换任务 ID、删除旧记录或改用非托管连接绕过校验。
 - 同任务跨轮追问，先 `interpret` 原页面并按本轮计划续写：保留原 `page_id`、URL、有效授权和旧收据，禁止复制旧 `turn_id` 到本轮参数。`verify_published` 返回 `CURRENT_PUBLICATION_REQUIRED` 时，`historical_verification` 只说明旧版结果；按 `next_action` 继续当前计划，不把旧版当作本轮已交付，不重注册已有授权。`PUBLIC_RECHECK_STALE` 先重读状态，不能盲重发。
 - `verify_published` 通过后仍需回复校验；按返回的 `next_action` 读取封存合同、填写 `draft_file` 并运行 `scripts/validate_agent_reply.py`。缺证据则补原合同证据，不能重复恢复、重新发布或清空合同来代替收尾。
@@ -193,6 +195,10 @@ runtimeRequirements:
 > **feishu-group 渠道**：打包渠道为 `feishu-group` 时，direct/fork/unmatched/update 等所有分支禁止发送非终态链接；终态 contract 统一把 `pages.quantbuddy.cn/pages/<owner>/<page_id>.html` 转成 `www.quantbuddy.cn/playground/<owner>/<page_id>`，内部发布与验收仍使用原始托管 URL。
 
 **量化建页时序**：除已有文件托管、只读解读、纯展示维护外，先按 [答案结构建页](guides/answer-first.md) 完成 QBS 查询并发完整非终止首答，随后才执行下述快页/模板/建页路线。此顺序也适用于 new_asset_page 快页；不能让页面验收阻塞首答。
+
+**风格预设优先**：`QB_HOST_PAGE_STYLE` 已设置时，若本轮仍需要生成可编辑研究活页，走先答后建页；固定模板 `new_asset_page` 和 `direct_deliver` 不适用。规划页面数据时，按 [预设风格](guides/page-style-presets.md#生成前选读样例) 只读实际选中风格的生成参考。金融软件风格新建单标的行情或估值观察页时，即使只问最新行情和估值，首屏也默认配价格走势，除非用户指定其他形式。保持 QBS 快照首答不变，建页取数先按 [完整日线优先规则](guides/page-style-financial-terminal.md#默认主图取数先验证完整日线再降级) 验证历史开高低收，再按实际结果选择日 K、收盘折线或快照。最新行情与估值字段各自标日期。用真实数据组织自建 HTML 或 Compose Presentation 的首屏和区块，再应用预设 CSS。纯换风格遵循同页维护规则。
+
+**语义区块默认启用**：所有新建的可编辑活页（不限风格，包括未选预设的默认风格与金融软件/研报预设）均默认按 [语义区块](guides/page-blocks.md) 在根标签声明 `<html data-qb-page-blocks="1">`，并为每个独立业务区块分配稳定唯一的 `blk_*` ID、`aria-labelledby` 与 `data-block-purpose`，便于 Agent 理解页面结构与定点维护。文件原样托管、固定模板快页（`new_asset_page`）与存量旧页保持原有行为。
 
 **单股快速页面优先例外**：仅当宿主明确开启 `page_first_fast` 时，页面 API 是主路径，不得等待搜索或 `qb_finish_research_intent`。本轮第一个工具调用必须使用 `Skill` 工具加载 QBV；禁止用 Bash 的 `ls`、`find`、`grep`、`sed`、`cat` 查找 Skill、脚本或 SKILL.md。取得 Skill Base directory 后，下一次工具批次立即并行发起 `new_asset_page(delivery_mode:"page_first_fast")` 与必要 WebSearch/WebFetch。Host 托管模式已提供 `QB_HOST_TASK_ID` 时，`new_asset_page` 省略 `task_id` 并由静态页脚本读取 Host Context，不再调用 `trace_context.py begin`；无 Host Context 时才允许一次 `trace_context.py begin`。不得先做独立 QBS 首答、`stockProfile`、模板搜索、fork 或 Compose。页面 ready 后，宿主立即展示 `page_ready_markdown + page_ready_data_markdown`，即一张页面卡片、分析标题和第一至第五章；这些内容只展示一次，Agent 后续不得重复。搜索继续独立运行，全部返回后调用 `qb_finish_research_intent`，Agent 只输出 `agent_summary_request.summary_heading` 指定的综合观察章节，并融合 `fast_reply_payload`、`page_ready_data_markdown` 与可靠公开背景；页面链接、免责声明和 `page_ready_tail_markdown` 由宿主统一收尾。不下载或解析 HTML，不重复浏览器验收；页面失败只尝试一次并进入文字兜底。未开启该模式的宿主继续遵守先答后建页。
 
@@ -449,6 +455,8 @@ npx skills update pseudo-longinus/quant-buddy-skills -y
 | 封面组件 | 宽宝活卡 / 精华卡 | [guides/essence-cover-card.md](guides/essence-cover-card.md) | 独立 4:3 `embedded-card-v1` artifact；按指南实现和验收 |
 | 通用流程 | 标准实时看板 | [workflows/dashboard-end-to-end.md](workflows/dashboard-end-to-end.md) | 用户要“做成可分享看板/链接”，但没有指定固定页面模板 |
 | 增量维护 | 单图表增删改查 | [workflows/edit-existing-chart.md](workflows/edit-existing-chart.md) | 自己的已发布页面要加/删一条线、改时间窗口、查真实数据——只改一个图表，不是整页重建 |
+| WebAgent 风格 | 本轮选择 `QB_HOST_PAGE_STYLE` 或当前版本带 `page_style` | [预设风格](guides/page-style-presets.md)：按实际版本维持或切换；本轮明确选择绕开固定模板直出 |
+| 语义区块 | 所有新建可编辑活页（不限风格）及已声明区块的页面 | [guides/page-blocks.md](guides/page-blocks.md)：默认分配稳定 `blk_*` 区块编号，使用当前版本目录处理同页编辑 |
 | 开发指南 | 自定义页面 | [guides/bespoke-page.md](guides/bespoke-page.md) | `build_dashboard` 做不出的自定义 HTML/CSS/SVG 页面，或迁移已有 HTML |
 | Compose 呈现 | 模型排版 + 受控数据面板 | [guides/compose-presentation.md](guides/compose-presentation.md) | Compose 结果页需要首屏结论、指标卡、主图、折叠长表或自定义叙事布局 |
 | 页面形态 | 因子观察台 | [guides/factor-watch-pages.md](guides/factor-watch-pages.md) | 「N 因子观察台/涨跌怎么看」类需求：结论前置 + N 因子卡五件套 + 分组图表 + 数据节奏分层；按结构合同自建，验收含因子页硬门槛 |

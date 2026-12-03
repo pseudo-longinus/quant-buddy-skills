@@ -388,9 +388,15 @@ python scripts/static_page.py autotag '{"html_file":"output/pages/dash.html"}'  
 | `page_id` | string | 二选一 | 要下载的页面（来自上次 upload / list） |
 | `url` | string | 二选一 | 页面公开链接（会自动从中解析 page_id） |
 | `save` | string | ❌ | 落盘路径（相对则相对 skill 根）；不传则把 `html` 放进返回 JSON |
+| `target_block_id` | string | ❌ | 单区块维护时使用当前 `page_blocks` 中的真实 ID；锁定后返回 `target_block` |
+| `expected_current_version_id` | string | ❌ | 锁定目标时传入区块目录返回的版本 ID，防止发现目标后页面已被更新 |
 | `final_response` | boolean | ❌ | 默认 `false`。仅保留给普通自有页面只读兼容；published template direct 禁止使用 |
 
 返回（save 时）：`{ code:0, page_id, owner, title, description, url, agent_reply_template, size, sha256, sha256_match, saved_to }`
+
+WebAgent 当前轮的「把某某那块改一下」匹配多个区块时，`block_target_clarification` 列出候选；尝试锁定或写入会返回 `BLOCK_EDIT_TARGET_AMBIGUOUS`，应先请用户指明。
+
+声明语义区块的页面同时返回 `page_blocks` 和 `block_edit_rule`。先用 `interpret` 确认原位维护权限，再依照目录选择并锁定唯一目标；有歧义先向用户确认。详见[区块维护](../guides/page-blocks.md)。
 
 默认返回 `agent_reply_hint`（`terminal:false`、`resource_role:existing_page`），即使页面带有 `agent_reply_template` 也不能据此最终收口。普通自有页面显式传 `final_response:true` 时仍可返回兼容只读终态；published template direct 必须走 `direct_deliver`（兼容底层入口为 `direct_finalize`）。
 

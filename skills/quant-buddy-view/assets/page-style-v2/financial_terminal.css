@@ -1,0 +1,115 @@
+/* QuantBuddy | Dark market terminal, version 2 */
+html[data-qb-page-style="financial_terminal"] {
+  --qb-terminal-bg: #090a0c;
+  --qb-terminal-panel: #101216;
+  --qb-terminal-cell: #15181d;
+  --qb-terminal-rule: #333a44;
+  --qb-terminal-ink: #e1e6ed;
+  --qb-terminal-muted: #a4afbe;
+  --qb-terminal-accent: #efc472;
+  background: var(--qb-terminal-bg);
+}
+html[data-qb-page-style="financial_terminal"] body { background: var(--qb-terminal-bg); }
+html[data-qb-page-style="financial_terminal"] main {
+  --qb-canvas: var(--qb-terminal-bg);
+  --qb-surface: var(--qb-terminal-panel);
+  --qb-text: var(--qb-terminal-ink);
+  --qb-muted: var(--qb-terminal-muted);
+  --qb-border: var(--qb-terminal-rule);
+  --qb-accent: var(--qb-terminal-accent);
+  --qb-up: #ff7676;
+  --qb-down: #54d8a0;
+  color-scheme: dark;
+  width: 100%; max-width: 1560px; box-sizing: border-box; margin-inline: auto;
+  padding: 12px clamp(6px, 1.2vw, 16px) 18px;
+  color: var(--qb-terminal-ink);
+  font: 13px/1.5 system-ui, "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+html[data-qb-page-style="financial_terminal"] main h1 {
+  margin: 0; max-width: none; color: var(--qb-terminal-ink);
+  font: 700 clamp(17px, 2vw, 24px)/1.25 system-ui, "Microsoft YaHei", sans-serif;
+  text-wrap: wrap; overflow-wrap: anywhere;
+}
+html[data-qb-page-style="financial_terminal"] main :is(.page-head, .std-hero) {
+  margin: 0 0 6px; padding: 0 0 6px; border-bottom: 1px solid var(--qb-terminal-rule);
+}
+html[data-qb-page-style="financial_terminal"] main :is(.dek, .subtitle, .lead-note, .qb-style-lead) {
+  margin: 4px 0; max-width: 90ch; color: var(--qb-terminal-muted); font-size: 12px; line-height: 1.5;
+}
+html[data-qb-page-style="financial_terminal"] main :is(.scope-row, .meta-row, .std-lead) { margin-top: 5px; gap: 4px; }
+html[data-qb-page-style="financial_terminal"] main :is(.kicker, .eyebrow) {
+  margin: 0 0 3px; color: var(--qb-terminal-accent); font-size: 11px; letter-spacing: .03em;
+}
+html[data-qb-page-style="financial_terminal"] main :is([id^="blk_"], .card, .qb-terminal-surface) {
+  min-width: 0; box-sizing: border-box; margin-block: 4px; padding: 6px 8px;
+  background: var(--qb-terminal-panel); color: var(--qb-terminal-ink);
+  border: 1px solid var(--qb-terminal-rule); border-radius: 0; box-shadow: none;
+  scroll-margin-top: 4rem; overflow-wrap: anywhere;
+}
+html[data-qb-page-style="financial_terminal"] main .block::before { background: none; }
+html[data-qb-page-style="financial_terminal"] main :is(.block-head, .card-head) { margin: 0 0 5px; }
+html[data-qb-page-style="financial_terminal"] main :is(h2, h3, .text-panel strong) { color: var(--qb-terminal-ink); }
+html[data-qb-page-style="financial_terminal"] main :is([id^="blk_"], .card) h2 {
+  margin: 0 0 4px; padding-inline-start: 6px; border-inline-start: 2px solid var(--qb-terminal-accent);
+  color: var(--qb-terminal-ink); font-size: 14px; line-height: 1.3;
+}
+html[data-qb-page-style="financial_terminal"] main :is(.block-code, .live-pill, .risk-pill, .scope-row span, .text-panel code) {
+  padding: 1px 4px; background: var(--qb-terminal-cell); color: var(--qb-terminal-muted);
+  border: 1px solid var(--qb-terminal-rule); border-radius: 0; font-size: 11px;
+}
+html[data-qb-page-style="financial_terminal"] main span.live-pill { color: #80dfaf; }
+html[data-qb-page-style="financial_terminal"] main .live-pill .dot { background: currentColor; box-shadow: none; }
+html[data-qb-page-style="financial_terminal"] main span.risk-pill { color: var(--qb-terminal-accent); }
+html[data-qb-page-style="financial_terminal"] main :is(.market-grid, .market-side, .valuation-grid, .risk-grid, #grid, .qb-compose-panels) { gap: 4px; }
+html[data-qb-page-style="financial_terminal"] main .market-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+html[data-qb-page-style="financial_terminal"] main .market-side {
+  grid-template: auto / repeat(2, minmax(0, 1fr));
+}
+html[data-qb-page-style="financial_terminal"] main :is(.price-card, .mini-stat, .valuation-card, .risk-card, .qb-terminal-cell) {
+  min-width: 0; min-height: 0; padding: 5px 8px; justify-content: flex-start;
+  background: var(--qb-terminal-cell); color: var(--qb-terminal-ink);
+  border: 1px solid var(--qb-terminal-rule); border-radius: 0; box-shadow: none;
+}
+html[data-qb-page-style="financial_terminal"] main .valuation-card:hover { border-color: #687588; transform: none; }
+html[data-qb-page-style="financial_terminal"] main :is(.price-line, .valuation-value-line) { margin: 2px 0; gap: 4px; }
+html[data-qb-page-style="financial_terminal"] main #marketClose,
+html[data-qb-page-style="financial_terminal"] main .big {
+  color: var(--qb-terminal-ink); font-size: clamp(25px, 3vw, 35px); line-height: 1.08;
+}
+html[data-qb-page-style="financial_terminal"] main :is(.mini-stat strong, .valuation-value) { font-size: 18px; line-height: 1.2; }
+html[data-qb-page-style="financial_terminal"] main :is(.mini-stat strong, .big, [data-qb-metric]).up { color: var(--qb-up); }
+html[data-qb-page-style="financial_terminal"] main :is(.mini-stat strong, .big, [data-qb-metric]).down { color: var(--qb-down); }
+html[data-qb-page-style="financial_terminal"] main :is(.metric-label, .metric-date, .metric-caption, .mini-stat > span, .mini-stat small, .valuation-name, .valuation-unit, .valuation-date, .unit, .module-status, .desc) {
+  color: var(--qb-terminal-muted); font-size: 11px; line-height: 1.45;
+}
+html[data-qb-page-style="financial_terminal"] main :is(.metric-date b, .valuation-date b, .risk-foot b) { color: var(--qb-terminal-ink); }
+html[data-qb-page-style="financial_terminal"] main .metric-caption { margin: 2px 0 0; }
+html[data-qb-page-style="financial_terminal"] main :is(.block-note, .valuation-foot p, .risk-card p, .risk-foot, .text-panel, .std-lead .text-panel) {
+  color: var(--qb-terminal-muted); font-size: 12px; line-height: 1.5;
+}
+html[data-qb-page-style="financial_terminal"] main :is(.block-note, .risk-foot) { margin: 5px 0 0; }
+html[data-qb-page-style="financial_terminal"] main .valuation-foot { margin-top: 5px; padding-top: 4px; border-color: var(--qb-terminal-rule); gap: 4px; }
+html[data-qb-page-style="financial_terminal"] main .risk-card h3 { margin: 3px 0; font-size: 13px; }
+html[data-qb-page-style="financial_terminal"] main .risk-foot {
+  padding: 4px 7px; background: var(--qb-terminal-cell); border-radius: 0;
+  border-inline-start: 2px solid var(--qb-terminal-rule);
+}
+html[data-qb-page-style="financial_terminal"] main .module-status { margin: 4px 0 0; padding: 0; min-height: 0; }
+html[data-qb-page-style="financial_terminal"] main .risk-kicker { color: var(--qb-terminal-accent); }
+html[data-qb-page-style="financial_terminal"] main .module-status[data-state="ok"] { color: #80dfaf; }
+html[data-qb-page-style="financial_terminal"] main .module-status[data-state="error"] { color: #ff9292; }
+html[data-qb-page-style="financial_terminal"] main table {
+  border-collapse: collapse; color: var(--qb-terminal-ink); background: var(--qb-terminal-panel);
+  font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums lining-nums;
+}
+html[data-qb-page-style="financial_terminal"] main :is(th, td) { padding: 3px 6px; border-color: var(--qb-terminal-rule); }
+html[data-qb-page-style="financial_terminal"] main th { background: var(--qb-terminal-cell); color: var(--qb-terminal-ink); font-size: inherit; }
+html[data-qb-page-style="financial_terminal"] main :is(.body.table, .prose-table) { border-color: var(--qb-terminal-rule); border-radius: 0; }
+html[data-qb-page-style="financial_terminal"] main tbody tr:hover { background: #20252c; }
+html[data-qb-page-style="financial_terminal"] main a { color: #9ec9ff; }
+html[data-qb-page-style="financial_terminal"] main :focus-visible { outline: 2px solid var(--qb-terminal-accent); outline-offset: 2px; }
+@media (max-width: 720px) {
+  html[data-qb-page-style="financial_terminal"] main .market-grid { grid-template-columns: minmax(0, 1fr); }
+  html[data-qb-page-style="financial_terminal"] main .valuation-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

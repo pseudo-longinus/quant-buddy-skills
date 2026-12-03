@@ -23,18 +23,18 @@ DESIGN = "compose-bespoke-v1"
 MAX_PRESENTATION_BYTES = 1024 * 1024
 ALLOWED_TAGS = {
     "main", "section", "article", "div", "header", "h1", "h2", "h3", "p", "span",
-    "strong", "em", "ul", "ol", "li", "figure", "figcaption", "details", "summary",
+    "strong", "em", "a", "ul", "ol", "li", "figure", "figcaption", "details", "summary",
     "table", "thead", "tbody", "tr", "th", "td", "style", "h4", "br",
 }
 # Harmless presentational aliases are normalised instead of rejected.
 TAG_ALIASES = {"b": "strong", "i": "em"}
 # <br> is the only void element; it is emitted self-closed and never pushed on the stack.
 VOID_TAGS = {"br"}
-ALLOWED_ATTRS = {"class", "id", "open", "style", "aria-label", "role"}
+ALLOWED_ATTRS = {"class", "id", "open", "style", "aria-label", "aria-labelledby", "role"}
 # role is limited to harmless landmark/structure values; anything else is rejected.
 ALLOWED_ROLES = {"img", "list", "listitem", "region", "group", "figure", "table", "row", "cell", "columnheader", "rowheader", "note", "status", "presentation", "none"}
 ALLOWED_DATA_ATTRS = {
-    "data-qb-panel", "data-qb-summary", "data-qb-metric", "data-qb-page-design",
+    "data-block-purpose", "data-qb-panel", "data-qb-summary", "data-qb-metric", "data-qb-page-design",
     "data-qb-page-title", "data-qb-sources", "data-qb-bar-list", "data-qb-bar-row",
     "data-qb-delivery-kind", "data-qb-research-status",
 }
@@ -137,6 +137,8 @@ class _SafePresentationParser(HTMLParser):
         self.mounts: list[dict[str, Any]] = []
         self.all_mounts: list[str] = []
         self.ids: list[str] = []
+        self.emitted_ids: set[str] = set()
+        self.link_targets: set[str] = set()
         self.details_depth = 0
         self.node_index = 0
         self.mount_h1_count = 0
@@ -152,19 +154,27 @@ class _SafePresentationParser(HTMLParser):
         for raw_key, raw_value in attrs:
             key = str(raw_key or "").strip()
             value = str(raw_value or "")
-            if key.startswith("on") or key.lower() in {"href", "src", "srcset", "action", "formaction", "xlink:href"}:
+            if key == "href" and tag == "a" and self.main_depth:
+                if not value.startswith("#") or not ID_PATTERN.fullmatch(value[1:]):
+                    raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", "Presentation 链接只允许页内 #id")
+                self.link_targets.add(value[1:])
+            elif key.startswith("on") or key.lower() in {"href", "src", "srcset", "action", "formaction", "xlink:href"}:
                 raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", f"Presentation 禁止属性 {key}")
             if key == "style":
                 value = _safe_style_attribute(value)
             if key == "role" and value.strip().lower() not in ALLOWED_ROLES:
                 raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", f"role 不支持取值 {value}")
-            if key not in allowed and not (key.startswith("data-qb-") and key in ALLOWED_DATA_ATTRS):
+            # a 的页内 #id 链接在上方已单独校验；其余 href/src 类属性一律禁止。
+            if key not in allowed and not (key.startswith("data-qb-") and key in ALLOWED_DATA_ATTRS) \
+                    and not (key == "href" and tag == "a"):
                 raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", f"标签 <{tag}> 不支持属性 {key}")
             if FORBIDDEN_HTML_PATTERN.search(value):
                 raise _error("PRESENTATION_CREDENTIAL_FORBIDDEN", "Presentation HTML 不能包含凭据或运行时标识")
             pieces.append(f'{key}="{html_escape(value, quote=True)}"')
             if key == "id":
                 self.ids.append(value)
+                if self.main_depth and tag not in {"main", "style"}:
+                    self.emitted_ids.add(value)
             if key == "data-qb-panel":
                 self.node_index += 1
                 self.all_mounts.append(value)
@@ -322,6 +332,9 @@ def load(task: str, presentation: Any, panels: list[dict[str, Any]]) -> dict[str
         )
     if parser.ids and len(parser.ids) != len(set(parser.ids)):
         raise _error("PRESENTATION_ID_DUPLICATE", "Presentation id 重复")
+    if missing_targets := parser.link_targets - parser.emitted_ids:
+        raise _error("PRESENTATION_LINK_TARGET_MISSING", "Presentation 链接必须指向本片段内的实际节点",
+                     missing_targets=sorted(missing_targets))
 
     body = "".join(parser.main_parts)
     css = _safe_css("".join(parser.style_parts))

@@ -2,6 +2,9 @@
 import re
 import common as C
 
+# Mirror claw-backend/src/host-delivery-recovery.js.
+_GRANT_REQUEST = r'(?:保持|保留|使用|绑定)\s*(?:原有|现有)?\s*(?:真实)?\s*数据授权'
+
 
 def live_requested(query):
     """Ignore explicitly deferred followups, not the current request's live intent.
@@ -13,7 +16,7 @@ def live_requested(query):
     deferred = r'^(?:实时追问后|(?:后续|下一轮|以后|之后)(?:要求|追问|需要)|(?:如果|若|当)(?:用户|我)(?:追问|要求).*?(?:实时|自动更新|持续刷新))'
     active = [part for part in clauses if not (
         re.search(deferred, part.strip()) and not re.search(r'现在|本轮|立即|马上', part))]
-    return bool(re.search(r'实时|持续刷新|自动更新|不再是昨天', '\n'.join(active)))
+    return bool(re.search(r'实时|持续刷新|自动更新|不再是昨天|' + _GRANT_REQUEST, '\n'.join(active)))
 
 
 
@@ -32,8 +35,8 @@ def live_required(params):
     # Quoted examples and explicitly negated capabilities are not requests.
     # Remove only those mentions; a separate positive instruction still counts.
     query=re.sub(r'“[^”]*”|「[^」]*」|‘[^’]*’|"[^"\n]*"|\'[^\'\n]*\'', '', query)
-    query=re.sub(r'(?<!不)(?<!不是)(?<!并非)(?:不(?:要|要求|需要|用)|无需|无须|勿|别|禁止|不能)'
-                 r'\s*(?:再|进行|使用|启用|开启)?\s*(?:实时|持续刷新|自动更新)', '', query)
+    query=re.sub(r'(?<!不)(?<!不是)(?<!并非)(?:不(?:要|要求|需要|用)|无需|无须|勿|别|禁止|不能|不(?:再)?(?=\s*(?:保持|保留|使用|绑定)))'
+                 r'\s*(?:再|进行|使用|启用|开启|继续)?\s*(?:实时|持续刷新|自动更新|' + _GRANT_REQUEST + ')', '', query)
     return params.get('require_live_data') is True or live_requested(query)
 
 

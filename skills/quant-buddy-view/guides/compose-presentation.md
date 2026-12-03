@@ -43,10 +43,13 @@ Compose 会把 `panels[].id="main-chart"` 的标准 `line/bar/table/number/text/
 
 - 文件必须在当前任务的 `SESSION_WORKSPACE` / `QBV_OUTPUT_ROOT` 下。
 - 只允许白名单结构标签和展示类 CSS；禁止 script、iframe、form、外部资源、inline event、`javascript:` URL、`position:fixed`、`@import/url()`。
+- `<a href="#figure_trend">` 这类页内链接仅可指向本 Presentation 正文内的唯一 ID；禁止外链和指向外层 shell 的链接。
 - 禁止写入 signature、api key、grant_id、package_id 或任何运行时凭据。
 - 数据面板仍由 `compose_page` 校验 runtime role / snapshot role，并使用标准 renderer；模型不能手写取数内核或伪造数据合同。
 
 ## 页面组织
+
+已选择预设时，先按 [预设风格](page-style-presets.md#生成前选读样例) 阅读对应的生成参考，再写 Presentation；下方为未选择预设时的通用组织方式。保留本模式对摘要、核心指标、挂载点和可用 CSS 的要求。
 
 - 首屏先给：标题、一句话结论、3–4 个核心指标、主图或主表。
 - 原始长表放 `<details>` 或页面底部；不能搬到首屏充当“证据”。

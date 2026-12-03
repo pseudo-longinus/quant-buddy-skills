@@ -5,12 +5,14 @@ Locks serialize local callers only. No remote atomic/CAS guarantees are claimed.
 import copy
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 import common as C
 import execution_plan as EP
 
 FILE = 'receipts/delivery-state.json'
+STYLE_RECHECK_REQUIRED = 'PAGE_STYLE_RECHECK_REQUIRED'
 DETERMINISTIC_REJECTIONS = frozenset({
     'PAGE_VERSION_CONFLICT', 'IDEMPOTENCY_KEY_REUSED',
     'WRITE_APPLIED_NOT_CURRENT', 'BAD_CHANGE_ASPECT', 'SCENE_TAG_NOT_FOUND',
@@ -68,6 +70,18 @@ def flags(state):
     return {'written': bool(written), 'public_reachable': reachable, 'verified': bool(verified)}
 
 
+def confirmed_style_write(state, turn_id):
+    write = state.get('last_write') or {}
+    return bool(turn_id and write.get('turn_id') == turn_id and write.get('status') == 'confirmed'
+                and (write.get('block_edit') or {}).get('style_changed'))
+
+
+def style_recheck(task, page):
+    return {'code': 1, 'error': STYLE_RECHECK_REQUIRED, 'published': True, 'written': True, 'verified': False,
+            'page_id': page, 'message': '本轮风格切换已写入。只复验现有版本，不要重新发布或修订计划。',
+            'next_action': {'command': 'verify_published', 'params': {'task_id': task, 'page_id': page}}}
+
+
 def initialize(task, page):
     """Only call after successful new_page, not after loading an arbitrary old URL."""
     with EP.locked(task):
@@ -97,7 +111,7 @@ def _remote(meta):
             'sha256': meta.get('sha256'), 'url': meta.get('public_url') or meta.get('url') or meta.get('download_url')}
 
 
-def prepare_write(plan, candidate_hash, observed, request_body=None, content_kind="candidate"):
+def prepare_write(plan, candidate_hash, observed, request_body=None, content_kind="candidate", *, block_edit=None):
     """Record intent before write. Uncertain prior writes never retry blindly."""
     task, page = plan['task_id'], plan['target_page_id']
     current = _remote(observed)
@@ -132,6 +146,10 @@ def prepare_write(plan, candidate_hash, observed, request_body=None, content_kin
         turn_id = C.current_trace_context().get('turn_id')
         if turn_id:
             intent['turn_id'] = turn_id
+        if block_edit:
+            intent['block_edit'] = {**block_edit, 'base_version_id': observed.get('current_version_id') or observed.get('version_id')}
+        state.pop('block_changes', None)
+        state.pop('pending_block_changes', None)
         state['last_write'] = intent
         if content_kind != 'progress':
             state.update(execution_status='running', current_step='final_publish',
@@ -163,6 +181,20 @@ def record_write(plan, result, expected_idempotency_key=None, content_kind='cand
         remote = _remote(result)
         if result.get('code') == 0 and remote['page_id'] == plan['target_page_id'] and remote['sha256'] and remote['version_no'] is not None:
             write.update(status='confirmed', remote=remote, confirmed_result={k:v for k,v in result.items() if k not in ('signature','api_key')})
+            edit = write.get('block_edit') or {}
+            version_id = result.get('version_id') or result.get('current_version_id')
+            added = edit.get('added_block_ids') or []
+            updated = edit.get('updated_block_ids') or []
+            if (edit and (added or updated) and write.get('turn_id')
+                    and result.get('idempotent') is not True and version_id != edit['base_version_id']
+                    and isinstance(version_id, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,160}', version_id)):
+                state['pending_block_changes'] = {
+                    'version_id': version_id, 'version_no': remote['version_no'], 'sha256': remote['sha256'],
+                    'candidate_blocks_sha256': edit['candidate_blocks_sha256'],
+                    'candidate_document_sha256': write['candidate_hash'],
+                    'added_block_ids': added, 'updated_block_ids': updated,
+                    **({'focus_block_id': added[0]} if added else {}),
+                }
             # Do not promote last_good until the public verification succeeds.
             if content_kind!='progress':state.update(delivery_state='partial', written=True, public_reachable=None, verified=False)
             else:state.pop('progress_sync_error',None)
@@ -236,7 +268,7 @@ def reconcile_write(plan, trace_id, outcome):
 NETWORK_UNREACHABLE = 'network_unreachable'
 
 
-def mark_verified(plan, result, *, complete, failure_kind=None, params=None):
+def mark_verified(plan, result, *, complete, failure_kind=None, params=None, block_proof=None):
     with EP.locked(plan['task_id']):
         state = load(plan['task_id'], plan['target_page_id'])
         write = state.get('last_write') or {}
@@ -275,6 +307,11 @@ def mark_verified(plan, result, *, complete, failure_kind=None, params=None):
             state['degraded_live_fallback'] = True
         else:
             state.pop('degraded_live_fallback', None)
+        if (block_proof is not None and block_proof == state.get('pending_block_changes')
+                and write.get('status') == 'confirmed' and write.get('turn_id') == state.get('turn_id')
+                and block_proof.get('sha256') == write['remote'].get('sha256')
+                and block_proof.get('version_no') == write['remote'].get('version_no')):
+            state['block_changes'] = {k: v for k, v in block_proof.items() if not k.startswith('candidate_')}
         receipt = {
             'task_id':plan['task_id'],'turn_id':C.current_trace_context().get('turn_id') or state.get('turn_id'),
             'page_id':plan['target_page_id'],'version_no':write['remote'].get('version_no'),

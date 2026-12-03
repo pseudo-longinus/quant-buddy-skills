@@ -281,7 +281,7 @@ def record(params, result):
     # structured live-data routing parameters — are caller input errors, not
     # candidate defects; they must not consume the repair budget, mark the
     # candidate as failed, nor trigger forced methodology-page recovery.
-    if result.get('retired_path') or result.get('error') in CALLER_INPUT_ERRORS:
+    if result.get('retired_path') or result.get('error') in CALLER_INPUT_ERRORS or result.get('error') == DS.STYLE_RECHECK_REQUIRED:
         return result
     # Stale plan parameters are an input error carrying the current plan.
     if result.get('error') == 'PLAN_REVISION_CONFLICT': return result
@@ -651,7 +651,10 @@ def _researched_title(topic):
 def recover(params):
     task = params['task_id']
     plan = EP.load(task)
-    if plan and (DS.load(task,plan['target_page_id']).get('last_write') or {}).get('status') in ('pending','unknown'):
+    public = DS.load(task, plan['target_page_id']) if plan else None
+    if public and DS.confirmed_style_write(public, C.current_trace_context().get('turn_id')):
+        return DS.style_recheck(task, plan['target_page_id'])
+    if public and (public.get('last_write') or {}).get('status') in ('pending','unknown'):
         raise EP.PlanError('PUBLISH_OUTCOME_UNKNOWN','先核对已有写入，不能自动重发')
     from delivery_requirements import recovery_boundary
     blocked=recovery_boundary(params,plan,DS.load(task,plan['target_page_id']) if plan else None)
@@ -798,9 +801,16 @@ def _recover(params):
         evidence_roles, evidence_titles = _freeze_receipt_evidence(task, plan, prior, panels)
         frozen = list(evidence_roles)
     if public.get('last_good_version') and (missing or not frozen or evidence_roles or plan.get('require_live_data')):
+        # 原页保住不动是底线；但跨轮次重做时不能把 Agent 推回 delivery_status 循环，
+        # 计划已绑定候选路径（publish_verified/compose_page）时直接给出可用下一步。
+        import static_page as SP
+        next_action = {'command': 'delivery_status', 'params': {'task_id': task}}
+        handoff = SP._planned_publish_next_action(task)
+        if handoff and handoff.get('command') != 'delivery_status':
+            next_action = handoff
         return {'code': 1, 'error': 'PRESERVED_LAST_GOOD_PAGE', 'terminal':False,
                 'message':'本轮更新未完成；已保留原可读页面，不能用部分结果覆盖',
-                'preserved_version':public['last_good_version'], 'next_action':{'command':'delivery_status','params':{'task_id':task}}}
+                'preserved_version':public['last_good_version'], 'next_action':next_action}
     if frozen:
         # Preserve original formula/read contracts and all requested outputs.
         mapping = {role['role_id']:role for role in frozen}

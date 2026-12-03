@@ -138,10 +138,10 @@ setBar($("valuationBars"), [
 ## 五步接入
 
 1. 先查在线模板；一旦本轮路由为 `unmatched`，必须写 bespoke 主体 HTML，不得用 `build_dashboard` 整页替代。
-2. 主体 HTML 放入 `QB_SHARED_*` 占位，并调用 `QBShareShell.init({ onRefresh: load, getPosterData })`。
+2. 主体 HTML 放入 `QB_SHARED_*` 占位。把 `<!-- QB_SHARED_SHELL_JS -->` 放在调用 `QBShareShell.init({ onRefresh: load, getPosterData })` 的脚本之前，或在 `DOMContentLoaded` 回调中初始化，避免页头为空。分享壳初始化不等待查数或图表。
 3. 填 `CONFIG = { endpoint, package_id, signature }`；地址按测试/正式环境填写。
 4. 用 `QB.query(CONFIG)` 取数，再用 `QB.series` / `QB.lastValue` / `QB.topValues` 解包。读取 fast_query Data Grant 时必须用 `QB.snapshotRows(out, grant_id)` 解包。
-5. 用 `compile_bespoke_page.py` 编译发布，脚本会内联 share shell、logo、qr-mini 和 data-kernel。
+5. 用 `compile_bespoke_page.py` 编译，脚本会内联 share shell、logo、qr-mini 和 data-kernel。正式写入后按 `upload` 返回的 `next_action` 调用 `verify_published`，再完成回复校验。手跑浏览器脚本可用于诊断，不能替代绑定本轮版本的验收回执。
 
 ```js
 const CONFIG = { endpoint, package_id, signature };

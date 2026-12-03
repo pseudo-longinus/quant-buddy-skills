@@ -101,7 +101,8 @@ def _check_ack(plan, intent, result):
         raise EP.PlanError('PUBLISH_ACK_INVALID', '现有更新接口未返回目标页的有效版本/哈希/链接；不能确认发布成功')
 
 
-def write(plan, body, endpoint, key, observe, content_kind='candidate', read_only=False):
+def write(plan, body, endpoint, key, observe, content_kind='candidate', read_only=False, *,
+          prepare_block_edit=None, before_new_write=None):
     preview_error = SSC.public_preview_context_error(body.get('html') if isinstance(body, dict) else '')
     if preview_error:
         return {**preview_error, 'publish_phase': 'client_pre_write_validation', 'page_write_applied': False, 'retry_safe': True}
@@ -124,6 +125,18 @@ def write(plan, body, endpoint, key, observe, content_kind='candidate', read_onl
                 return _fail('PUBLISH_OUTCOME_UNKNOWN', '上次更新结果不确定；现有接口不能证明请求是否仍会执行，不自动重发或改用新任务绕过',
                              next_action={'command': 'delivery_status'}, write_consistency=CONSISTENCY)
             candidate_hash = hashlib.sha256(body['html'].encode('utf-8')).hexdigest()
+            # A retry must use the note derived from the original edit base;
+            # the now-current document is already the candidate, not its base.
+            saved_edit = previous.get('block_edit') or {}
+            if not read_only and DS.confirmed_style_write({'last_write': previous}, C.current_trace_context().get('turn_id')):
+                return DS.style_recheck(plan['task_id'], plan['target_page_id'])
+            same_document = (previous.get('status') == 'confirmed'
+                             and previous.get('candidate_hash') == candidate_hash
+                             and previous.get('plan_hash') == plan['plan_hash']
+                             and previous.get('turn_id') == C.current_trace_context().get('turn_id')
+                             and DS._remote(observed) == previous.get('remote'))
+            if prepare_block_edit and same_document and saved_edit.get('change_note'):
+                body['change_note'] = saved_edit['change_note']
             if read_only:
                 remote = DS._remote(observed)
                 confirmed = previous.get('remote') or {}
@@ -138,6 +151,7 @@ def write(plan, body, endpoint, key, observe, content_kind='candidate', read_onl
             import page_baseline
             expected = page_baseline.expected({**body,'task_id':plan['task_id']})
             current = observed.get('current_version_id') or observed.get('version_id')
+            block_edit = None
             same_confirmed = (previous.get('status') == 'confirmed'
                               and previous.get('candidate_hash') == candidate_hash
                               and previous.get('request_body_sha256') == EP.digest(mutation_body(body))
@@ -148,7 +162,12 @@ def write(plan, body, endpoint, key, observe, content_kind='candidate', read_onl
                 if not (expected or current):
                     return _fail('PUBLISH_VERSION_REQUIRED', '缺少服务端版本ID，不能执行并发安全更新')
                 body['expected_current_version_id'] = expected or current
-            prepared = DS.prepare_write(plan, candidate_hash, observed, request_body=mutation_body(body), content_kind=content_kind)
+                if before_new_write:
+                    before_new_write(observed)
+                if prepare_block_edit and expected and content_kind == 'candidate':
+                    block_edit = prepare_block_edit(body, observed)
+            prepared = DS.prepare_write(plan, candidate_hash, observed, request_body=mutation_body(body), content_kind=content_kind,
+                                        **({'block_edit': block_edit} if block_edit else {}))
             if prepared.get('reuse_result'):
                 result = previous.get('confirmed_result')
                 if not result:

@@ -129,6 +129,30 @@ def _candidate(params):
     return path, document, hashlib.sha256(raw).hexdigest()
 
 
+def _block_review(task, page, source, candidate):
+    import page_blocks as PB
+    if 'data-qb-page-blocks' not in source:
+        return {}
+    try:
+        previous, current = PB.inspect(source), PB.inspect(candidate)
+    except PB.BlockError:
+        return {}
+    import page_baseline
+    clarification = page_baseline.block_clarification(previous, page_baseline.host_block_reference())
+    if clarification:
+        raise clarification
+    if previous is None or current is None:
+        return {}
+    scope = page_baseline.block_edit_scope(task, page)
+    return {'block_changes': PB.compare(previous, current),
+            'block_edit_review': {
+                'locked': scope is not None,
+                **({'target_block_id': scope['block_id']} if scope else {}),
+                'instruction': ('发布前核对实际区块差异。修改单个已有区块时先锁定唯一目标，只改该区块并保留 ID；'
+                                '目标不明确先向用户确认，本轮不要发布。明确新增时只插入新块，不改已有块或其序号。'),
+            }}
+
+
 def prepare(sp, params):
     try:
         plan = EP.require(str(params.get('task_id') or ''), page_id=params.get('page_id'), plan_hash=params.get('plan_hash'))
@@ -160,6 +184,7 @@ def prepare(sp, params):
         turn = C.current_trace_context().get('turn_id')
         if not turn:
             raise EP.PlanError('MAINTENANCE_TURN_REQUIRED', '维护需要可信的当前用户轮次')
+        block_review = _block_review(plan['task_id'], plan['target_page_id'], source, document)
         record = {'version': VERSION, 'task_id': plan['task_id'], 'page_id': plan['target_page_id'],
                   'page_title': title_check,
                   'plan_hash': plan['plan_hash'], 'turn_id': turn, 'base': base,
@@ -190,8 +215,9 @@ def prepare(sp, params):
         return {'code': 0, 'terminal': False, 'page_id': plan['target_page_id'], 'base': base,
                 'candidate_sha256': candidate_hash, 'runtime_unchanged': mode == 'presentation',
                 **({'loading_review': loading_review} if loading_review is not None else {}),
-                'maintenance_receipt_file': str(receipt),
-                'next_action': {'command': 'publish_verified', 'params_file': str(publish_path)}}
+                'maintenance_receipt_file': str(receipt), **block_review,
+                'next_action': {'command': 'publish_verified', 'params_file': str(publish_path),
+                                **({'instruction': block_review['block_edit_review']['instruction']} if block_review else {})}}
     except EP.PlanError as exc:
         return exc.as_dict()
     except PTC.TitleError as exc:

@@ -1,6 +1,13 @@
 // Serialized into the browser by both verification engines; keep self-contained.
-export function dashboardDesignMetrics(required = false) {
+export function dashboardDesignMetrics(options = false) {
+  const required = options === true || options?.required === true;
+  const sheets = document.querySelectorAll('style[data-qb-page-style-sheet]');
+  const sheet = sheets.length === 1 && sheets[0].parentNode === document.head ? sheets[0] : null;
+  const preset = sheet && (options?.styleSheets || []).find(item =>
+    item.style === document.documentElement.dataset.qbPageStyle &&
+    item.revision === sheet.dataset.qbPageStyleSheet && item.text === sheet.textContent);
   const problems = [];
+  if (preset && !document.querySelector('main h1')) problems.push('预设活页的主标题须位于 main 正文内，使预设样式实际生效');
   const rankingGroups = [];
   const metadataKeys = new Set(['total_assets', 'valid_assets', 'returned_assets', 'is_truncated', 'warning']);
   for (const table of document.querySelectorAll('table')) {
@@ -14,7 +21,7 @@ export function dashboardDesignMetrics(required = false) {
     }
   }
   const root = document.querySelector('[data-qb-page-design]');
-  if (!root) return { required, problems: [...problems, ...(required ? ['缺少自建页设计根节点，不能跳过设计验收'] : [])] };
+  if (!root) return { required, pageStyle: preset?.style ?? null, problems: [...problems, ...(required ? ['缺少自建页设计根节点，不能跳过设计验收'] : [])] };
   if (/排名|强弱|榜单|top\s*\d+/i.test(root.querySelector('h1')?.textContent || '')) {
     const primaryTables = [...root.querySelectorAll('table')].filter(t=>!t.closest('details,.text-panel'));
     if (primaryTables.length > 1 && !root.querySelector('.body.bar')) problems.push('排名页不能堆叠多张全量表；先呈现强弱柱图，再保留一张可展开的完整对照表');
@@ -175,10 +182,15 @@ export function dashboardDesignMetrics(required = false) {
       if (visible(el) && parseFloat(getComputedStyle(el).fontSize) < min - 0.1) problems.push(`${name}小于 ${min}px：${label(el)}`);
     }
   };
-  checkSize('h1', window.innerWidth <= 680 ? 28 : 36, '主标题');
-  checkSize('.card:not(.card-number) .card-head :is(h2,h3), [data-qb-module-title]', 18, '模块标题');
-  checkSize('.text-panel, [data-qb-prose]', 18, '正文');
-  checkSize('th, td', 14, '表格文字');
+  const compact = preset?.style === 'financial_terminal';
+  const report = preset?.style === 'research_report';
+  const narrow = window.innerWidth <= 680;
+  const titleMin = compact ? Math.min(24, Math.max(17, window.innerWidth * .02))
+    : report ? Math.min(36, Math.max(26, window.innerWidth * .04)) : narrow ? 28 : 36;
+  checkSize('h1', titleMin, '主标题');
+  checkSize('.card:not(.card-number) .card-head :is(h2,h3), [data-qb-module-title]', compact ? 12 : 18, '模块标题');
+  checkSize('.text-panel, [data-qb-prose]', compact ? 12 : report ? 16 : 18, '正文');
+  checkSize('th, td', compact ? 12 : 14, '表格文字');
   for (const el of root.querySelectorAll('.text-panel, [data-qb-prose]')) {
     if (!visible(el)) continue;
     const style = getComputedStyle(el);
@@ -228,7 +240,7 @@ export function dashboardDesignMetrics(required = false) {
     return {version:1, warnings:[...new Set(warnings)], firstScreenSummary,
       longTableInFirstScreen:firstScreenLongTable, interactiveChartPresent, interactiveRequired};
   })();
-  return { required: true, version: root.dataset.qbPageDesign, firstScreenEvidence, firstScreenSummary: methodologySummary || composeQuality.firstScreenSummary, firstScreenDiagnostics, problems: [...new Set(problems)],
+  return { required: true, version: root.dataset.qbPageDesign, pageStyle: preset?.style ?? null, firstScreenEvidence, firstScreenSummary: methodologySummary || composeQuality.firstScreenSummary, firstScreenDiagnostics, problems: [...new Set(problems)],
     composeQuality, rankingEvidence: {version:1, groups:rankingGroups, assets:[...assets], observationDates} };
 
 }

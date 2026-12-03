@@ -407,7 +407,9 @@ def route_live_page(
         hint = _compact_text(os.environ.get('QB_HOST_FAST_TRACK_ASSET'))
         analysis_asset = _bare_a_share(hint) if hint else None
         reasons = ['single_a_share_analysis_fast_page', 'host_fast_track']
-    if bare_asset or analysis_asset:
+    # User-selected presentation requires an authored page. The stock fast
+    # endpoint renders a fixed template; leave it intact for turns without a preset.
+    if (bare_asset or analysis_asset) and os.environ.get('QB_HOST_PAGE_STYLE') not in ('financial_terminal', 'research_report'):
         next_step = {
             'skill': 'quant-buddy-view', 'guide': 'guides/answer-first.md',
             'tool': 'static_page.py new_asset_page',

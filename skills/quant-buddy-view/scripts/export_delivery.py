@@ -218,7 +218,13 @@ def export(task, turn, reply_text='', *, finalize_reply=False, plan_only=False):
                             projected['live_data_mode'] = state['live_data_mode']
                         if state.get('degraded_live_fallback') is True and state.get('live_data_mode') in ('verified_snapshot', 'researched_static'):
                             projected['degraded_live_fallback'] = True
-                        return _verify_final_reply(projected, task, turn, direct_plan, state, reply_text, finalize_reply)
+                        checked = _verify_final_reply(projected, task, turn, direct_plan, state, reply_text, finalize_reply)
+                        changes = state.get('block_changes') or {}
+                        if (checked['status'] == 'succeeded' and write.get('turn_id') == turn
+                                and changes.get('version_no') == good['version_no']
+                                and changes.get('sha256') == good.get('sha256') and changes.get('version_id')):
+                            checked['block_changes'] = changes
+                        return checked
                     error = state.get('last_error') or {}
                     if error.get('error_code'):
                         return {**result, 'status': 'failed', 'failure_stage': error.get('stage'),
@@ -319,8 +325,14 @@ def export(task, turn, reply_text='', *, finalize_reply=False, plan_only=False):
                 result[dst] = value
     except (EP.PlanError, ValueError, TypeError, KeyError, OSError):
         return {'schema_version': 1, 'task_id': task, 'turn_id': turn, 'status': 'unknown'}
-    return _verify_final_reply({k:v for k,v in result.items() if v is not None},
-                               task, turn, plan, state, reply_text, finalize_reply)
+    checked = _verify_final_reply({k:v for k,v in result.items() if v is not None},
+                                  task, turn, plan, state, reply_text, finalize_reply)
+    changes = state.get('block_changes') or {}
+    if (checked['status'] == 'succeeded' and write.get('turn_id') == turn
+            and good == write.get('remote') and changes.get('version_no') == good.get('version_no')
+            and changes.get('sha256') == good.get('sha256') and changes.get('version_id')):
+        checked['block_changes'] = changes
+    return checked
 
 
 if __name__ == '__main__':

@@ -103,6 +103,11 @@ def preserve_publication(params, plan, state):
         result={'code':1,'error':'PRESERVED_LAST_GOOD_PAGE','preserved_version':state['last_good_version']}
         action=reply_validation_action(task,turn,plan,state)
         if action: result['next_action']=action
+        else:
+            # 跨轮次重做自有页时保留原页是底线，但要把可用的发布路径一并给出，
+            # 不能让 Agent 在已退役的 upload/update/clone 之间打转。
+            handoff=SP._planned_publish_next_action(task)
+            if handoff and handoff.get('command')!='delivery_status': result['next_action']=handoff
         return result
     write = state.get('last_write') or {}
     if write.get('status') == 'confirmed' and write.get('content_kind', 'candidate') != 'progress':

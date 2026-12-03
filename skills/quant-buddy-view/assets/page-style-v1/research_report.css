@@ -1,0 +1,35 @@
+/* QuantBuddy | Research report, version 1 */
+html[data-qb-page-style="research_report"] {
+  background: #f3efe7;
+}
+html[data-qb-page-style="research_report"] body {
+  background: #f3efe7;
+}
+html[data-qb-page-style="research_report"] main {
+  width: 100%; max-width: 960px; box-sizing: border-box; margin-inline: auto;
+  padding-inline: clamp(12px, 5vw, 56px);
+  font: 16px/1.75 system-ui, "Microsoft YaHei", sans-serif;
+  color: #262338;
+}
+html[data-qb-page-style="research_report"] main h1 {
+  font: 700 clamp(26px, 4vw, 46px)/1.18 Georgia, "Songti SC", SimSun, serif;
+  letter-spacing: -.025em;
+}
+html[data-qb-page-style="research_report"] main [id^="blk_"] {
+  min-width: 0; box-sizing: border-box; margin-block: clamp(14px, 3vw, 30px);
+  padding: clamp(12px, 2.5vw, 28px); background: #fffdf8; color: #262338;
+  border: 0; border-top: 2px solid #9a8dba; border-radius: 0; box-shadow: none;
+  scroll-margin-top: 4rem; overflow-wrap: anywhere;
+}
+html[data-qb-page-style="research_report"] main [id^="blk_"] h2 {
+  margin: 0 0 .55em; color: #44376a;
+  font: 700 clamp(20px, 2.8vw, 28px)/1.3 Georgia, "Songti SC", SimSun, serif;
+}
+html[data-qb-page-style="research_report"] main .qb-style-lead {
+  margin-block: 14px; padding-block: 12px; border-block: 1px solid #cbbfd7;
+}
+html[data-qb-page-style="research_report"] main [id^="blk_"] table {
+  font-variant-numeric: tabular-nums lining-nums; font-size: .92em;
+}
+html[data-qb-page-style="research_report"] main [id^="blk_"] :is(th, td) { padding: .55em .65em; }
+html[data-qb-page-style="research_report"] main [id^="blk_"] th { background: #ece6f2; color: #3b2e5d; }

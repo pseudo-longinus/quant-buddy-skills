@@ -27,6 +27,7 @@ import { publicPreviewContextProblems, shareShellHeaderProblems } from './public
 import { staticImageProblems } from './image_verification.mjs';
 import { cardVisualContractProblems } from './card_visual_contract.mjs';
 import { dashboardDesignMetrics } from './dashboard_design_checks.mjs';
+import { dashboardDesignOptions } from './page_style_verification.mjs';
 import { pageTitleMetrics, pageTitleProblems } from './page_title_checks.mjs';
 import { liveAction, liveResponse, liveRequestProblems, bindingPolicy, requestBinding, bindingProblems, truncatedFullColumn } from './live_request_verification.mjs';
 import { assetInfoSelectionMetrics } from './asset_info_selection_checks.mjs';
@@ -960,7 +961,7 @@ async function playwrightBrowserChecks(pw, url, options = {}) {
       metrics.data_labels = await labelChecks.readDataLabels(fn => page.evaluate(fn));
       metrics.pageTitle = await page.evaluate(pageTitleMetrics);
       metrics.assetInfo = await page.evaluate(assetInfoSelectionMetrics);
-      metrics.dashboardDesign = await page.evaluate(dashboardDesignMetrics, options.requireDashboardDesign === true);
+      metrics.dashboardDesign = await page.evaluate(dashboardDesignMetrics, options.dashboardDesignOptions);
       metrics.images = imageMetrics;
       metrics.presentation = presentation;
       metrics.shareModal = shareModalMetrics;
@@ -1819,7 +1820,7 @@ async function cdpBrowserChecks(url, options = {}) {
       if (assetInfoMetrics.exceptionDetails) throw new Error('Company selection checks failed to execute');
       evaluated.result.value.assetInfo = assetInfoMetrics.result?.value || null;
       const designMetrics = await cdp.send('Runtime.evaluate', {
-        expression: `(${dashboardDesignMetrics.toString()})(${options.requireDashboardDesign === true})`, returnByValue: true,
+        expression: `(${dashboardDesignMetrics.toString()})(${JSON.stringify(options.dashboardDesignOptions)})`, returnByValue: true,
       });
       if (designMetrics.exceptionDetails) throw new Error('Dashboard design checks failed to execute');
       evaluated.result.value.dashboardDesign = designMetrics.result?.value || null;
@@ -2064,7 +2065,7 @@ try {
     // Node fetch failed: run the browser first and use its document as the static source.
     const browserOptions = {
       requireLiveData,
-      requireDashboardDesign: verificationProfile.requireDashboardDesign,
+      dashboardDesignOptions: dashboardDesignOptions(verificationProfile.requireDashboardDesign),
       checkShareModal: verificationProfile.checkShareModal,
       checkShareShellHeader: verificationProfile.checkShareShellHeader,
       minVisibleFontPx,
@@ -2181,7 +2182,7 @@ try {
   }
   const browserOptions = {
     requireLiveData,
-    requireDashboardDesign: verificationProfile.requireDashboardDesign,
+    dashboardDesignOptions: dashboardDesignOptions(verificationProfile.requireDashboardDesign),
     checkShareModal: verificationProfile.checkShareModal,
     checkShareShellHeader: verificationProfile.checkShareShellHeader,
     minVisibleFontPx,
