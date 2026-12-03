@@ -5456,6 +5456,85 @@ def _classify_existing_page_intent(query):
     return None
 
 
+# 官网/宿主会把系统性文本拼进 trace.user_query（QB_HOST_USER_QUERY）最前面，必须先剥离再分类：
+# - quantbuddy-web lib/playground-element-context.ts buildPreviewPageContextPrefix：
+#   URL 行 + PAGE_INTERPRET_PROMPT / WORKSPACE_PAGE_EDIT_PROMPT / REFERENCE_ASK_EDIT_PROMPT /
+#   LEGACY_ASK_EDIT_PROMPT / PREVIOUS_PAGE_EDIT_PROMPT / LEGACY_PAGE_EDIT_PROMPT，
+#   以及元素批注上下文（第 N 条批注的选区 / [页面元素上下文] 证据行）。
+# - claw-backend src/delivery-recovery-prompt.js deliveryRecoveryPrompt（交付恢复回合提示）。
+# 这些文本包含"复制成用户自己的活页""新建独立活页""原页保持不动"等路由敏感词，
+# 直接拿去 _classify_existing_page_intent 会把服务端判定 can_update_in_place=True 的
+# 自有活页误判成 copy/fork 并落盘 routing-credential.json，造成多轮会话死锁。
+# 这里用稳定签名短语识别（提示词正文会演进，不做全文硬编码比对）。
+_HOST_SYSTEM_TEXT_SIGNATURES = (
+    "以上是当前工作台正在查看的活页",
+    "以上是参考活页",
+    "本轮编辑以上原链接",
+    "本轮只读解读以上活页",
+    "旧对话和本地旧产物只作历史参考",
+    "发布时携带下载结果的 current_version_id",
+    "宿主已保存本轮完整正文",
+    "禁止再做全市场计算",
+    "收到ANSWER_FIRST_REQUIRED",
+    "不因尚未建页就退为本地文件",
+    "已有正确公开页必须保留",
+    "先读 delivery_status 与执行计划",
+    "[页面元素上下文]",
+)
+_HOST_URL_LINE_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
+_HOST_ELEMENT_CONTEXT_LINE_RE = re.compile(
+    r"^(?:第\s*\d+\s*条批注的选区：$|页面：\s*https?://\S+$|元素：|标签：<|选择器："
+    r"|角色：|可访问名称：|元素文本：|元素\s*HTML：)"
+)
+
+
+def _is_host_system_line(line):
+    stripped = str(line or "").strip()
+    if not stripped:
+        return True
+    if _HOST_URL_LINE_RE.match(stripped):
+        return True
+    if any(signature in stripped for signature in _HOST_SYSTEM_TEXT_SIGNATURES):
+        return True
+    return bool(_HOST_ELEMENT_CONTEXT_LINE_RE.match(stripped))
+
+
+def _strip_host_system_prefix(query):
+    """剥离宿主注入的系统前缀行，只保留用户真实输入文本用于意图分类。"""
+    text = str(query or "")
+    if not text.strip():
+        return ""
+    kept = [line.strip() for line in text.splitlines() if not _is_host_system_line(line)]
+    return "\n".join(kept)
+
+
+# 自有页改判 fork 必须来自真实文本中的明确复制要求（复制一份/另存为新页/克隆等）；
+# 模糊词（如引用性描述）与否定句不得触发。匹配点前 6 字符内出现否定词则视为未要求复制。
+_EXPLICIT_OWN_PAGE_COPY_RE = re.compile(
+    r"(?:复制|另存|克隆|新开|新建)\s*一?\s*[份个条版]"
+    r"|(?:复制|克隆)\s*[这那]个"
+    r"|复制成"
+    r"|另存为"
+    r"|[做生成]\s*一?\s*[份个]\s*(?:全新|独立|自己的|新的)?\s*副本"
+    r"|(?:新建|新开|建)\s*一?\s*[份个]?\s*(?:独立|单独|全新|自己的|新的)?\s*(?:活页|页面)"
+    r"|(?:复制|另存|新建)(?:一份|一个|页面|活页)?(?:给我|出来|版本)"
+)
+_EXPLICIT_OWN_PAGE_COPY_NEGATION_RE = re.compile(
+    r"(?:不要|不用|无需|不需要|别|先别|暂不|不必|不)\s*(?:再\s*)?(?:复制|另存|克隆|新开|新建|做)"
+)
+
+
+def _explicit_own_page_copy_request(text):
+    """自有页（task 已创建或 can_update_in_place=True）改判 fork 需要明确、未被否定的复制要求。"""
+    text = str(text or "")
+    for match in _EXPLICIT_OWN_PAGE_COPY_RE.finditer(text):
+        prefix = text[max(0, match.start() - 6):match.start()]
+        if _EXPLICIT_OWN_PAGE_COPY_NEGATION_RE.search(prefix):
+            continue
+        return True
+    return False
+
+
 def _record_existing_page_reference(task_id, reference):
     task_id = str(task_id or "").strip()
     if not task_id or not isinstance(reference, dict):
@@ -6834,6 +6913,16 @@ def _check_publish_routing_consistency(params, fork_task_binding, routing_overri
     )
 
 
+# publish_final 失败摘要必须透出底层 update 的 error_code 与关键指引，
+# 不得只留笼统的"正式活页发布失败"；尤其 EXISTING_PAGE_FORK_REQUIRED 需给出自愈路径。
+_PUBLISH_UPDATE_ERROR_HINTS = {
+    "EXISTING_PAGE_FORK_REQUIRED": (
+        "若该 page 是本人/本 task 的自有页（can_update_in_place=True），"
+        "重新运行 interpret 绑定同一 page_id 即可清除误写的 fork 路由并恢复原位更新。"
+    ),
+}
+
+
 def cmd_publish_final(params):
     from delivery_requirements import is_authorized_recovery_fallback, live_delivery_error, live_required, restore_boundary
     blocked=restore_boundary(params)
@@ -7035,9 +7124,34 @@ def cmd_publish_final(params):
     else:
         message += "，且失败进度页回写未成功"
 
+    # 透出底层 update 的具体错误与关键指引，避免 EXISTING_PAGE_FORK_REQUIRED 等
+    # 可自愈的路由错误被失败摘要静默掩盖。
+    update_error_code = ""
+    update_error_message = ""
+    if isinstance(update_out, dict):
+        raw_update_error = update_out.get("error")
+        if isinstance(raw_update_error, dict):
+            update_error_code = str(raw_update_error.get("code") or raw_update_error.get("error") or "").strip()
+            update_error_message = str(raw_update_error.get("message") or "").strip()
+        elif raw_update_error is not None:
+            update_error_code = str(raw_update_error).strip()
+            update_error_message = str(update_out.get("message") or "").strip()
+    if update_error_code:
+        message += f"；底层 update 失败：{update_error_code}"
+        if update_error_message:
+            message += f"（{update_error_message}）"
+        hint = _PUBLISH_UPDATE_ERROR_HINTS.get(update_error_code)
+        if hint:
+            message += f"。{hint}"
+
     return {
         "code": 1,
+        "error": update_error_code or "PUBLISH_FINAL_FAILED",
         "message": message,
+        "update_error": {
+            "error_code": update_error_code,
+            "message": update_error_message,
+        },
         "page_id": params.get("page_id"),
         "update": update_out,
         "progress_update": progress_update,
@@ -8272,14 +8386,31 @@ def cmd_interpret(params):
     if not reference:
         return result
     trace = C.current_trace_context()
-    query = str(trace.get("user_query") or "") if str(trace.get("task_id") or "") == task_id else ""
+    raw_query = str(trace.get("user_query") or "") if str(trace.get("task_id") or "") == task_id else ""
+    query = _strip_host_system_prefix(raw_query)
     copy_intent = _classify_existing_page_intent(query)
+    previous_cred, _, _previous_cred_error = _read_routing_credential(task_id)
+    previous_reference = (previous_cred or {}).get("existing_page_reference")
+    ref_page_id = str(reference.get("page_id") or reference.get("source_template_id") or "").strip()
+    task_owned_page = bool(ref_page_id) and str((previous_cred or {}).get("page_id") or "").strip() == ref_page_id
+    if copy_intent == "copy" and task_owned_page and reference.get("can_update_in_place") is True \
+            and not _explicit_own_page_copy_request(query):
+        # 本 task 已创建的自有页：服务端能力位 can_update_in_place=True 是权威；
+        # 系统/模糊 copy 词不得改判 fork，只有真实文本里的明确复制要求才可以。
+        copy_intent = None
     if copy_intent == "copy":
         reference["requested_route"] = "fork"
         reference["route_intent_source"] = "user_query"
     elif copy_intent == "in_place":
         reference.pop("requested_route", None)
         reference["route_intent_source"] = "user_query"
+    else:
+        # 本轮真实文本不再要求复制：清除历史误写的 requested_route=fork（自愈），
+        # 恢复由 can_update_in_place 能力位裁决的路由，避免多轮会话被锁死。
+        reference.pop("requested_route", None)
+        if isinstance(previous_reference, dict) and previous_reference.get("requested_route") == "fork" \
+                and reference.get("can_update_in_place") is True:
+            reference["route_intent_healed_from_fork"] = True
     binding_file, binding_error = _record_existing_page_reference(task_id, reference)
     if binding_error:
         return binding_error
@@ -9543,8 +9674,35 @@ def cmd_clone(params):
     source_id = str(reference.get("source_template_id") or "").strip()
     if params.get("source_page_id") and str(params["source_page_id"]).strip() != source_id:
         return {"code": 1, "error": "EXISTING_PAGE_SOURCE_CONFLICT", "message": "clone 来源必须与 interpret 绑定的页面一致。", "task_id": task_id, "expected_source_template_id": source_id}
-    if (cred or {}).get("routing_decision"):
+    decision = (cred or {}).get("routing_decision")
+    decision_mode = str((decision or {}).get("mode") or "").strip().lower() if isinstance(decision, dict) else ""
+    if decision_mode == "fork":
         return {"code": 1, "error": "CLONE_AFTER_FORK_DECISION", "message": "当前 task 已绑定 fork 决策，不再走 clone。", "task_id": task_id}
+    task_owned_page_id = str((cred or {}).get("page_id") or "").strip()
+    if task_owned_page_id:
+        # 本 task 已创建自有活页（首次建页决策残留 mode=unmatched 也属此列）：
+        # clone 只用于复制他人来源页，不得再造第二个页面；历史误写的 fork 路由
+        # 通过重新 interpret 同一 page_id 自愈，而不是用 clone 误导。
+        return {
+            "code": 1,
+            "error": "CLONE_TASK_PAGE_EXISTS",
+            "message": (
+                "当前 task 已创建自有活页，clone 只用于复制他人来源页，不能再复制出第二个页面。"
+                "若该自有页是本人页面却被误绑定为 fork 路由，重新运行 interpret 绑定同一 page_id 即可恢复 in_place 原位更新，然后直接 update。"
+            ),
+            "task_id": task_id,
+            "page_id": task_owned_page_id,
+            "recoverable": True,
+            "next_action": {"command": "interpret", "params": {"task_id": task_id, "page_id": task_owned_page_id}},
+        }
+    if decision_mode:
+        return {
+            "code": 1,
+            "error": "CLONE_AFTER_ROUTING_DECISION",
+            "message": f"当前 task 已绑定建页决策（mode={decision_mode}），不再走 clone。",
+            "task_id": task_id,
+            "decision_mode": decision_mode,
+        }
     title = str(params.get("title") or "").strip() or ("副本：" + str(params.get("source_title") or source_id))[:200]
     key = "qbv-" + hashlib.sha256(f"{task_id}|{source_id}".encode("utf-8")).hexdigest()[:40]
     body = {"source_page_id": source_id, "title": title, "idempotency_key": key}

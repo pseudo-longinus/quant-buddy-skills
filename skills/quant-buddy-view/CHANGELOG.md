@@ -5,6 +5,12 @@
 
 ---
 
+## [0.8.35] — 2026-12-03
+
+- 既有页面意图路由：解析 `user_query` 前先剥离宿主注入的系统前缀，仅在用户自身表达明确要求复制自有页时才走 `fork`，避免系统提示词中的“复制/新建活页”触发自有页误判只读。
+- 路由凭据自愈：`interpret` 确认 `can_update_in_place=true` 且用户无显式复制诉求时，自动清理历史残留的 `requested_route="fork"`（标记 `route_intent_healed_from_fork`）。
+- 修复 `clone` 与 `publish_final` 提示：`clone` 仅在 `routing_decision.mode == "fork"` 时阻断，单页任务锁返回 `CLONE_TASK_PAGE_EXISTS` 及 `interpret` 指引；`publish_final` 透传 `update.error` 与自愈恢复提示。
+
 ## [0.8.34] — 2026-12-02
 
 - 交付出口：已验收泛用模板（`generic_live_page_delivery_v1`）的 answer-first 组合回复不再因缺 4 个固定章节/标记被误判 `FINAL_REPLY_CONTRACT_INVALID`；豁免仅在错误码全部为章节/标记缺失、链接与当前 turn 的 confirmed 写入一致、含本页公开链接且无外页链接与内部键值对泄露时生效，其余仍严格拦截。
