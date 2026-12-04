@@ -133,6 +133,14 @@ def _read_binding(plan, routing, sp):
                 or any(m.get('borrow_level') != 'original' for m in plan.get('borrow_modules', []))):
             raise EP.PlanError('COMPOSE_BINDING_IDENTITY_CONFLICT', '原创组装必须保留unmatched路由，不能冒用来源布局')
         return {}
+    # Fix 1: recovery degradation (fork/inherit → compose_page with no binding).
+    # When delivery_recovery forces build_mode='compose_page' for a degraded plan
+    # (methodology/researched_static/partial_research with runtime_roles=[]),
+    # compose_binding_sha256 is None because no compose binding was prepared.
+    # Allow this path: the degraded plan has only text panels and snapshot roles,
+    # so no source template binding is needed.
+    if not plan.get('compose_binding_sha256') and not plan.get('runtime_roles'):
+        return {}
     binding, error = sp._compose_binding_publish_state(routing, plan['target_page_id'])
     if error: raise EP.PlanError(error.get('error'), error.get('message', 'Compose绑定无效'))
     if not binding or binding.get('compose_binding_sha256') != plan.get('compose_binding_sha256'):

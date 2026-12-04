@@ -1,6 +1,6 @@
 (function(){
   const VERSION = "share-shell-v2";
-  const REVISION = 7;
+  const REVISION = 8;
   const OFFICIAL_ORIGIN = "https://www.quantbuddy.cn";
   const PAGES_ORIGIN = "https://pages.quantbuddy.cn";
   const WAREHOUSE_CHANNEL = "qb-research-warehouse-v1";
@@ -39,6 +39,8 @@
   let webAgentDockAvailable=0;
   let webAgentDockSpacer=null;
   let webAgentPreviousOverflow=null;
+  let hostedRuntime=null;
+  let hostedRuntimeRequested=false;
   let headerReady=false;
   let headerReadyTimer=0;
   let favoriteState=false;
@@ -157,7 +159,7 @@
     return Object.assign({channel:HEADER_CHANNEL,version:HEADER_PROTOCOL_VERSION,type:type,page_id:pageContext.pageId},extra || {});
   }
   function postHeaderState(type){
-    const frame=headerFrame(), message=buildHeaderMessage(type || "state",{favorited:favoriteState,refresh_busy:refreshBusy,public_update:true,update_busy:isUpdateBusy()});
+    const frame=headerFrame(), message=buildHeaderMessage(type || "state",{favorited:favoriteState,refresh_busy:refreshBusy,public_update:true,update_busy:isUpdateBusy(),hosted_modal:!!hostedRuntime});
     if(!headerReady || !frame || !frame.contentWindow || !message) return false;
     frame.contentWindow.postMessage(message,serviceOrigin());
     return true;
@@ -205,6 +207,7 @@
     return !!(frame && context && event.origin===serviceOrigin() && event.source===frame.contentWindow && data && data.channel===HEADER_CHANNEL && data.version===HEADER_PROTOCOL_VERSION && data.page_id===context.pageId);
   }
   function routeHeaderAction(action){
+    if(openHostedAction(action,null)) return true;
     if(action==="brand") return openAuthenticatedTarget(null,OFFICIAL_ORIGIN+"/dashboard?scope=favorited");
     if(action==="refresh") return runRefresh();
     if(action==="update") return runPageUpdate();
@@ -234,8 +237,9 @@
       return true;
     }
     if(data.type==="update-progress") return acceptUpdateProgress(data);
-    if(data.type==="action" && /^(brand|refresh|update|favorite|share|ask)$/.test(String(data.action || ""))){
-      routeHeaderAction(data.action);
+    const actionName=String(data.action || "");
+    if(data.type==="action" && (/^(brand|refresh|update|favorite|share|ask)$/.test(actionName) || (hostedRuntime && typeof hostedRuntime.supportsAction==="function" && hostedRuntime.supportsAction(actionName)))){
+      routeHeaderAction(actionName);
       return true;
     }
     return false;
@@ -828,6 +832,38 @@
     }catch(e){ setStatus("生成失败：" + (e && e.message ? e.message : e)); }
     finally{ setBusy(false); }
   }
+  function hostedRuntimeContext(){
+    if(!pageContext) return null;
+    return {pageId:pageContext.pageId,pageUrl:pageContext.pageUrl,origin:serviceOrigin(),parentOrigin:headerParentOrigin(),headerFrame:headerFrame()};
+  }
+  function canUseHostedRuntime(){
+    return !!pageContext && window.parent===window && window.origin!=="null"
+      && /^https?:$/.test(location.protocol) && location.origin===headerParentOrigin() && !isWebAgentPreviewContext();
+  }
+  function registerHostedRuntime(runtime){
+    if(!canUseHostedRuntime() || !runtime || runtime.version!==1 || typeof runtime.open!=="function" || typeof runtime.supportsAction!=="function") return false;
+    hostedRuntime=runtime;
+    postHeaderState("state");
+    return true;
+  }
+  function ensureHostedRuntime(){
+    if(hostedRuntime || hostedRuntimeRequested || !canUseHostedRuntime()) return false;
+    if(registerHostedRuntime(window.__QB_LIVE_PAGE_RUNTIME__)) return true;
+    if(typeof document.createElement!=="function" || !document.head) return false;
+    hostedRuntimeRequested=true;
+    const script=document.createElement("script");
+    script.src=serviceOrigin()+"/live-page-runtime.js";
+    script.async=true;
+    document.head.appendChild(script);
+    return true;
+  }
+  function openHostedAction(action,trigger){
+    const ctx=hostedRuntimeContext();
+    if(hostedRuntime && ctx && hostedRuntime.supportsAction(action)){
+      return hostedRuntime.open(action,ctx,trigger || headerFrame())===true;
+    }
+    return false;
+  }
   function openSharePoster(){
     const modal=$("sharePosterModal"); if(!modal) return;
     modal.classList.add("open"); modal.setAttribute("aria-hidden","false"); generatePoster();
@@ -881,14 +917,14 @@
     pageContext=derivePageContext(state.pageUrl || location.href);
     restoreUpdateFlow();
     const previewContext=isWebAgentPreviewContext();
-    if(pageContext && !previewContext){ ensureHeaderFrame(); ensureWarehouseFrame(); }
+    if(pageContext && !previewContext){ ensureHostedRuntime(); ensureHeaderFrame(); ensureWarehouseFrame(); }
     if(isUpdateBusy() && updateFlow.data_status!=="running" && !headerReady) waitForUpdateHeader();
     const fallbackBrand=$("qbHeaderFallbackBrand"), fallbackRefresh=$("qbHeaderFallbackRefresh"), fallbackFavorite=$("qbHeaderFallbackFavorite"), fallbackShare=$("qbHeaderFallbackShare"), fallbackAsk=$("qbHeaderFallbackAsk");
     if(fallbackBrand && !fallbackBrand.dataset.qbBound){ fallbackBrand.addEventListener("click",()=>routeHeaderAction("brand")); fallbackBrand.dataset.qbBound="1"; }
     if(fallbackRefresh && !fallbackRefresh.dataset.qbBound){ fallbackRefresh.addEventListener("click",runPageUpdate); fallbackRefresh.dataset.qbBound="1"; }
     const closeUpdate=$("qbUpdateClose"); if(closeUpdate && !closeUpdate.dataset.qbBound){ closeUpdate.addEventListener("click",closeUpdateTimeline);closeUpdate.dataset.qbBound="1"; }
     if(fallbackFavorite && !fallbackFavorite.dataset.qbBound){ fallbackFavorite.addEventListener("click",openWarehouse); fallbackFavorite.dataset.qbBound="1"; }
-    if(fallbackShare && !fallbackShare.dataset.qbBound){ fallbackShare.addEventListener("click",openSharePoster); fallbackShare.dataset.qbBound="1"; }
+    if(fallbackShare && !fallbackShare.dataset.qbBound){ fallbackShare.addEventListener("click",()=>openHostedAction("share",fallbackShare) || openSharePoster()); fallbackShare.dataset.qbBound="1"; }
     if(fallbackAsk && !fallbackAsk.dataset.qbBound){ fallbackAsk.addEventListener("click",openAsk); fallbackAsk.dataset.qbBound="1"; }
     const link=$("copyLink"), copy=$("copyPoster"), down=$("downloadPoster"), close=$("closePoster"), modal=$("sharePosterModal"), warehouseModal=$("researchWarehouseModal"), authModal=$("authContinueModal"), webAgentModal=$("webAgentModal");
     if(link && !link.dataset.qbBound){ link.addEventListener("click",copyShareLink); link.dataset.qbBound="1"; }
@@ -904,7 +940,11 @@
       webAgentModal.dataset.qbBound="1";
     }
     if(!document.documentElement.dataset.qbShareEsc){
-      document.addEventListener("keydown",e=>{ if(e.key==="Escape"){ closeSharePoster(); closeWarehouse(); closeAuthContinue(true); closeWebAgent(true); } });
+      document.addEventListener("keydown",e=>{
+        if(e.key!=="Escape") return;
+        if(hostedRuntime && typeof hostedRuntime.close==="function" && hostedRuntime.close()){ e.preventDefault(); return; }
+        closeSharePoster(); closeWarehouse(); closeAuthContinue(true); closeWebAgent(true);
+      });
       window.addEventListener("message",e=>{ onHeaderMessage(e); onWarehouseMessage(e); onAuthMessage(e); onWebAgentMessage(e); });
       const resizeDock=()=>syncWebAgentDock(true);
       window.addEventListener("resize",resizeDock);
@@ -915,5 +955,5 @@
   }
   window.QB_SHARE_SHELL_VERSION=VERSION;
   window.QB_SHARE_SHELL_REVISION=REVISION;
-  window.QBShareShell={init:init, open:openSharePoster, close:closeSharePoster, refresh:runRefresh, setRefreshBusy:setRefreshBusy, setFavoriteState:setFavoriteState, isWebAgentPreviewContext:isWebAgentPreviewContext, buildHeaderMessage:buildHeaderMessage, isTrustedHeaderMessage:isTrustedHeaderMessage, routeHeaderAction:routeHeaderAction, onHeaderMessage:onHeaderMessage, ensureHeaderFrame:ensureHeaderFrame, normalizeOfficialTarget:normalizeOfficialTarget, derivePageContext:derivePageContext, buildWarehouseHello:buildWarehouseHello, isTrustedWarehouseMessage:isTrustedWarehouseMessage, openWarehouse:openWarehouse, closeWarehouse:closeWarehouse, buildAuthHello:buildAuthHello, isTrustedAuthReadyMessage:isTrustedAuthReadyMessage, isTrustedAuthMessage:isTrustedAuthMessage, openAuthenticatedTarget:openAuthenticatedTarget, closeAuthContinue:closeAuthContinue, buildWebAgentHello:buildWebAgentHello, buildWebAgentAsk:buildWebAgentAsk, isTrustedWebAgentMessage:isTrustedWebAgentMessage, isMobileAsk:isMobileAsk, openWebAgent:openWebAgent, askWebAgent:askWebAgent, closeWebAgent:closeWebAgent};
+  window.QBShareShell={init:init, open:openSharePoster, close:closeSharePoster, refresh:runRefresh, setRefreshBusy:setRefreshBusy, setFavoriteState:setFavoriteState, isWebAgentPreviewContext:isWebAgentPreviewContext, buildHeaderMessage:buildHeaderMessage, isTrustedHeaderMessage:isTrustedHeaderMessage, routeHeaderAction:routeHeaderAction, onHeaderMessage:onHeaderMessage, ensureHeaderFrame:ensureHeaderFrame, ensureHostedRuntime:ensureHostedRuntime, registerHostedRuntime:registerHostedRuntime, normalizeOfficialTarget:normalizeOfficialTarget, derivePageContext:derivePageContext, buildWarehouseHello:buildWarehouseHello, isTrustedWarehouseMessage:isTrustedWarehouseMessage, openWarehouse:openWarehouse, closeWarehouse:closeWarehouse, buildAuthHello:buildAuthHello, isTrustedAuthReadyMessage:isTrustedAuthReadyMessage, isTrustedAuthMessage:isTrustedAuthMessage, openAuthenticatedTarget:openAuthenticatedTarget, closeAuthContinue:closeAuthContinue, buildWebAgentHello:buildWebAgentHello, buildWebAgentAsk:buildWebAgentAsk, isTrustedWebAgentMessage:isTrustedWebAgentMessage, isMobileAsk:isMobileAsk, openWebAgent:openWebAgent, askWebAgent:askWebAgent, closeWebAgent:closeWebAgent};
 })();

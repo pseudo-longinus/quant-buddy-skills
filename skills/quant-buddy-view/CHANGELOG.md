@@ -5,6 +5,27 @@
 
 ---
 
+## [0.8.40] — 2026-12-04
+
+- 修复 `existing_file_intent` 在同会话已有实时活页语境下被上传图片补充请求误判为“图片转新页”，导致 Static-First 门禁与执行计划门禁死锁：宿主把同任务先前已交付的非纯静态页面并入 `hasExistingPageContext`（`priorDeliveredPage`），补充/更新类请求走同页原位更新；静态首链载体页排除在外，`priorFileDelivery` 增强链路不受影响。
+
+## [0.8.39] — 2026-12-04
+
+- 修复 `delivery_recovery` 在 `force_fallback` 降级 `fork/inherit` 为 `partial_research`/`researched_static`/`methodology` 时因 `EP.bind` 仍产出 `build_mode='inherit'` 导致 `HOST_RECOVERY_CANDIDATE_MISSING` 死锁：新增 `force_build_mode` 参数允许降级路径显式切换为 `compose_page`，同时不放松正常 `fork/inherit` 校验与 `PLAN_LIVE_REQUIREMENT_IMMUTABLE` 门禁。`compose_page._read_binding` 同步兼容降级计划（无 compose binding + 无 runtime_roles 时返回空绑定）。
+- 修复 `new_asset_page` 被前端注入的参考活页前导（URL + "以上是参考活页…" 系统文本）干扰分类器导致 `NEW_ASSET_PAGE_SCOPE_MISMATCH`：`page_continuation.route_request` 在分类前调用 `_strip_host_system_prefix` 剥离宿主系统前缀，仅对用户真实问题做 `single_a_stock_fast` 判定。
+- 新增 `turn_scope` 模块实现同会话跨轮独立建页的状态隔离：`_routing_task_id` 统一入口自动解析已注册的 turn-scoped 状态目录；`cmd_new_page` 入口检测新轮独立话题时注册独立槽；`finish_research_delivery` 通过 `resolve_turn_task_id` 路由到正确状态目录。同轮防重锁 100% 保留，HTTP API 始终传原始宿主 UUID。
+
+## [0.8.38] — 2026-12-04
+
+- 独立活页公共外壳 revision 8 新增 `hosted_modal_runtime`：外壳不内嵌新版分享弹窗的 DOM、CSS 或交互逻辑，改为按需加载官网托管的 `/live-page-runtime.js` 并通过 `hosted_modal` 与页头协商能力；由官网运行时在当前活页原窗口弹出全屏模态框并承载 `/embed/live-page-share`，后续弹窗与功能迭代只需发布 `quantbuddy-web`，不再提升 `revision`；离线 HTML 保留旧海报，存量旧页由官网页头自动降级打开新版分享页，无需批量迁移。
+- 上线顺序：先部署 `quantbuddy-web` 的 `/live-page-runtime.js`、`/embed/live-page-share` 和公开分享 API，再启用 `skill_server` 对 revision 8 的检测，最后分发新版 QBV。`dunhe_backend` 可按 `hosted_modal_runtime` 筛查，默认迁移基线不变。
+
+## [0.8.37] — 2026-12-03
+
+- 修复语义区块标题锚点误判：`page_blocks.py` 优先将匹配父块 `aria-labelledby`（或页级 `<h1>`）的标题元素登记为标题节点，不再因标题使用 `blk_` 前缀（如 `<h1 id="blk_hero_title">`）而被误拦截为“无效或嵌套的业务区块”；真正的嵌套 `blk_*` 子容器仍严格拦截并附带修复提示。
+- 统一默认风格页的发布与更新区块校验口径：`_page_style_error` 对携带 `data-qb-page-blocks="1"` 的非预设页面同样执行 `page_blocks.inspect()` 校验并返回 `PAGE_BLOCK_CONTRACT_INVALID`，防止违规区块结构首次发布放行、后续 `update` 才失败；未声明协议的旧页与进度页仍保持兼容。
+- 补充 `guides/page-blocks.md` 的 hero 区块标准示例与子容器禁用 `blk_` 前缀提示，同步新增回归单测。
+
 ## [0.8.36] — 2026-12-03
 
 - 所有新建的可编辑活页（不限风格，包括默认风格与金融软件/研报预设）默认启用语义区块协议（`<html data-qb-page-blocks="1">` 与稳定 `blk_*` 编号），便于 Agent 理解页面结构与定点维护；固定模板快页、文件原样托管与存量旧页保持兼容。

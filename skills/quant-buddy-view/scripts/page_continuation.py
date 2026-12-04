@@ -37,10 +37,19 @@ def _classify(payload):
 def route_request(params):
     """Recheck the original question; a caller-supplied fast hint is not authority."""
     import execution_plan as EP
-    task = str(params.get('task_id') or '')
+    import static_page as SP
+    # Fix 3: use state_task_id for local state operations (EP.load),
+    # while keeping original task_id for any API-facing operations.
+    task = str(params.get('_state_task_id') or params.get('task_id') or '')
     reference = params.get('page_reference')
     requested = params.get('page_requested') is True or bool(params.get('page_workflow')) or bool(reference)
-    payload = {'user_query': params.get('user_query', ''), 'page_requested': requested,
+    # Fix 2: strip host-injected reference page prefix before classification.
+    # The frontend prepends a URL + boilerplate ("以上是参考活页…") to user_query;
+    # without stripping, the classifier sees 280+ chars of noise and fails to
+    # extract the asset, reporting NEW_ASSET_PAGE_SCOPE_MISMATCH.
+    raw_query = params.get('user_query', '')
+    cleaned_query = SP._strip_host_system_prefix(raw_query) if raw_query else raw_query
+    payload = {'user_query': cleaned_query, 'page_requested': requested,
                'page_reference': reference,
                'persistence_confirmed': params.get('persistence_confirmed') is True,
                'independent_new': params.get('independent_new') is True}

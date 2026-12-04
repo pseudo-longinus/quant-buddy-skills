@@ -57,10 +57,22 @@ class _Document(HTMLParser):
             element_id = a.get('id') or ''
             if element_id:
                 self.ids[element_id] += 1
-            if element_id.startswith('blk_'):
+            is_block_heading = (not inert and tag in HEADINGS and element_id
+                                and ((current_block and element_id == current_block['label'])
+                                     or (not current_block and tag == 'h1')))
+            if is_block_heading:
+                heading = {'id': element_id, 'text': []}
+                if current_block:
+                    current_block['headings'].append(heading)
+                else:
+                    self.page_h1.append(heading)
+                entry['heading'] = heading
+            elif element_id.startswith('blk_'):
                 if (inert or self_closing or tag not in SEMANTIC_TAGS or not BLOCK_ID.fullmatch(element_id)
                         or current_block or len(a) != len(attrs)):
-                    self.errors.append(f'无效或嵌套的业务区块：{element_id[:64]}')
+                    self.errors.append(
+                        f'无效或嵌套的业务区块：{element_id[:64]}（仅顶级 section/article/aside 可用 blk_ 前缀，子容器请去掉 blk_ 前缀或提升为顶级区块）'
+                    )
                 else:
                     block = {'id': element_id, 'label': a.get('aria-labelledby') or '',
                              'purpose': _text(a.get('data-block-purpose') or ''), 'headings': [],

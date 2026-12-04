@@ -40,11 +40,11 @@ load();
 
 ## 版本与 artifact 契约
 
-- 本源码构建 `share-shell-v2 / revision 7`，在 revision 5 的八项能力上增加 `phone_web_agent_dock`，保留旧 `mobile_web_agent_sheet` 路径。能力清单以 `contract.json` 为准。
+- 本源码构建 `share-shell-v2 / revision 8`：在 revision 7 的基础上增加 `hosted_modal_runtime`，按需加载官网托管的 `/live-page-runtime.js` 在原窗口承载全屏模态框（如新版分享工具），并保留旧 `mobile_web_agent_sheet` 路径和离线 HTML 海报。能力清单以 `contract.json` 为准。
 - 编译后的 HTML 注入 `QB_SHARE_SHELL_VERSION` 和 `QB_SHARE_SHELL_REVISION`，供服务端 fail-closed 检测；未识别版本或 revision 不得标记为 verified。
-- `scripts/share_shell_contract.py` 只提取 `QB_SHELL_CSS/HEADER/RESEARCH_WAREHOUSE/FOOTER/MODAL/JS` 六组 Marker，统一换行和区块首尾空白后计算 SHA-256。当前标准 artifact hash 由 canonical managed shell 生成，并必须与后台目标策略一致。
+- `scripts/share_shell_contract.py` 只提取 `QB_SHELL_CSS/HEADER/RESEARCH_WAREHOUSE/FOOTER/MODAL/JS` 六组 Marker，统一换行和区块首尾空白后计算 SHA-256。当前标准 artifact hash 由 canonical managed shell 生成；只有显式更新后台迁移目标时，才同步该目标的 revision 与 hash。
 - `refresh_share_shell:true` 只能替换这六组 Marker；正文、Data Kernel、实时数据脚本和 Card Runtime 必须保持不变。
-- 完整可见页头由官网 `/embed/live-page-header` 托管：纯视觉与排版调整只更新官网 endpoint，不需要逐页刷新。只有 Parent Bridge、`qb-live-page-header-v1` 通信协议或能力契约变化才提升 `contract.json` revision，并同步检测规则、后台目标策略和回归测试。
+- 完整可见页头由官网 `/embed/live-page-header` 托管：纯视觉与排版调整只更新官网 endpoint，不需要逐页刷新。只有 Parent Bridge、`qb-live-page-header-v1` 通信协议或能力契约变化才提升 `contract.json` revision，并同步检测规则、后台能力登记和回归测试。
 
 ### 手机问一问部署说明
 

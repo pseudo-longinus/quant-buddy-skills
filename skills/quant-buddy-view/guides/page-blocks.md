@@ -7,9 +7,12 @@
 - 改名、移位、换样式时保留原 `id`。新增区块才使用新 `id`；删除后不复用。以当前活页实物为准，先 `download` 查看返回的 `page_blocks`，避免用旧对话里的标题或锚点改错区域。
 
 ```html
+<section id="blk_hero" aria-labelledby="hero_title" data-block-purpose="页面标题、研究范围与核心结论">
+  <h1 id="hero_title" data-qb-page-title>标的观察与核心结论</h1>
+</section>
 <section id="blk_valuation" aria-labelledby="valuation_title" data-block-purpose="比较当前估值与历史区间">
   <h2 id="valuation_title">估值对比</h2>
-  <!-- 原有表格、图表及数据绑定 -->
+  <!-- 区块内普通子容器请用 class，不要给内部 <div> 或子区域加 id="blk_*" -->
 </section>
 ```
 

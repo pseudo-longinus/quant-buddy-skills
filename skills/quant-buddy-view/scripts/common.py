@@ -249,6 +249,21 @@ _EXISTING_FILE_INTENT_RE = re.compile(
     r"如[图幅]|上图|下图|本图|原图|截图|截圖|附件|上传.{0,12}[图圖]片?|[图圖]片?.{0,12}(?:转|轉|做|生成|发布|發布|活化)|\battachment\b|screenshot\b|uploaded\s+(?:image|file)|user\s+image|\b(?:jpe?g|png|pdf|html)\s*(?:文件|格式)?\s*(?:转|轉|做|生成|发布|發布|活化)",
     re.I,
 )
+# Pattern A: Image/file TO page (conversion intent)
+_FILE_TO_PAGE_RE = re.compile(r"(?:转|轉|转化|做[成张]|生成|制作|复刻|一模一样)", re.I)
+# Explicit new-page wording: conversion verb + "新" + page noun, NOT crossing sentence boundaries.
+_NEW_PAGE_OVERRIDES_RE = re.compile(
+    r"(?:转|轉|转化|做[成张]|生成|制作|创建|新建|另建)[^，。,.\n]{0,8}新(?:的|活)?(?:页面|活页|网页|看板)",
+    re.I,
+)
+# Pattern B: Image/file AS supplement to existing page (update intent)
+_FILE_AS_SUPPLEMENT_RE = re.compile(
+    r"(?:补充到?|加入|列入|添加到?|并入|合并到?|放到|加到|写入|更新(?:这|原|当前|这个|这张|已有的|现有的)?(?:活页|页面|网页|看板)|(?:把|将).{0,12}(?:内容|列出的?|信息|数据).{0,12}(?:加入|补充|列入|添加|并入|放到|写入))",
+    re.I,
+)
+# Strong text-level existing-page reference (unambiguous "this/original page")
+# Does NOT match bare "页面里" which can appear in new-page contexts.
+_STRONG_EXISTING_PAGE_REF_RE = re.compile(r"(?:这(?:个|张)|原|当前|已有|现有的)(?:活页|页面|网页|看板)", re.I)
 
 
 def existing_file_intent(params=None):
@@ -259,10 +274,16 @@ def existing_file_intent(params=None):
     research wording remains untouched. Commands can also declare an explicit
     source file. The host may supply a manifest later; until then the conservative
     cue is better than silently rebuilding an uploaded image from scratch.
+
+    IMPORTANT: When there's an execution plan with a target page (update scenario),
+    or when params has page_id (same-page update) without source_file/file_publish_dir,
+    or when the user is supplementing an existing page with file content, this
+    returns False to avoid deadlock with PLANNED_* gates.
     """
     params = params if isinstance(params, dict) else {}
     if params.get("source_file") or params.get("file_publish_dir"):
         return True
+
     task_id = str(params.get("task_id") or "").strip()
     persisted = read_task_trace_context(task_id).get("current_user_query") if task_id else ""
     query = str(
@@ -272,6 +293,42 @@ def existing_file_intent(params=None):
         or persisted
         or ""
     )
+
+    # Check if there's an execution plan with a target page (update scenario)
+    # This prevents deadlock between EXISTING_FILE_ROUTE_REQUIRED and PLANNED_* gates
+    if task_id:
+        try:
+            import execution_plan as EP
+        except ImportError:
+            EP = None
+        if EP is not None:
+            try:
+                plan = EP.load(task_id)
+                if plan and plan.get("target_page_id"):
+                    return False
+            except EP.PlanError:
+                pass  # No valid plan, continue with regex check
+
+    # Conversion vs supplement intent analysis
+    is_conversion_intent = bool(_FILE_TO_PAGE_RE.search(query))
+    is_explicit_new_page = bool(_NEW_PAGE_OVERRIDES_RE.search(query))
+    is_supplement_intent = bool(_FILE_AS_SUPPLEMENT_RE.search(query))
+    has_strong_existing_ref = bool(_STRONG_EXISTING_PAGE_REF_RE.search(query))
+    has_page_id = bool(params.get("page_id"))
+
+    # Scenario B: supplement existing page with file content.
+    # Three signals for "existing page":
+    #   1. Strong text reference ("这个页面", "原活页")
+    #   2. params has page_id (same-page update scenario)
+    #   3. (Future: host-provided flag, analogous to JS hasExistingPageContext)
+    # All signals respect explicit new-page wording override.
+    effective_existing_page = (has_strong_existing_ref or has_page_id) and not is_explicit_new_page
+
+    if effective_existing_page:
+        # Pass through when supplement intent AND (no conversion intent)
+        if is_supplement_intent and not is_conversion_intent:
+            return False
+
     return bool(_EXISTING_FILE_INTENT_RE.search(query))
 
 

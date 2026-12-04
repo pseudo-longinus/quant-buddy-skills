@@ -125,7 +125,8 @@ def _no_secrets(value):
 
 def bind(routing, *, target_scope=None, runtime_roles=None, borrow_modules=None,
          expected_revision=None, revision_reason='', compose_binding_sha256=None, snapshot_roles=None, require_live_data=None,
-         research_contract=None, research_checks=None, research_status=None, delivery_kind=None, module_order=None):
+         research_contract=None, research_checks=None, research_status=None, delivery_kind=None, module_order=None,
+         force_build_mode=None):
     task = str(routing.get('task_id') or '')
     page = str(routing.get('page_id') or '')
     decision = routing.get('routing_decision') or {}
@@ -158,7 +159,7 @@ def bind(routing, *, target_scope=None, runtime_roles=None, borrow_modules=None,
             'module_order': module_order if module_order is not None else (previous or {}).get('module_order', []),
             'borrow_modules': borrow_modules if borrow_modules is not None else (previous or {}).get('borrow_modules', []),
             'compose_binding_sha256': compose_binding_sha256 if compose_binding_sha256 is not None else (previous or {}).get('compose_binding_sha256'),
-            'build_mode': 'compose_page' if borrow == 'compose' else ('inherit' if mode == 'fork' else mode),
+            'build_mode': force_build_mode if force_build_mode else ('compose_page' if borrow == 'compose' else ('inherit' if mode == 'fork' else mode)),
             'plan_stage': 'prepared' if (target_scope is not None or runtime_roles is not None or borrow_modules is not None or (previous or {}).get('plan_stage') == 'prepared') else 'routing',
         }
         if mode == 'unmatched' and content['borrow_modules']:

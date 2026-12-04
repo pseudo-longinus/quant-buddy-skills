@@ -949,6 +949,12 @@ def _recover(params):
     _assign_recovery_modules(changes, panels)
     if not changes.get('title'): changes['title'] = '策略研究与核验结果'
     researched = (not frozen) and not params.get('methodology_only')
+    # Fix 1: when recovery degrades fork/inherit to runtime_roles=[], force
+    # build_mode='compose_page' so cmd_execution_plan produces a valid next_action.
+    # Without this, EP.bind sees mode=fork and sets build_mode='inherit', but
+    # inherit with no runtime_roles has nothing to inherit → HOST_RECOVERY_CANDIDATE_MISSING.
+    if not changes.get('runtime_roles') and plan.get('build_mode') == 'inherit':
+        changes['force_build_mode'] = 'compose_page'
     out = SP.cmd_execution_plan(changes)
     out.update(recovery_phase=('partial_snapshot' if (missing or evidence_roles) else 'handoff_snapshot') if frozen else ('researched_static' if researched else 'methodology'),
                original_page_id=plan['target_page_id'], preserved_candidate_file=preserved_candidate_file,

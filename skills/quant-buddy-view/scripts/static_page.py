@@ -2923,7 +2923,10 @@ def _page_style_error(params, html):
         chosen = PS.selected_style(params)
         expected, revision = (PS.latest(chosen) if chosen else page_baseline.observed_preset(params)) or (None, None)
         PS.validate_candidate(html, expected=expected, revision=revision)
-    except (PS.StyleError, PB.BlockError) as exc:
+        PB.inspect(html)
+    except PB.BlockError as exc:
+        return {'code': 1, 'error': 'PAGE_BLOCK_CONTRACT_INVALID', 'message': str(exc)}
+    except PS.StyleError as exc:
         return {'code': 1, 'error': 'PAGE_STYLE_CANDIDATE_INVALID', 'message': str(exc)}
     return None
 
@@ -5232,10 +5235,31 @@ def _routing_task_id(params):
     inherit a prior task. Hosted calls may omit task_id, as the CLI contract allows.
     """
     params = params if isinstance(params, dict) else {}
+    # Fix 3: turn-scoped override for cross-turn independent pages.
+    # When a second independent page is created in a new turn, state operations
+    # use a derived task_id to avoid colliding with the first page's state.
+    state_override = str(params.get('_state_task_id') or '').strip()
+    if state_override:
+        return state_override
     host = C.host_trace_context(params)
     if host:
-        return host['task_id']
-    return str(params.get("task_id") or os.environ.get("QBV_TASK_ID", "") or "").strip()
+        base_task_id = host['task_id']
+        turn_id = str(host.get('turn_id') or '').strip()
+    else:
+        base_task_id = str(params.get("task_id") or os.environ.get("QBV_TASK_ID", "") or "").strip()
+        turn_id = str(params.get("turn_id") or C.current_trace_context().get("turn_id") or "").strip()
+    # Fix 3: auto-resolve turn-scoped state directory for registered independent turns.
+    # This makes ALL state operations (templates, new_page, execution_plan, delivery_status,
+    # recover_delivery, compose_page, publish_verified, finish_research_delivery, export_delivery)
+    # transparently route to the turn's isolated state directory.
+    # HTTP API calls do NOT go through this function — they read task_id directly from
+    # host context / params, so the original UUID is always sent to the backend.
+    if base_task_id and turn_id:
+        import turn_scope
+        resolved = turn_scope.resolve_turn_task_id(base_task_id, turn_id)
+        if resolved != base_task_id:
+            return resolved
+    return base_task_id
 
 
 def _routing_credential_path(task_id, *, create_parent=False):
@@ -6388,7 +6412,21 @@ def cmd_new_asset_page(params):
             "error": "NEW_ASSET_PAGE_PARAMS_REQUIRED",
             "message": "new_asset_page 需要 task_id（先运行 trace_context.py begin）",
         }
-    route_error = _existing_page_mutation_error({**params, "task_id": task_id}, action="new_asset_page")
+    # Fix 3: cross-turn independent page isolation.
+    # When a new turn creates a second independent page (different topic/asset),
+    # use a turn-scoped state directory to avoid colliding with the first page.
+    # IMPORTANT: The derived state_task_id is ONLY for local state file operations
+    # (routing-credential, execution-plan, delivery-state, etc.).
+    # All HTTP calls to the remote backend MUST use the original host task_id.
+    _original_task_id = task_id
+    _turn_id_for_scope = str(host_context.get("turn_id") or trace_context.get("turn_id") or "").strip()
+    if _turn_id_for_scope:
+        import turn_scope
+        if turn_scope.is_new_independent_turn(task_id, _turn_id_for_scope):
+            effective_task_id = turn_scope.register_turn(task_id, _turn_id_for_scope)
+            params = {**params, '_state_task_id': effective_task_id, '_original_task_id': task_id}
+            # Do NOT reassign task_id — the original must be used for all HTTP calls
+    route_error = _existing_page_mutation_error({**params, "task_id": _routing_task_id({**params, "task_id": _original_task_id})}, action="new_asset_page")
     if route_error:
         return route_error
 
@@ -6765,6 +6803,17 @@ def cmd_new_page(params):
     blocked=restore_boundary(params)
     if blocked: return blocked
     params = dict(params or {})
+    # Fix 3: register turn-scoped independent state slot for cross-turn new pages.
+    # When this is a new independent turn (no existing page reference, different turn_id),
+    # register the turn so all subsequent state operations route to the isolated directory.
+    # This must happen BEFORE _validate_routing_decision which checks ROUTING_PAGE_ALREADY_CREATED.
+    _host_ctx = C.host_trace_context(params or {}) or {}
+    _base_task_id = str(params.get("task_id") or _host_ctx.get("task_id") or C.current_trace_context().get("task_id") or "").strip()
+    _turn_id = str(params.get("turn_id") or _host_ctx.get("turn_id") or C.current_trace_context().get("turn_id") or "").strip()
+    if _base_task_id and _turn_id and not params.get('page_reference') and not params.get('url'):
+        import turn_scope
+        if turn_scope.is_new_independent_turn(_base_task_id, _turn_id):
+            turn_scope.register_turn(_base_task_id, _turn_id)
     routing_decision, routing_error = _validate_routing_decision(params)
     if routing_error:
         return routing_error
@@ -12009,7 +12058,8 @@ def cmd_execution_plan(params):
                            revision_reason=params.get("revision_reason", ""),
                            research_contract=params.get('research_contract'), research_checks=params.get('research_checks'),
                            research_status=params.get('research_status'), delivery_kind=params.get('delivery_kind'),
-                           module_order=params.get('module_order'))
+                           module_order=params.get('module_order'),
+                           force_build_mode=params.get('force_build_mode'))
         handoff = {}
         if not params.get("view"):
             if plan.get("build_mode") == "compose_page":

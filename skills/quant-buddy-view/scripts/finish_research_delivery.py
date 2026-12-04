@@ -131,6 +131,11 @@ def finish(params):
     context=C.current_trace_context()
     if context.get('task_id') != task or context.get('turn_id') != turn:
         return {'code':1,'error':'HOST_RECOVERY_IDENTITY_MISMATCH'}
+    # Fix 3: resolve turn-scoped state directory for cross-turn independent pages.
+    # state_task is used for all local state operations (EP.load, DS.load, etc.).
+    # The original task is kept for output/identity to the host.
+    import turn_scope
+    state_task = turn_scope.resolve_turn_task_id(task, turn)
     query=str(params.get('user_query') or context.get('user_query') or '').strip()
     query=re.sub(r'(?i)(?:api_key|signature|authorization|access_token)\s*[=:]\s*\S+','[凭证已移除]',query)
     if not query or len(query)>30000: return {'code':1,'error':'METHODOLOGY_INTENT_REQUIRED'}
@@ -142,12 +147,12 @@ def finish(params):
                 'message':'用户请求以已有图片/文件为来源；宿主收尾不得降级，先file_prepare原样托管并交付首链',
                 'next_action':{'command':'file_prepare','params':{'task_id':task,'user_query':query,
                            **({'page_id':params['page_id']} if params.get('page_id') else {})}}}
-    plan=EP.load(task)
-    if not plan and C.task_temp_path(task, DS.FILE).is_file():
+    plan=EP.load(state_task)
+    if not plan and C.task_temp_path(state_task, DS.FILE).is_file():
         # Direct same-page writes have a journal but no execution plan. Never
         # discard that identity and create a replacement methodology page.
         try:
-            page,state,direct_plan=SP._load_direct_maintenance_delivery(task)
+            page,state,direct_plan=SP._load_direct_maintenance_delivery(state_task)
         except EP.PlanError as error:
             return error.as_dict()
         if state.get('turn_id') != turn:
@@ -159,18 +164,18 @@ def finish(params):
             return {'code':1,'error':'PRESERVED_DIRECT_WRITE','page_id':page}
         verified=SP.cmd_verify_published({'task_id':task,'page_id':page})
         if verified.get('code') != 0: return verified
-        state=DS.load(task,page)
+        state=DS.load(state_task,page)
         completed=_finish_verified_reply(task,turn,direct_plan,state)
         if completed is not None: return completed
         return {'code':1,'error':'DIRECT_DELIVERY_REPLY_REQUIRED','page_id':page,
                 'next_action':reply_validation_action(task,turn,direct_plan,state)}
-    if plan and (DS.load(task,plan['target_page_id']).get('last_write') or {}).get('status') in ('pending','unknown'):
+    if plan and (DS.load(state_task,plan['target_page_id']).get('last_write') or {}).get('status') in ('pending','unknown'):
         return recovery.backup_html({'task_id':task,'turn_id':turn,'user_query':query},plan)
     from delivery_requirements import recovery_boundary
-    blocked=recovery_boundary(params,plan,DS.load(task,plan['target_page_id']) if plan else None)
+    blocked=recovery_boundary(params,plan,DS.load(state_task,plan['target_page_id']) if plan else None)
     if blocked is not None: return blocked
     if plan:
-        state=DS.load(task,plan['target_page_id'])
+        state=DS.load(state_task,plan['target_page_id'])
         write = state.get('last_write') or {}
         if write.get('status') in ('pending','unknown'):
             return recovery.backup_html({'task_id':task,'turn_id':turn,'user_query':query},plan)
@@ -180,7 +185,7 @@ def finish(params):
     else:
         # A normal candidate fetch is still required. The host's fallback scope
         # is explicitly methods-only, so it never borrows a data-result runtime.
-        credential,_,_=SP._read_routing_credential(task)
+        credential,_,_=SP._read_routing_credential(state_task)
         if (credential or {}).get('page_id'):
             return {'code':1,'error':'EXISTING_PAGE_PLAN_REQUIRED'}
         for _ in range(2):
@@ -188,9 +193,9 @@ def finish(params):
             if templates.get('code')==0: break
         if templates.get('code')!=0:
             return recovery.recover({'task_id':task,'turn_id':turn,'user_query':query})
-        credential,_,error=SP._read_routing_credential(task)
+        credential,_,error=SP._read_routing_credential(state_task)
         if error: return error
-        candidates,error=SP._routing_candidates(task,credential)
+        candidates,error=SP._routing_candidates(state_task,credential)
         if error:return error
         decision={'mode':'unmatched','reason_code':'required_capability_missing',
                   'reason':'研究预算耗尽，尚无完整标的结果证据；本次交付原始策略与缺口的方法页，不继承结果模板的数据运行时。'}
@@ -203,9 +208,9 @@ def finish(params):
         if created.get('code')!=0:
             if created.get('error')=='PUBLISH_OUTCOME_UNKNOWN': return recovery.backup_html({'task_id':task,'turn_id':turn,'user_query':query})
             return created
-        plan=EP.load(task)
-        contract=RC.load_for_delivery(task,'unavailable','methodology')
-        route,_,error=SP._read_routing_credential(task)
+        plan=EP.load(state_task)
+        contract=RC.load_for_delivery(state_task,'unavailable','methodology')
+        route,_,error=SP._read_routing_credential(state_task)
         if error:return error
         plan=EP.bind(route,expected_revision=plan['revision'],revision_reason='host_budget_methodology',
                      research_contract=contract,research_status='unavailable',delivery_kind='methodology',
@@ -223,7 +228,7 @@ def finish(params):
     if built.get('code')!=0:return built
     if not built.get('next_action'):
         if built.get('artifact_verified') is True:
-            current=EP.load(task) or {}
+            current=EP.load(state_task) or {}
             kind=current.get('delivery_kind','methodology')
             note='本页为研究方法说明，数据待补。' if kind=='methodology' else '本页为部分研究成果，部分数据待补。'
             return {'code':0,'delivery':{'status':'local_artifact','artifact_file':built.get('out_file'),
@@ -240,12 +245,12 @@ def finish(params):
         # never become a delivered error page or a publication claim.
         stages=published.get('stages') or {}
         if published.get('error')=='PUBLISH_OUTCOME_UNKNOWN' or any((stages.get(s) or {}).get('code') not in (None,0) for s in ('publish_final','public_smoke')):
-            return recovery.backup_html({**publish_params,'user_query':query},EP.load(task))
+            return recovery.backup_html({**publish_params,'user_query':query},EP.load(state_task))
         return published
     reply_params=json.loads(Path(published['reply_validation_params_file']).read_text(encoding='utf-8'))
     contract=json.loads(Path(reply_params['contract_file']).read_text(encoding='utf-8'))
     contract=contract.get('agent_reply_contract') or contract
-    plan=EP.load(task)
+    plan=EP.load(state_task)
     reply=_build_contract_reply(plan,contract,published.get('live_data_mode'))
     from validate_agent_reply import validate_reply
     checked=validate_reply(contract,reply)

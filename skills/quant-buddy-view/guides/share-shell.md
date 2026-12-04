@@ -31,7 +31,7 @@ Templates must not fork private header/footer/share-modal implementations. If th
 
 ## Versioned Capability Contract
 
-`assets/share-shell/contract.json` is the source contract for the current managed shell. The current target is `share-shell-v2 / revision 5` with eight required capabilities:
+`assets/share-shell/contract.json` is the source contract for the current managed shell. The current build target is `share-shell-v2 / revision 8` with ten required capabilities:
 
 - `research_warehouse`
 - `brand_warehouse_navigation`
@@ -41,10 +41,14 @@ Templates must not fork private header/footer/share-modal implementations. If th
 - `official_header_iframe`
 - `web_agent_auto_submit`
 - `public_page_serial_update`
+- `phone_web_agent_dock`
+- `hosted_modal_runtime`
 
-Build output exposes `QB_SHARE_SHELL_VERSION` and `QB_SHARE_SHELL_REVISION`. `scripts/share_shell_contract.py` canonicalizes the six stable Marker regions (`CSS`, `HEADER`, `RESEARCH_WAREHOUSE`, `FOOTER`, `MODAL`, `JS`) and computes their SHA-256 artifact hash. The revision-5 artifact hash is generated from the canonical managed shell and must match the released admin policy.
+Build output exposes `QB_SHARE_SHELL_VERSION` and `QB_SHARE_SHELL_REVISION`. `scripts/share_shell_contract.py` canonicalizes the six stable Marker regions (`CSS`, `HEADER`, `RESEARCH_WAREHOUSE`, `FOOTER`, `MODAL`, `JS`) and computes their SHA-256 artifact hash. The admin policy pins the artifact hash of its migration target, which may differ from the current build revision.
 
-The complete visible header is hosted by the official `/embed/live-page-header` endpoint. Pure visual/layout changes belong to `quantbuddy-web` and do not require a shell revision or page-by-page refresh. Parent Bridge, `qb-live-page-header-v1` protocol, or capability-contract changes are managed artifact changes: bump `revision`, update `contract.json`, update `skill_server` detection, update the `dunhe_backend` target policy, and extend regression tests. A shell-only refresh must preserve the page body, Data Kernel, live-data scripts, Card Runtime, `page_id`, and public URL.
+The complete visible header is hosted by the official `/embed/live-page-header` endpoint. Pure visual/layout changes belong to `quantbuddy-web` and do not require a shell revision or page-by-page refresh. Parent Bridge, `qb-live-page-header-v1` protocol, or capability-contract changes are managed artifact changes: bump `revision`, update `contract.json`, update `skill_server` detection, register the capability in `dunhe_backend`, and extend regression tests. Change the admin migration target only when older pages actually need to be upgraded. A shell-only refresh must preserve the page body, Data Kernel, live-data scripts, Card Runtime, `page_id`, and public URL.
+
+The revision-8 shell loads the official hosted runtime `/live-page-runtime.js` and advertises `hosted_modal` to the header once ready. Modal DOM, backdrop, loading/timeout fallback, and feature routing (starting with `/embed/live-page-share`) live in `quantbuddy-web`, so future modal updates ship Web-only without bumping `revision`. Published pages with a hosted header (including revisions 5–7) do not need migration: the official header opens `/embed/live-page-share` in a standalone tab when the parent shell has not advertised `hosted_modal`, while offline file exports keep the local poster.
 
 ## Public Interface
 
