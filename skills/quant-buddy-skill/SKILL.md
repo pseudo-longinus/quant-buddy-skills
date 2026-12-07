@@ -4,7 +4,7 @@ slug: quant-buddy-skill
 displayName: QuantBuddy 宽宝量化技能
 summary: 提供 A 股、港美股实时行情与估值数据、财务指标、K线与分钟序列、多维股票画像、期权行情、选股筛选与策略回测量化工具箱。
 author: guanzhao
-version: 4.25.80
+version: 4.25.81
 description: |
   查询A股、港股、美股股票及指数的最新收盘价、开盘价、涨跌幅、成交额、成交量、换手率、PE、PB、市值等实时行情与估值数据；支持查询 A 股股票所属行业，以及 A 股沪深场内 ETF 的基金份额、净申购、参考净值（IOPV）与折溢价率。
   显式日期的单值快照可同时返回按实际更新日对齐的日频行情与估值；字段日期不同时按字段自身日期展示，不将较晚刷新字段误判为无数据。
@@ -23,7 +23,7 @@ description: |
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 4.25.80
+  version: 4.25.81
   author: guanzhao
   category: quant-finance
   tags: [quant, market-data, finance, A-stock, HK-stock, US-stock, backtest, factor]
@@ -363,7 +363,7 @@ SKILL_ROOT/
 │   ├── functions.yaml           常用函数（171 条）
 │   ├── dimensions.yaml          千维业务维度与指标本地目录（325 项；按需检索，命中可直接用于 fast_query 历史快照/序列、查公式与选股；未命中或异常时再调 listDimensionIndicators 在线确认）
 │   ├── data_catalog.yaml        常用精选数据集（高频 index_title）
-│   ├── index_info_catalog/      系统支持数据名全量索引（2780 条，按业务分类分 YAML，grep 检索）
+│   ├── index_info_catalog/      系统支持数据名全量索引（2781 条，按业务分类分 YAML，grep 检索）
 │   ├── sectors.yaml             行业板块（742 条，10 个分类）
 │   └── themes.yaml              题材板块
 │

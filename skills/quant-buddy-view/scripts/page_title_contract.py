@@ -96,6 +96,15 @@ class _Document(HTMLParser):
         return candidates[0]
 
 
+def heading_text(document):
+    """Return the normalized visible primary heading text ('' if unresolvable)."""
+    try:
+        parsed = _Document(document)
+        return normalize(''.join(parsed.heading()['text']))
+    except TitleError:
+        return ''
+
+
 def prepare(document, params, *, sync_heading=False):
     """Return normalized HTML and evidence; explicit conflicts fail before any write."""
     parsed = _Document(document)

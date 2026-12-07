@@ -2853,6 +2853,38 @@ def _html_document_title(document):
     return parser.title
 
 
+def _placeholder_publish_guard(params, document):
+    """Fork失败后旧publish-plan重放的死循环闸门（线上事故回归）。
+
+    候选可见主标题（或退而求其次<title>）仍是fork进度占位文案时，发布要么在
+    title门禁失败要么产出占位页：在title同步、fork门禁与任何凭证注册之前直接
+    拒绝，并指明旧fork计划已失效、应如何重建。只检查主标题，不检查<title>：
+    title占位+h1真实是合法的同步路径（_prepare_page_title会自动同步title）。
+    """
+    heading = PTC.heading_text(document)
+    candidate_title = heading or _html_document_title(document)
+    if not candidate_title or not _is_progress_title(candidate_title):
+        return None
+    return {
+        'code': 1,
+        'error': 'PUBLISH_CANDIDATE_PLACEHOLDER',
+        'published': False,
+        'verified': False,
+        'message': (
+            '候选HTML仍是fork进度占位页（标题「%s」），不能发布。旧fork的publish-plan已失效，'
+            '不要继续修复占位页或重放旧计划。放弃旧fork计划：fork路径重新fork_prepare → '
+            'fork_review_update生成新发布计划；独立/定制页用新的目标HTML重建发布计划'
+            '（compose_page或publish_workflow，html_template_file指向新HTML）后再发布。'
+        ) % candidate_title,
+        'page_title_check': {
+            'heading': heading,
+            'document_title': _html_document_title(document),
+            'expected_title': str(params.get('title') or '').strip(),
+            'placeholder': candidate_title,
+        },
+    }
+
+
 def _final_publish_title(params, document):
     """Resolve a business title when progress metadata leaked into params."""
     params = dict(params or {})
@@ -7480,6 +7512,9 @@ def _publish_verified_once(params):
             if style_error:
                 return {**style_error, 'published': False, 'verified': False}
             if not _is_preserve_html_qbs_live(params):
+                placeholder_block = _placeholder_publish_guard(params, document)
+                if placeholder_block:
+                    return placeholder_block
                 params, normalized, title_check = _prepare_page_title(params, document, immutable=bool(publication_plan))
                 if normalized != document:
                     if temp_path is None:
@@ -8217,6 +8252,7 @@ _FAILURE_HINT_RULES = (
     (r"占位符残留|全是占位符", "替换占位符/模板标记为真实内容或删除对应模块"),
     (r"pending|加载态|读取中", "数据运行时未完成：确认 panel 绑定的输出/授权可取数，失败模块改为已验证快照或移除"),
     (r"数据运行时失败|控制台存在核心接口", "查看 issues 中的接口错误，修正凭证/输出名后重新构建；不要用静态数字冒充"),
+    (r"fork进度占位页|PUBLISH_CANDIDATE_PLACEHOLDER", "旧fork的发布计划已失效：不要修复占位页或重放旧计划；fork路径重新fork_prepare→fork_review_update出新计划，独立/定制页用新目标HTML重建发布计划"),
     (r"缺少可见 h1|PAGE_TITLE_", "确保页面有唯一可见 h1，且与发布 title 一致"),
     (r"字号", "恢复正文字号到下限以上，不靠缩小字体塞进首屏"),
     (r"图片|WebP|海报", "检查正文图片：使用 image_upload 返回的同域 URL，并放在分享海报目标内"),

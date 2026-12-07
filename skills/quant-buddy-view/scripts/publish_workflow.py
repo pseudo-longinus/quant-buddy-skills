@@ -514,6 +514,9 @@ def _run_workflow_v1(params):
 
     try:
         html = template_file.read_text(encoding="utf-8")
+        placeholder_block = SP._placeholder_publish_guard(publish_params, html)
+        if placeholder_block:
+            return placeholder_block
         marker_specs = _marker_specs(packages, grants, images)
         for label, marker in marker_specs:
             if html.count(marker) != 1:
@@ -770,6 +773,9 @@ def _run_workflow_v2(params):
         if template_file == prepared_file:
             return _failure("SOURCE_HTML_IMMUTABLE", "prepared_html_file 不能覆盖 html_template_file")
         html = template_file.read_text(encoding="utf-8")
+        placeholder_block = SP._placeholder_publish_guard(publish_params, html)
+        if placeholder_block:
+            return placeholder_block
         review_receipt, receipt_error = _validate_review_receipt(
             params, manifest_path, review_path, template_file, manifest
         )

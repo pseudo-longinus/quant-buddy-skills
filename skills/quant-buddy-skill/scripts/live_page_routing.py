@@ -9,6 +9,7 @@ business failure.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -282,11 +283,122 @@ def extract_page_reference(user_query: str) -> Optional[str]:
     return None
 
 
+_A_SHARE_NAME_SUFFIXES = (
+    # 组织形式后缀
+    '股份', '集团', '控股', '实业',
+    # 常见行业属性后缀
+    '科技', '电子', '电器', '电气', '电力', '银行', '证券', '保险', '金融',
+    '生物', '医药', '药业', '制药', '医疗', '健康', '环保', '环境',
+    '能源', '材料', '新材', '化学', '化工', '钢铁', '水泥', '机械',
+    '软件', '信息', '网络', '数据', '通信', '传媒', '智能', '光电',
+    '汽车', '航空', '军工', '重工', '装备', '精密', '动力', '技术',
+    '食品', '啤酒', '地产', '农业', '旅游', '文化', '教育', '体育',
+    '国际', '发展', '投资', '高科', '高新', '新能',
+)
+# 口语简称绝不命中的行业词/停用词，即使恰好唯一。
+_A_SHARE_SHORT_NAME_BLOCKLIST = frozenset({
+    '银行', '电力', '科技', '股份', '集团', '控股', '实业', '电子',
+    '证券', '保险', '基金', '金融', '人寿', '能源', '材料', '生物',
+    '医药', '药业', '医疗', '健康', '环保', '环境', '软件', '信息',
+    '网络', '数据', '通信', '传媒', '智能', '光电', '电气', '机械',
+    '汽车', '钢铁', '水泥', '化学', '食品', '制药', '地产', '建设',
+    '航空', '军工', '重工', '旅游', '文化', '教育', '体育', '农业',
+    '中国', '国际', '发展', '投资', '上证', '深证', '沪深', '指数', 'ETF',
+    '龙头', '出版', '交通', '园林', '未来', '智慧', '城市',
+    '券商', '股票',
+})
+
+
+@functools.lru_cache(maxsize=8)
+def _load_a_share_equities(catalog_path: str) -> Optional[tuple[tuple[str, str], ...]]:
+    """Load (name, ticker) pairs of A-share equities from a catalog, cached per path."""
+    try:
+        text = Path(catalog_path).read_text(encoding='utf-8-sig')
+    except (OSError, UnicodeError):
+        return None
+    equities: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        parts = [part.strip() for part in line.split('|')]
+        if len(parts) < 3 or parts[0] != 'stock':
+            continue
+        name, ticker = parts[1], parts[2].upper()
+        if not re.fullmatch(r'(?:SH60|SH68|SZ00|SZ30)\d{4}', ticker):
+            continue
+        equities.append((name, ticker))
+    return tuple(equities)
+
+
+def _a_share_short_name(name: str) -> Optional[str]:
+    """Derive a catalog short name by stripping trailing suffixes, or None.
+
+    Returns None when nothing was stripped (the full name is already an exact
+    identifier handled by exact matching) or the remainder is a single
+    character.
+    """
+    current = name.upper()
+    stripped = True
+    while stripped and len(current) > 2:
+        stripped = False
+        for suffix in _A_SHARE_NAME_SUFFIXES:
+            if current.endswith(suffix) and len(current) - len(suffix) >= 2:
+                current = current[:-len(suffix)]
+                stripped = True
+                break
+    return current if current != name.upper() else None
+
+
+def _unique_short_name_a_share(key: str) -> Optional[Dict[str, str]]:
+    """Resolve a spoken short name that maps to exactly one A-share equity.
+
+    Runs only after exact identifier matching missed everything.  A candidate
+    must be a derived catalog short name (catalog name minus trailing
+    organizational/industry suffixes) of at least two characters, must not be a
+    common industry/stop word, and must resolve to exactly one A-share equity
+    across the whole catalog.  Identifiers already present in another catalog
+    (HK/US) never reach this fallback because exact matching catches them first.
+
+    Uniqueness alone is not enough: stripping can manufacture a "false unique"
+    short name (光明乳业 keeps its 乳业 while 光明地产 strips to 光明, so 光明
+    appears only once in the derived table yet is visibly ambiguous).  The short
+    name therefore must also be the prefix of exactly one catalog equity name,
+    so 光明/石化 stay out.  The comparison skips three-character names such as
+    格力博: a two-character spoken name abbreviates four-character names (格力电器),
+    not three-character ones, and 格力 must keep resolving to 格力电器.
+    """
+    if len(key) < 2 or key in _A_SHARE_SHORT_NAME_BLOCKLIST:
+        return None
+    catalog_file = _SKILL_ROOT / 'presets' / 'assets_db' / 'stock_a.yaml'
+    if not catalog_file.is_file():
+        return None
+    equities = _load_a_share_equities(str(catalog_file))
+    if not equities:
+        return None
+    short_names: Dict[str, Dict[str, str]] = {}
+    for name, ticker in equities:
+        short = _a_share_short_name(name)
+        if short:
+            short_names.setdefault(short, {})[ticker] = name
+    resolved = short_names.get(key)
+    if not resolved or len(resolved) != 1:
+        return None
+    prefix_hits = sum(
+        1 for name, _ticker in equities
+        if name.upper().startswith(key) and len(name) - len(key) >= 2
+    )
+    if prefix_hits != 1:
+        return None
+    ticker, name = next(iter(resolved.items()))
+    return {'name': name, 'ticker': ticker}
+
+
 def _bare_a_share(query: str) -> Optional[Dict[str, str]]:
     """Recognize only a complete, unique catalog name/alias/code, never a substring.
 
     The stock catalog also contains ETFs. Limit the fixed A-share page entry to
     SH/SZ equity code families; overseas names and ambiguous aliases stay outside.
+    Exact identifier matches always win.  Only after an exact miss may a spoken
+    short name resolve the asset, and then only when it maps to exactly one
+    A-share equity (see ``_unique_short_name_a_share``).
     This is local intent recognition, not proof that market data is available.
     """
     key = query.strip().upper()
@@ -320,9 +432,14 @@ def _bare_a_share(query: str) -> Optional[Dict[str, str]]:
         ticker: asset for ticker, asset in matches.items()
         if re.fullmatch(r'(?:SH60\d{4}|SH68\d{4}|SZ00\d{4}|SZ30\d{4})', ticker)
     }
-    if len(a_share_matches) != 1:
+    if len(a_share_matches) == 1:
+        return next(iter(a_share_matches.values()))
+    if matches:
+        # An exact identifier hit that is not one unique A-share equity
+        # (duplicate catalog identities or a HK/US listing): keep it outside
+        # the fixed A-share entry instead of falling back to short names.
         return None
-    return next(iter(a_share_matches.values()))
+    return _unique_short_name_a_share(key)
 
 
 def _simple_a_share_analysis(query: str, *, allow_conversational: bool = False) -> Optional[Dict[str, str]]:

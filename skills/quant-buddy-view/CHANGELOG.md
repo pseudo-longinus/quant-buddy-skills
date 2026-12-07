@@ -5,6 +5,10 @@
 
 ---
 
+## [0.8.41] — 2026-12-07
+
+- 修复模板 fork 失败改走独立页后仍复用旧 fork 占位发布计划导致的重试死循环（线上事故回归）：`static_page` 新增 `_placeholder_publish_guard` 并接入 `_publish_verified_once` 的 `page_title` 阶段（title 同步之前，只查主标题，保留 title 占位 + h1 真实的合法同步路径），占位候选返回 `PUBLISH_CANDIDATE_PLACEHOLDER` 与重建指引；`publish_workflow` v1/v2 在任何凭证注册前接入同一守卫；`delivery_recovery` 将该错误归入 `CALLER_INPUT_ERRORS`，不烧修复预算、不触发强制兜底。
+
 ## [0.8.40] — 2026-12-04
 
 - 修复 `existing_file_intent` 在同会话已有实时活页语境下被上传图片补充请求误判为“图片转新页”，导致 Static-First 门禁与执行计划门禁死锁：宿主把同任务先前已交付的非纯静态页面并入 `hasExistingPageContext`（`priorDeliveredPage`），补充/更新类请求走同页原位更新；静态首链载体页排除在外，`priorFileDelivery` 增强链路不受影响。

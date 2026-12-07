@@ -1,12 +1,13 @@
 # Auto-generated business catalog; do not edit records by hand.
 schema_version: 2
 category: macro_strategy
-record_count: 160
+record_count: 161
 records:
   - {id: "6a1e83c7031ae7c8e9b89731", index_title: "A股中单资金当日流量净占比"}
   - {id: "6a1e83af031ae7c8e9b893fe", index_title: "A股中单资金当日流量净额"}
   - {id: "6a1e832c031ae7c8e9b87d16", index_title: "A股主力资金当日流量净占比"}
   - {id: "6a1e8313031ae7c8e9b879f5", index_title: "A股主力资金当日流量净额"}
+  - {id: "6aaf9fea26fd808eb160fbe3", index_title: "A股交易日"}
   - {id: "68ee0a23596cb29c3b85b95d", index_title: "A股净资产收益率ROE"}
   - {id: "6a1e8299031ae7c8e9b86d98", index_title: "A股北向十大活跃股成交额"}
   - {id: "6a1e826a031ae7c8e9b8615c", index_title: "A股北向资金成交量"}
@@ -28,7 +29,7 @@ records:
   - {id: "68aedeaf6f3b0259d3cc25bf", index_title: "GS-Memes-Stocks"}
   - {id: "6400517a0192979ea4b27978", index_title: "万得资产所属指数"}
   - {id: "691bd8bbc8e3a12d6a9d305e", index_title: "上证50指数成分股"}
-  - {id: "6aaf9fea26fd808eb160fbe3", index_title: "中国交易日"}
+  - {id: "6b1293b922ea8112ca1a543f", index_title: "中国期货交易日"}
   - {id: "65670df81c9fd3c9c6a9b829", index_title: "中证1000指数成分股"}
   - {id: "65670e111c9fd3c9c6a9b82b", index_title: "中证100指数成分股"}
   - {id: "65670e171c9fd3c9c6a9b82d", index_title: "中证500指数成分股"}
@@ -143,6 +144,7 @@ records:
   - {id: "6a3a466797e2dbd70a82d6a7", index_title: "期货日内量权价跌增仓强度"}
   - {id: "6a3a465b97e2dbd70a82d6a2", index_title: "期货每日持仓量"}
   - {id: "65670e231c9fd3c9c6a9b831", index_title: "沪深300指数成分股"}
+  - {id: "6ace017f08bd98cea015cb6a", index_title: "港股交易日"}
   - {id: "6a1e829a031ae7c8e9b86ddb", index_title: "港股南向十大活跃股成交额"}
   - {id: "6a1e826b031ae7c8e9b86182", index_title: "港股南向资金净买入"}
   - {id: "6a1e826b031ae7c8e9b861df", index_title: "港股南向资金成交量"}
@@ -155,11 +157,10 @@ records:
   - {id: "650967b9a318ecd5718efbd5", index_title: "申万资产所属指数"}
   - {id: "66448014f535c4133d7990ad", index_title: "百川商品参考价"}
   - {id: "691bd8c1c8e3a12d6a9d3060", index_title: "科创50指数成分股"}
-  - {id: "6abb839944155897a96e3fe7", index_title: "美国交易日"}
+  - {id: "6abb839944155897a96e3fe7", index_title: "美股交易日"}
   - {id: "6a8e27f3812accfdfb929277", index_title: "美股总股本换手率"}
   - {id: "6a8d0c3f35cc131a04986cac", index_title: "美股换手率"}
   - {id: "643e35460b376461b098ad0d", index_title: "自由流通市值(万得)"}
   - {id: "6437ae9ad287318c2b50f195", index_title: "自由流通股本(万得)"}
   - {id: "641d61544da4d6f8bdb3467b", index_title: "长历史全部工作日"}
   - {id: "650ac8b93bacb9677473254a", index_title: "非ST股"}
-  - {id: "6ace017f08bd98cea015cb6a", index_title: "香港交易日"}
