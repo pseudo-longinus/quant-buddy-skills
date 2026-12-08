@@ -157,6 +157,7 @@ DKR_PARAMS='{"html_file":"old.html","out_file":"old-new.html"}' python scripts/d
 - **先验证再注册**：注册任何 grant 前，必须先在 **quant-buddy-skill** 用 api-key 跑通对应接口（fastQuery / stockProfile / selectByComposition），确认命中/出数，再回本技能注册。不要凭空注册未验证的请求。
 - **免 key 执行强制 `access_dunhe=false`**：数据授权页面绝不返回付费/敦和数据；只放行平台白名单字段与已上线维度分。
 - **不让页面改参数**（本期）：grant 是钉死式，页面只能原样重放；交互式选股/选字段是二期作用域子集模式。
+- **一授权一有效活页**：同一个 `grant_id` 只能绑定一个有效活页（含软删但未撤销的 `active` 页）；新建或复制活页不得复用已绑定其他有效活页的 `grant_id`，须重新注册独立授权。
 - **signature 是凭证**：不要打印到面向最终用户的对话里；它会写进公开页面 HTML 供实时取数，发布前确认可接受。丢失即不可恢复，可 `refresh` 轮换。
 
 ## 错误码（节选）
@@ -169,16 +170,18 @@ DKR_PARAMS='{"html_file":"old.html","out_file":"old-new.html"}' python scripts/d
 | `PARAMS_REQUIRED` | 取数缺 `grant_id` 或 `signature` |
 | `GRANT_NOT_FOUND` / `GRANT_EXPIRED` / `GRANT_INACTIVE` | grant 不存在 / 过期 / 已撤销 |
 | `SIGNATURE_INVALID` | 签名校验失败 |
+| `DATA_GRANT_ALREADY_BOUND` | 提交/更新/回滚活页时引用了已绑定其他有效活页的 `grant_id`（需按原 `kind`/`payload` 注册新授权并替换全部引用，或改用 `static_page.py update` 更新原页） |
 | `OWNER_QUOTA_EXCEEDED` / `RATE_LIMITED` | 所有者配额耗尽 / 触发限流 |
+| `OWNER_INSUFFICIENT_POINTS` | 服务端开启活页计费强制校验且授权所有者积分余额为负，未命中缓存的取数被拦截（页面应友好提示并停止自动重试） |
 
 ## 计费
 
-注册计 `register_data_grant`；取数计 `QUERY_RU`，**费用计入 grant 所有者配额**，取数方不消耗自己配额、也无需 API Key。
+注册计 `register_data_grant`；页面通过 `queryDataGrant` 取数时，**命中缓存 / 并发单飞等待 / Stale 降级 / 失败均 0 RU**；仅缓存未命中且取数成功时，按 `kind` 对应单价（含盘中分钟频特惠单价 `minute_promo_ru`）计入 **grant 所有者** 的积分，访客不消耗自己配额、也无需 API Key。当服务端开启 `enforce` 且授权所有者积分余额为负时，未命中缓存的取数会返回 `OWNER_INSUFFICIENT_POINTS`。
 
 
 ## 计划任务的登记与重试
 
-register携带本地`validation_receipt_file`；返回`registration_receipt_file`绑定该grant_id与真实请求fingerprint。相同有效合同直接复用登记；未知结果不自动再次创建。refresh/revoke同步更新任务登记，轮换使旧构建收据失效。`registration_status`仅查看本地状态，不会重发请求。完整流程见[计划与恢复](../workflows/planned-delivery-recovery.md)。
+register携带本地`validation_receipt_file`；返回`registration_receipt_file`绑定该grant_id与真实请求fingerprint。仅在**同一目标活页**下相同有效合同可直接复用登记；若为第二张新活页注册、复制/另存页面或提交遇到 `DATA_GRANT_ALREADY_BOUND`，必须传 `force_new: true` 跳过旧页本地收据复用以注册独立 `grant_id`。未知结果不自动再次创建。refresh/revoke同步更新任务登记，轮换使旧构建收据失效。`registration_status`仅查看本地状态，不会重发请求。完整流程见[计划与恢复](../workflows/planned-delivery-recovery.md)。
 
 ## 历史分钟与连续期货（0.6.76）
 

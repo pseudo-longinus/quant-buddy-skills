@@ -22,4 +22,4 @@
 
 业务首答使用实际first_date/last_date/data_points及末日close和所选指标值，注明日频与数据警告。fetched_at是拉取时间，last_date不保证已收盘或盘中实时；未返回单位、币种或复权口径时如实说明未核验。
 
-普通日K线活页继续 [K线快路径](../workflows/kline-page-fast-path.md)：先答，再交给QBV注册kind=query_kline，payload只保留begin_date/limit_candles/indicators，禁止ticker和asset。注册/重新校验各3RU且不查股票，页面queryDataGrant为0RU；取数提交grant_id/signature/asset，资产由页面URL、选择控件或当前业务状态提供，同一授权可以换资产。只固定窗口和指标；新增指标仍须重新验证并注册，保持原page_id更新。只有明确只要图片时才用renderKLine。
+普通日K线活页继续 [K线快路径](../workflows/kline-page-fast-path.md)：先答，再交给QBV注册kind=query_kline，payload只保留begin_date/limit_candles/indicators，禁止ticker和asset。注册/重新校验各3RU且不查股票；页面queryDataGrant命中缓存/并发合并/失败均0RU，缓存未命中按2/3RU计入授权所有者积分（余额不足返回 `OWNER_INSUFFICIENT_POINTS`）。取数提交grant_id/signature/asset，资产由页面URL、选择控件或当前业务状态提供，同一授权可以换资产。只固定窗口和指标；新增指标仍须重新验证并注册，保持原page_id更新。只有明确只要图片时才用renderKLine。

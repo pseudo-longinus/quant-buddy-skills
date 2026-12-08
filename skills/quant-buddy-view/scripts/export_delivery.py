@@ -316,6 +316,14 @@ def export(task, turn, reply_text='', *, finalize_reply=False, plan_only=False):
                     result['publication_receipt'] = receipt_out
             elif state.get('degraded_live_fallback') is True and result.get('live_data_mode') in ('verified_snapshot', 'researched_static'):
                 result['degraded_live_fallback'] = True
+            # Always-deliver outcome is a success shape, not a failure: expose the
+            # degraded tier and its warnings for observability without blocking.
+            if state.get('degraded_published') is True:
+                result['degraded_published'] = True
+                if isinstance(state.get('fallback_level'), int):
+                    result['fallback_level'] = state['fallback_level']
+                if isinstance(state.get('soft_warnings'), list) and state['soft_warnings']:
+                    result['soft_warnings'] = state['soft_warnings'][-20:]
             degraded_allowed = (
                 result.get('degraded_live_fallback') is True
                 and result.get('live_data_mode') in ('verified_snapshot', 'researched_static')

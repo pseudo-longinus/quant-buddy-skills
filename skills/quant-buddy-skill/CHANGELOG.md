@@ -5,6 +5,12 @@
 
 ---
 
+## [4.25.82] — 2026-12-08
+
+- `guard_calculation` 新增 `formulas` 参数：本批公式全部已在同一 `contract_hash` 下成功执行过（`record_formulas` 仅 `code==0` 后写入）即放行且不消耗探索预算；Formula Package 验证/注册不再被 `RESEARCH_CALCULATION_LIMIT` 连坐拦截，探索上限不变。`executor.py` / `quant_api.py` 调用点传入 `formulas`，QBV 副本 `research_contract.py` 同步。
+- `live_page_routing.prepare_validated_page` 接受并透传 `source_skill_id_status`（此前经 `**params` 动态分发收到该字段会 TypeError）；`qbv_computation_capsule` 函数签名容错同步。
+- 新增 `tests/test_quota_decoupling_signatures.py` 覆盖配额解耦与签名容错（QBS 315 passed）。
+
 ## [4.25.81] — 2026-12-07
 
 - `live_page_routing` 新增 A 股唯一口语简称解析：精确官方全名/代码/别名优先命中，精确零命中后才按「尾部后缀剥离 + 全 A 股词表唯一 + 全目录前缀唯一」双重校验解析口语简称（如 `康盛` → `康盛股份 SZ002418`）；行业/停用词黑名单（`龙头/出版/交通/园林/未来/智慧/城市/券商/股票` 等）直接拒绝，`光明/石化` 等前缀歧义与 `TCL` 等 HK/US 精确命中不回退简称推导；A 股词表按路径缓存。与 WebAgent 宿主 `catalogAsset` 判定规则严格对齐，消除口语简称个股快页 `FAST_PAGE_REPLY_MISMATCH`。

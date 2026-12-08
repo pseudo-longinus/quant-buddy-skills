@@ -37,7 +37,7 @@ queryDataGrant只接受这三个字段。asset为单个名称或代码（非空�
 
 响应data仍为schema_version=1的labels、OHLCV与indicator_data，所有列同轴等长；data.ticker是本次实际查询资产。缓存按本次标准ticker与固定规则区分，别名可复用同一资产缓存，不同资产不串数据。
 
-快捷query_kline使用asset，例如{"asset":"贵州茅台"}；旧ticker参数仅保留标准代码兼容，不能与asset同时传。基础2RU、含任意计算指标整次3RU，仅volume仍2RU。授权注册/refresh各3RU，页面queryDataGrant为0RU。注册内部没有额外快捷查询账单；窗口/指标改变需重注册，换资产不需要。
+快捷query_kline使用asset，例如{"asset":"贵州茅台"}；旧ticker参数仅保留标准代码兼容，不能与asset同时传。基础2RU、含任意计算指标整次3RU，仅volume仍2RU。授权注册/refresh各3RU；页面queryDataGrant命中缓存/并发合并/失败均0RU，缓存未命中按基础2RU/含指标3RU计入授权所有者积分（余额不足返回 `OWNER_INSUFFICIENT_POINTS`）。注册内部没有额外快捷查询账单；窗口/指标改变需重注册，换资产不需要。
 
 ## build_dashboard的页面资产源
 

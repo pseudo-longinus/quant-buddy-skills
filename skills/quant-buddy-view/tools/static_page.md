@@ -43,6 +43,10 @@ python scripts/static_page.py rollback @rollback.json
 
 `execution_plan`读取/显式修订目标计划；`compose_page`按绑定范围构建完整候选，可在 draft 顶层加 `presentation` 让模型手写安全布局、标准 renderer 渲染已验证面板（见 [Compose Presentation](../guides/compose-presentation.md)）；`materialize_snapshot`从已验证结果或本任务已登记运行时生成不可变数据快照，普通QBS公式收据返回`QBS_RECEIPT_NEEDS_BRIDGE`并转向同任务handoff恢复；`delivery_status`只读查看执行/交付状态，可用refresh_remote查询原页版本；`reconcile_delivery`依据服务端trace与写入合同核销确认未写入的拒绝，不直接发布。完整参数与错误恢复见[计划驱动交付](../workflows/planned-delivery-recovery.md)。
 
+`always_deliver @params.json` 是**确定性保底发布出口**（`task_id` 必填，可带 `page_id`/`turn_id`/`user_query`/`title`）：预算耗尽或宿主收尾仍失败时，在同一 `page_id` 上发布可读保底页——一级保底复用已验证快照渲染零 JS 静态研究页（`verified_snapshot`，`SNAPSHOT` 徽标 + 数据日期）；二级保底在平台无数据时发布「公开信息保底版（实时量化数据暂未接入）」研究框架页（`methodology`/`static_content_only`，已有 `researched_sources_v1` 清单时走 `researched_static`）。每轮至多尝试一次；成功终态为 `degraded_published` + `fallback_level:1|2` + `soft_warnings`，可观测、不判失败、同链接可原位升级。仅 `PUBLISH_OUTCOME_UNKNOWN`（写入结果未知）或页面创建失败（无 `page_id`）两种极端情况保留进度页。
+
+门禁分层速记：样式与结构规范类（设计根节点缺失、表格字号偏小、`blk_*` 锚点细节、`FINAL_DESCRIPTION_REQUIRED`——已改为按页面内容自动补写等）与合同命名不一致类（`PLAN_SNAPSHOT_CONFLICT` 子集放行、`RESEARCH_RANKING_CONFLICT`、`PRESENTATION_PANEL_MOUNT_MISMATCH` 自动挂载）都是**软警告**（结果附带 `soft_warnings`），引导最多一次修复，不再阻断发布；安全红线（凭证/危险脚本、冒充 LIVE、白屏）保持硬拦截并自动清洗。`update_progress` 在 `page_status=failed` 且公开页仍是进度占位时，会先执行一次 `always_deliver`，公开链接不再落「完成活页生成-失败」进度页。
+
 `update_progress`拒绝status/step误参，更新必须指定current_step；已存在内容的计划任务可能只记录状态并返回public_page_updated:false，此时不能声称已写回公开页面。计划任务的最终发布经publish_verified执行。
 
 ## 正文图片命令（0.6.15）
@@ -449,7 +453,14 @@ python scripts/static_page.py update   '{"page_id":"page_other","html_file":"out
 
 上传、更新和恢复页面时，实际使用的数据授权、公式包必须属于页面所有者；管理员维护他人页面时，目标是该页原所有者，而不是管理员自己。沙箱实例本身暂不检查或转接归属；`sandbox_data` 若作为已登记数据授权使用，仍校验该授权的 owner，不改变沙箱隔离规则。
 
-提交失败仍读取既有 `code/error_code` 和 `message`。`PAGE_RESOURCE_OWNER_MISMATCH` 时按 message 修复：用页面所有者的 API Key，按原查询参数/公式注册独立资源，再同时替换正文、`data-qbv-stock-instance`、Card manifest 顶层及嵌套引用的 ID 和 signature 后重提。不能只改页面用户名或 ID；不能删掉分析内容以通过检查。无法使用目标身份时联系页面管理员。`PAGE_RESOURCE_NOT_FOUND` 需补齐真实资源；`PAGE_RESOURCE_CHECK_FAILED` 属于核验不可用，原样稍后重试，不自动重复注册；`PAGE_RESOURCE_BINDING_UNREADABLE` 则先修正 HTML/脚本/JSON 中的明确绑定，不能当作网络问题反复重试。
+提交失败仍读取既有 `code/error_code` 和 `message`（必要时查看 `conflicts` 与 `next_action`）。`PAGE_RESOURCE_OWNER_MISMATCH` 时按 message 修复：用页面所有者的 API Key，按原查询参数/公式注册独立资源，再同时替换正文、`data-qbv-stock-instance`、Card manifest 顶层及嵌套引用的 ID 和 signature 后重提。不能只改页面用户名或 ID；不能删掉分析内容以通过检查。无法使用目标身份时联系页面管理员。`PAGE_RESOURCE_NOT_FOUND` 需补齐真实资源；`PAGE_RESOURCE_CHECK_FAILED` 属于核验不可用，原样稍后重试，不自动重复注册；`PAGE_RESOURCE_BINDING_UNREADABLE` 则先修正 HTML/脚本/JSON 中的明确绑定，不能当作网络问题反复重试。
+
+同一个 `grant_id` 仅允许绑定一个有效活页（含软删但未撤销的 `active` 页）；`rollback` 恢复旧版本、提交模板或发布/更新新页时同样校验该规则。收到 `DATA_GRANT_ALREADY_BOUND` 时读取 `error.conflicts`、`error.next_action` 与 `message`：
+- 若为新建、复制或独立活页：按原 `kind` 与 `payload` 用页面所有者 API Key 重新调用 `data_grant.py register`（同任务下须传 `"force_new":true` 跳过旧页本地收据复用），取得新 `grant_id` 与 `signature` 后，同步替换正文、`data-qbv-stock-instance` 与 Card manifest 顶层及嵌套引用中的 ID 和 `signature` 再重提；
+- 若本意是维护 `conflicts` 对应的原活页：改为调用 `static_page.py update` 并传入原 `page_id`；
+- 禁止仅改 `grant_id` 不换 `signature`、删除数据展示或降级为静态内容、或撤销仍在使用的其他活页授权绕过。
+
+活页初始化时应在同一次打开窗口内并发完成所需取数请求，避免由无浏览器访问的外部脚本高频孤立轮询同一页面的 `queryDataGrant`/`queryFormulaPackage`（以免触发后台访问一致性异常告警）。页面前端遇到 `OWNER_INSUFFICIENT_POINTS`（所有者积分不足且未命中缓存）时应做局部明确提示并停止自动重试。
 
 页面管理员也不能直接绕过检查。仅当任务明确需要转接原资源时，使用新命令：
 

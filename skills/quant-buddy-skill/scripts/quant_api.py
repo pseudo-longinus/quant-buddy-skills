@@ -715,7 +715,7 @@ class QuantAPI:
 
         if tool_name in ('runMultiFormulaBatchStream','selectByComposition'):
             from research_contract import guard_calculation
-            limit_error=guard_calculation(research_input,params.get('task_id'))
+            limit_error=guard_calculation(research_input,params.get('task_id'),formulas=params.get('formulas'))
             if limit_error: return limit_error
 
         # ── 确保 executor 在 sys.path 里，然后 import ───────────────

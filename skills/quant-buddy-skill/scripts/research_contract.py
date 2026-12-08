@@ -352,11 +352,16 @@ def delivery_metadata(params, task_id, turn_id=None):
     if checks is not None:result['research_checks']=checks
     return result
 
-def guard_calculation(contract=None, task_id=None):
+def guard_calculation(contract=None, task_id=None, formulas=None):
     """Persist the screening limit across CLI/API calls and SDK restarts.
 
     The host task/turn owns the budget; creating a calculation session cannot
     reset it. Legacy non-screening calculations remain unchanged.
+
+    探索配额与建页验证解耦：当本批全部公式已在同一合同下成功执行过
+    （``record_formulas`` 仅在结果 code==0 后写入映射），本次调用是对已成功
+    公式的 Formula Package 验证/注册复算——不消耗探索预算，也不被探索上限
+    连坐拦截；探索新公式的重算上限保持不变。
     """
     import os,tempfile
     forced=os.environ.get('QBS_SCREENING_CALCULATION_LIMIT')
@@ -366,6 +371,15 @@ def guard_calculation(contract=None, task_id=None):
     if not 1 <= limit <= 100: return {'code':1,'error':'RESEARCH_CALCULATION_LIMIT_INVALID'}
     owner=os.environ.get('QB_HOST_TASK_ID') or (contract or {}).get('task_id') or task_id
     turn=os.environ.get('QB_HOST_TURN_ID') or 'standalone'
+    requested=[str(f).split('=',1)[0].strip() for f in (formulas or []) if isinstance(f,str) and '=' in str(f)]
+    if requested:
+        try:
+            recorded=json.loads(contract_path(owner).with_suffix('.formulas.json').read_text(encoding='utf-8')) \
+                if contract_path(owner).with_suffix('.formulas.json').exists() else {}
+        except (OSError, ValueError): recorded={}
+        if (recorded.get('contract_hash') == (contract or {}).get('contract_hash')
+                and all(name in (recorded.get('formulas') or {}) for name in requested)):
+            return None
     path=contract_path(owner).with_suffix('.calculation-budget.json')
     path.parent.mkdir(parents=True,exist_ok=True)
     lock=path.with_suffix('.lock')

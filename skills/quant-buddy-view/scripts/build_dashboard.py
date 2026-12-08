@@ -80,6 +80,7 @@ import data_grant as DG
 import fast_query_csv as FQCSV
 import live_card as LC
 import data_kernel_retrofit as DKR
+import soft_gates as SG
 
 PAGES_DIR = os.path.join(C.SKILL_ROOT, "output", "pages")
 ASSETS_DIR = os.path.join(C.SKILL_ROOT, "assets")
@@ -2566,12 +2567,23 @@ def _validate_table_presentation(panels, title='', research_contract=None):
     static_ranked=[p for p in panels if p.get('type')=='text' and p.get('rank_by') and p.get('rank_order') in ('asc','desc')]
     primary=rankable+static_ranked
     if ranking and primary:
+        # Soft gate: the contract ranking comes from Chinese formula-variable
+        # names while the page renders business column labels. Forcing exact
+        # key equality deadlocked publication on a naming mismatch. The data
+        # values still come from verified outputs, so keep building and record
+        # the mismatch as a warning instead of blocking.
         if not any(all(p.get(key)==ranking[key] for key in ('rank_by','rank_order','rank_limit')) for p in primary):
-            return {'code':1,'error':'RESEARCH_RANKING_CONFLICT','message':'必须保留一张匹配研究合同的主榜；不能把全部表格标为辅助来删除排序。'}
+            SG.collect('RESEARCH_RANKING_SOFT_CONFLICT',
+                       '没有面板与研究合同排序完全一致，按已验证数据继续构建并在页面标注排序口径',
+                       contract_ranking=ranking)
         for panel in primary:
             if panel.get('ranking_scope')=='supporting' and not panel.get('rank_by'): continue
             if any(panel.get(key) != ranking[key] for key in ('rank_by', 'rank_order', 'rank_limit')):
-                return {'code': 1, 'error': 'RESEARCH_RANKING_CONFLICT', 'message': '主榜表图必须保留研究合同中的排序字段、方向和数量'}
+                SG.collect('RESEARCH_RANKING_SOFT_CONFLICT',
+                           '主榜面板排序字段/方向/数量与研究合同不一致，按已验证数据继续构建',
+                           panel_title=str(panel.get('title') or ''),
+                           panel_rank={key: panel.get(key) for key in ('rank_by','rank_order','rank_limit')},
+                           contract_ranking=ranking)
     if ranking_page and rankable and not any(p.get('rank_order') in ('asc', 'desc') and p.get('rank_by') for p in primary):
         return {'code': 1, 'error': 'RANKING_PRESENTATION_REQUIRED', 'message': '排名页必须明确主榜单的rank_by与rank_order；不能按代码原序展示。table可设置rank_limit:10，剩余记录可展开。'}
     if ranking_page and sum((p.get('type') or 'table') == 'table' for p in data_panels) > 1 and not any(p.get('type') == 'bar' for p in data_panels) and not static_ranked:

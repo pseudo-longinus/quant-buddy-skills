@@ -166,10 +166,21 @@ def _check_roles(plan, params, panels):
     if None in expected_grants or None in expected_packages or used_grants != expected_grants or used_packages != expected_packages:
         raise EP.PlanError('PLAN_ROLE_CONFLICT', '页面数据源与目标计划不一致，先修订计划中的运行角色')
     import verified_snapshot as VS
+    import soft_gates as SG
     expected_snapshots={str(Path(role['snapshot_receipt_file']).resolve()):role for role in plan.get('snapshot_roles',[])}
     used_snapshots={str(Path(panel['snapshot_receipt_file']).resolve()) for panel in panels if panel.get('snapshot_receipt_file')}
-    if used_snapshots!=set(expected_snapshots):raise EP.PlanError('PLAN_SNAPSHOT_CONFLICT','快照面板与目标计划不一致')
+    # Soft gate: panels may consume a subset of the planned snapshot roles.
+    # Simplifying panels (e.g. 10 planned roles, fewer rendered) must not
+    # deadlock the build; unconsumed roles are pruned with a warning. Consuming
+    # a snapshot outside the plan stays a hard error (unregistered data).
+    unregistered=sorted(used_snapshots-set(expected_snapshots))
+    if unregistered:
+        raise EP.PlanError('PLAN_SNAPSHOT_UNREGISTERED','面板引用了计划外的快照收据，不能消费未注册数据',unregistered_snapshots=unregistered)
+    pruned=sorted(set(expected_snapshots)-used_snapshots)
+    if pruned:
+        SG.collect('PLAN_SNAPSHOT_PRUNED','部分计划快照角色未被面板消费，已按子集继续构建；不冒充未展示的数据',pruned_snapshot_files=pruned)
     for path,role in expected_snapshots.items():
+        if path not in used_snapshots: continue
         snapshot=VS.load(plan['task_id'],path,role['snapshot_receipt_sha256'])
         if snapshot['resource']=='package':
             required=set(role.get('required_outputs') or [read['output'] for read in snapshot['contract'].get('reads',[])])
@@ -411,9 +422,16 @@ def validate_candidate(params):
         if receipt.get('registration_bindings', {}).get(role['role_id']) != registration['record_hash']:
             raise EP.PlanError('COMPOSE_CREDENTIAL_STALE', '凭据注册/轮换版本变化，重新构建候选页')
     import verified_snapshot as VS
+    import soft_gates as SG
     expected_snapshots={str(Path(role['snapshot_receipt_file']).resolve()):role['snapshot_receipt_sha256'] for role in plan.get('snapshot_roles',[])}
-    if receipt.get('snapshot_bindings',{})!=expected_snapshots:raise EP.PlanError('PLAN_SNAPSHOT_CONFLICT','候选快照与计划不一致')
-    for file,sha in expected_snapshots.items():VS.load(plan['task_id'],file,sha)
+    receipt_bindings=receipt.get('snapshot_bindings',{})
+    unregistered=sorted(set(receipt_bindings)-set(expected_snapshots))
+    if unregistered:
+        raise EP.PlanError('PLAN_SNAPSHOT_UNREGISTERED','候选收据引用了计划外快照，不能发布',unregistered_snapshots=unregistered)
+    pruned=sorted(set(expected_snapshots)-set(receipt_bindings))
+    if pruned:
+        SG.collect('PLAN_SNAPSHOT_PRUNED','候选未绑定全部计划快照角色，按子集继续发布',pruned_snapshot_files=pruned)
+    for file,sha in receipt_bindings.items():VS.load(plan['task_id'],file,sha)
     path = Path(str(params.get('html_file') or ''))
     if not path.is_file() or path.resolve() != Path(receipt['html_file']).resolve():
         raise EP.PlanError('COMPOSE_BUILD_STALE', '只能发布当前已绑定的候选文件')

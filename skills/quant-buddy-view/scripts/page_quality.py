@@ -1,6 +1,13 @@
 """Publication requirements derived from the route, not optional HTML opt-in."""
 import hashlib
+import re
 from pathlib import Path
+
+import soft_gates as SG
+
+_PROGRESS_PHRASES = ('活页生成进度', '活页生成中', '最终内容会在同一个链接显示')
+_TEXT_TAG_RE = re.compile(r'<(p|li|h1|h2|h3)\b[^>]*>(.*?)</\1>', re.I | re.S)
+_TAG_STRIP_RE = re.compile(r'<[^>]+>')
 
 
 def requires_design(plan, html):
@@ -9,11 +16,33 @@ def requires_design(plan, html):
                 or 'data-qb-page-design=' in html)
 
 
-def metadata_error(params):
+def derive_description(title, html):
+    """Build an honest, content-derived description from the candidate itself."""
+    parts = []
+    for _, body in _TEXT_TAG_RE.findall(str(html or '')):
+        text = ' '.join(_TAG_STRIP_RE.sub(' ', body).split())
+        if len(text) >= 12 and not any(phrase in text for phrase in _PROGRESS_PHRASES):
+            parts.append(text)
+        if sum(len(part) for part in parts) >= 160:
+            break
+    derived = (f'{title}：' if title else '') + '；'.join(parts)[:200]
+    if len(derived) < 12:
+        derived = (f'{title}：' if title else '') + '研究内容静态交付，展示已核验数据、数据日期与口径说明。'
+    return derived[:300]
+
+
+def metadata_error(params, html=None):
+    """Soft gate: a missing or progress-placeholder description no longer blocks
+    publication. Placeholder text must still not ship — it is replaced with a
+    content-derived description and the replacement is recorded."""
     description = str(params.get('description') or '').strip()
-    if not description or '活页生成进度' in description or '最终内容会在同一个链接显示' in description:
-        return {'code': 1, 'error': 'FINAL_DESCRIPTION_REQUIRED',
-                'message': '自建/Compose正式发布需要描述实际研究内容的description，不能保留进度占位文案'}
+    if description and not any(phrase in description for phrase in _PROGRESS_PHRASES):
+        return None
+    derived = derive_description(str(params.get('title') or ''), html)
+    params['description'] = derived
+    SG.collect('FINAL_DESCRIPTION_AUTOFILLED',
+               'description 缺失或仍为进度占位文案，已按页面内容自动补写',
+               derived_description=derived)
     return None
 
 

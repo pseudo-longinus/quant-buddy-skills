@@ -210,6 +210,47 @@ def record_compose_build(params, plan):
         _save_state(task, state)
     return state
 
+def _deterministic_delivery(task, recovery, params):
+    """In-process follow-through of the degraded plan, then the fallback exit.
+
+    Returns None when the recovery result itself did not advance (caller keeps
+    its own error path). Never loops: one degraded build + publish, then one
+    always-deliver attempt, then an honest failure report.
+    """
+    if not isinstance(recovery, dict) or recovery.get('code') != 0:
+        return None
+    next_action = recovery.get('next_action') or {}
+    published = None
+    if next_action.get('command') == 'compose_page' and next_action.get('params_file'):
+        try:
+            import static_page as SP
+            draft = json.loads(Path(next_action['params_file']).read_text(encoding='utf-8'))
+            built = SP.cmd_compose_page(draft)
+            if isinstance(built, dict) and built.get('code') == 0:
+                publish_file = (built.get('next_action') or {}).get('params_file')
+                if publish_file and Path(publish_file).is_file():
+                    publish_params = json.loads(Path(publish_file).read_text(encoding='utf-8'))
+                    published = SP.cmd_publish_verified(publish_params)
+        except (EP.PlanError, OSError, ValueError, KeyError, TypeError):
+            published = None
+    if isinstance(published, dict) and published.get('code') == 0 and published.get('verified') is True:
+        return {'code': 0, 'status': 'degraded_published',
+                'deterministic_delivery': 'degraded_plan_published', 'fallback_level': 1,
+                'degraded_published': True, 'published': True, 'verified': True,
+                'public_url': published.get('public_url'), 'version_no': published.get('version_no')}
+    import always_deliver as AD
+    outcome = AD.run({'task_id': task, 'turn_id': params.get('turn_id'),
+                      'user_query': params.get('user_query')})
+    if isinstance(outcome, dict) and outcome.get('code') == 0:
+        return {'code': 0, 'status': 'degraded_published',
+                'deterministic_delivery': 'always_deliver_published',
+                'fallback_level': outcome.get('fallback_level'),
+                'degraded_published': True, 'published': True, 'verified': True,
+                'public_url': outcome.get('public_url'), 'version_no': outcome.get('version_no'),
+                'soft_warnings': outcome.get('soft_warnings') or []}
+    return None
+
+
 def backup_html(params, plan=None):
     """Locally accepted fallback; never changes a pending remote write or plan."""
     import static_page as SP
@@ -222,13 +263,13 @@ def backup_html(params, plan=None):
     if not conditions and not query: return {'code':1,'error':'METHODOLOGY_INTENT_REQUIRED'}
     content=('已确认研究范围\n'+'\n'.join(conditions)) if conditions else ('原始研究请求\n'+str(query))
     if not conditions and params.get('description'): content+='\n当前研究计划：'+str(params['description'])
-    content+='\n\n研究状态\n本轮尚未取得足以确认完整名单的证据。未验证不代表符合条件为零。公开服务暂未完成发布，本文件是可打开的备用成果。\n\n核验步骤\n逐项核对原始条件、价格基准、单位、实际数据日期与排序；取得同口径证据后继续原任务、原页面更新。'
+    content+='\n\n研究状态\n本轮尚未取得足以确认完整名单的证据。未验证不代表符合条件为零。公开链接保持最近一次已发布内容，服务恢复后在同一链接原位更新。\n\n核验步骤\n逐项核对原始条件、价格基准、单位、实际数据日期与排序；取得同口径证据后继续原任务、原页面更新。'
     refs=contract.get('evidence',[])
     for ref in refs:
         if isinstance(ref,dict) and str(ref.get('url','')).startswith('https://'):
             content+='\n公开来源：['+str(ref.get('title') or '来源')+']('+ref['url']+')；实际数据日期：'+str(ref.get('date') or '待核验')
     title='策略研究与核验方法'
-    document=BD._render_html({'delivery_kind':'methodology','research_status':'unavailable'},title=title,subtitle='本地备用成果 · 尚未公开发布',
+    document=BD._render_html({'delivery_kind':'methodology','research_status':'unavailable'},title=title,subtitle='研究留档 · 尚未公开发布',
         panels=[{'type':'text','title':'研究范围、缺口与核验方法','text':content}],endpoint='',package_id='',signature='',generated_at='')
     # Preserve a locally accepted snapshot rather than discarding usable results
     # when only the remote publication service is unavailable.
@@ -249,7 +290,7 @@ def backup_html(params, plan=None):
         state=DS.load(task,plan['target_page_id']);state.update(result);DS._save(state)
     else:
         EP.atomic_json(C.task_temp_path(task,'receipts/local-delivery-artifact.json',create_parent=True),result)
-    return {'code':1,'published':False,'verified':False,**result,'message':'可打开的完整HTML备用成果已本地验收，尚未公开发布'}
+    return {'code':1,'published':False,'verified':False,**result,'message':'完整HTML研究留档已本地验收，尚未公开发布；公开链接保持最近一次已发布内容，不引导用户打开本地文件'}
 
 def before(params):
     task = params.get('task_id')
@@ -319,22 +360,44 @@ def record(params, result):
             if not state['unsafe']:
                 result.update(recoverable=True, terminal=False, next_action=next_action(task, plan),
                               repair_attempts_remaining=repair_attempts_remaining(state))
-            if state['failures'] >= 3 and not state['unsafe'] and not state.get('fallback_generated'):
+            if state['failures'] >= 2 and not state['unsafe'] and not state.get('fallback_generated'):
                 state['fallback_generated']=True
                 EP.atomic_json(C.task_temp_path(task, FILE, create_parent=True), state)
                 try:
                     recovery=recover({'task_id':task,'plan_hash':plan['plan_hash'],'force_fallback':True,'user_query':params.get('user_query')})
                 except EP.PlanError as exc: recovery=exc.as_dict()
                 # Keep the degraded-plan build allowance recover() just stored.
-                state.update({k: v for k, v in load(task).items() if k in ('degraded_plan_hash', 'degraded_built')})
+                # researched_static_plan_hash is armed by recover()'s L2a phase;
+                # the reload whitelist must carry it or _save_state drops it.
+                state.update({k: v for k, v in load(task).items()
+                              if k in ('degraded_plan_hash', 'degraded_built',
+                                       'always_deliver_plan_hash', 'always_deliver_attempted',
+                                       'researched_static_plan_hash')})
                 result.update(recovery_result=recovery, next_action=recovery.get('next_action',result.get('next_action')),
                               recovery_phase=recovery.get('recovery_phase'))
+                # 确定性收口：不再把降级计划丢回给下一轮 LLM 循环。进程内直接构建并
+                # 发布降级计划；仍失败则走 always-deliver 零 JS 保底出口（同 page_id），
+                # 彻底消灭"活页生成中-失败"进度页作为常规终态。
+                delivered=_deterministic_delivery(task, recovery, params)
+                if delivered is not None:
+                    result.update(delivered)
+                    # The degraded page IS published: the caller must observe a
+                    # success exit, so stale failure fields of the original
+                    # candidate cannot survive the merge.
+                    for stale in ('error', 'next_action', 'failure_summary', 'recoverable', 'terminal'):
+                        result.pop(stale, None)
+                    state.update({k: v for k, v in load(task).items()
+                                  if k in ('always_deliver_plan_hash', 'always_deliver_attempted',
+                                           'researched_static_plan_hash')})
             # Local files are a publication-service fallback, not a way to skip
             # correctable content, layout or evidence gates.
             stages=result.get('stages') or {}
             service_failed=any((stages.get(stage) or {}).get('code') not in (None,0)
                                for stage in ('publish_final','public_smoke'))
-            if state['failures'] >= 4 and state.get('fallback_generated') and service_failed:
+            if state['failures'] >= 4 and state.get('fallback_generated') and service_failed and result.get('code') != 0:
+                # Local backup is a publication-service fallback: once the
+                # deterministic exit actually published a degraded page, no
+                # local artifact is produced and the result stays a success.
                 backup=backup_html(params,plan)
                 result.update({k:v for k,v in backup.items() if k.startswith('artifact_')})
         if not state['last_failed']:

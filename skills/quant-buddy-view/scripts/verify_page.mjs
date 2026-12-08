@@ -1902,6 +1902,9 @@ function summarize(staticResult, browserResult, options) {
       for (const problem of headerProblems) problems.push(`${r.viewport}: ${problem}`);
       if (options.checkLayout !== false && r.horizontalOverflow) problems.push(`${r.viewport}: 存在横向溢出`);
       for (const problem of r.dashboardDesign?.problems || []) problems.push(`${r.viewport}: 自建页设计底线：${problem}`);
+      // Soft design warnings (missing design root, small table fonts, …) are
+      // diagnostics only: they never fail the verification.
+      for (const warning of r.dashboardDesign?.warnings || []) warnings.push(`${r.viewport}: 自建页设计提示：${warning}`);
       if (!r.hasH1) problems.push(`${r.viewport}: 缺少可见 h1`);
       if (r.placeholderHits.length) problems.push(`${r.viewport}: 占位符残留 ${r.placeholderHits.join(', ')}`);
       if (r.placeholderOnly) problems.push(`${r.viewport}: 核心内容疑似全是占位符`);

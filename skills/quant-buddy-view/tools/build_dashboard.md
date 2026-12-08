@@ -124,7 +124,7 @@ Default brand logo: standard pages inline `assets/logo.svg` into the share heade
 | `y` | ❌ | line/bar 纵轴字段数组（缺省取除 x 外的数值列） |
 | `transform` | ❌ | line/bar 展示层派生：`cumulative_return_pct` 把各序列首个有效值归零后显示累计收益率；`drawdown_pct` 按各序列运行峰值显示回撤率。两者只基于页面实时取得的原始序列计算，不缓存、不改写源数据 |
 | `columns` | ❌ | table 指定列（缺省自动推断） |
-| `rank_by` / `rank_order` / `rank_limit` | ❌ | table/bar 按原始带符号字段排序；desc 最强、asc 最弱。table 默认首批10项，剩余可展开；bar按limit截取。多输出表可用output key，显示名映射不改变排序含义 |
+| `rank_by` / `rank_order` / `rank_limit` | ❌ | table/bar 按原始带符号字段排序；desc 最强、asc 最弱。table 默认首批10项，剩余可展开；bar按limit截取。多输出表可用output key，显示名映射不改变排序含义。研究合同 `ranking` 与面板声明的字段/方向/数量**命名不一致**（如合同中文公式名 vs 页面英文列名）已降级为软警告 `RESEARCH_RANKING_SOFT_CONFLICT`（结果附带 `soft_warnings`），不再阻断构建；完全未声明任何排序仍被 `RANKING_PRESENTATION_REQUIRED` 硬拦截 |
 | `column_formats` | ❌ | table列格式，如 `{"ret20":{"style":"percent","scale":100,"decimals":2}}`；源值0.05表示5%用100，源值5表示5%用1。百分比列必须声明已验证的缩放，缺值仍为缺值 |
 | `value_scale` | ❌ | line/bar数值显示缩放，仅1或100，默认1；配合 `unit:"%"` 显示百分比。源值已为百分数或使用百分比transform时用1 |
 | `orientation` | ❌ | bar 排名默认 horizontal，逐项显示名称与数值；普通柱图默认 vertical。可显式指定，长名称排名优先横向 |

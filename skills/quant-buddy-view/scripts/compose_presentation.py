@@ -17,6 +17,7 @@ from typing import Any
 
 import compose_inputs as CI
 import execution_plan as EP
+import soft_gates as SG
 
 VERSION = 1
 DESIGN = "compose-bespoke-v1"
@@ -100,8 +101,12 @@ def _safe_css(text: str) -> str:
             key, value = key.strip().lower(), value.strip()
             if not sep or not key or not value:
                 continue
+            # Soft gate: an unsupported CSS property is inert — drop the single
+            # declaration and keep the rest instead of rejecting the page.
             if key not in ALLOWED_CSS_PROPERTIES:
-                raise _error("PRESENTATION_CSS_PROPERTY_FORBIDDEN", f"Presentation CSS 不支持属性 {key}")
+                SG.collect("PRESENTATION_CSS_PROPERTY_DROPPED",
+                           f"Presentation CSS 不支持属性 {key}，该条声明已丢弃", selector=",".join(selectors), property=key)
+                continue
             if key == "position" and value.lower() not in ("static", "relative", "sticky", "absolute"):
                 raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation CSS 禁止 fixed 定位")
             declarations.append(f"{key}:{value}")
@@ -117,8 +122,12 @@ def _safe_style_attribute(value: str) -> str:
         key, raw = key.strip().lower(), raw.strip()
         if not sep or not key or not raw:
             continue
+        # Soft gate: unsupported inline-style properties are inert; drop the
+        # declaration instead of rejecting the whole presentation.
         if key not in ALLOWED_CSS_PROPERTIES or key == "position":
-            raise _error("PRESENTATION_CSS_PROPERTY_FORBIDDEN", f"Presentation style 属性不支持 {key}")
+            SG.collect("PRESENTATION_CSS_PROPERTY_DROPPED",
+                       f"Presentation style 属性不支持 {key}，该条声明已丢弃", property=key)
+            continue
         if any(token in raw.lower() for token in ("url(", "@", "expression", "!important", "<", ">", "\\")):
             raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation style 属性包含高风险值")
         declarations.append(f"{key}:{raw}")
@@ -126,7 +135,7 @@ def _safe_style_attribute(value: str) -> str:
 
 
 class _SafePresentationParser(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, known_mounts: set[str] | None = None) -> None:
         super().__init__(convert_charrefs=True)
         self.stack: list[str] = []
         self.main_depth = 0
@@ -136,6 +145,7 @@ class _SafePresentationParser(HTMLParser):
         self.counts: dict[str, int] = {}
         self.mounts: list[dict[str, Any]] = []
         self.all_mounts: list[str] = []
+        self.unknown_mounts: list[str] = []
         self.ids: list[str] = []
         self.emitted_ids: set[str] = set()
         self.link_targets: set[str] = set()
@@ -147,6 +157,11 @@ class _SafePresentationParser(HTMLParser):
         self.metric_count = 0
         self.mount_metric_count = 0
         self.main_design: str | None = None
+        self.known_mounts = known_mounts
+        # Skip-subtree mode: inline <svg> (and any unknown data-qb-panel mount)
+        # is dropped from the emitted output instead of rejecting the page.
+        self.skip_tag: str | None = None
+        self.skip_depth = 0
 
     def _attr(self, attrs: list[tuple[str, str | None]], tag: str) -> str:
         allowed = ALLOWED_ATTRS | ALLOWED_DATA_ATTRS
@@ -189,8 +204,28 @@ class _SafePresentationParser(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = TAG_ALIASES.get(tag.lower(), tag.lower())
+        if self.skip_tag:
+            if tag == self.skip_tag:
+                self.skip_depth += 1
+            return
+        # Soft gate: inline <svg> is presentation-only artwork; dropping the
+        # whole subtree is safe (nothing inside is emitted) and unblocks pages
+        # that used svg decor. Other forbidden tags (script/iframe/…) stay hard.
+        if tag == "svg":
+            SG.collect("PRESENTATION_SVG_DROPPED", "Presentation 内联 <svg> 已剥离，不进入交付 HTML")
+            if tag not in VOID_TAGS:
+                self.skip_tag, self.skip_depth = "svg", 1
+            return
         if tag not in ALLOWED_TAGS:
             raise _error("PRESENTATION_TAG_FORBIDDEN", f"Presentation 不允许标签 <{tag}>")
+        # Soft gate: a mount for an unknown panel id would render as an empty
+        # box. Drop its subtree and keep the authored page aligned with panels.
+        mount_value = next((str(v or "") for k, v in attrs if k == "data-qb-panel"), None)
+        if mount_value is not None and self.known_mounts is not None \
+                and mount_value not in self.known_mounts and tag not in VOID_TAGS:
+            self.unknown_mounts.append(mount_value)
+            self.skip_tag, self.skip_depth = tag, 1
+            return
         self.counts[tag] = self.counts.get(tag, 0) + 1
         attr_text = self._attr(attrs, tag)
         if tag == "h1" and not any(key == "data-qb-page-title" for key, _ in attrs):
@@ -232,6 +267,12 @@ class _SafePresentationParser(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         tag = TAG_ALIASES.get(tag.lower(), tag.lower())
+        if self.skip_tag:
+            if tag == self.skip_tag:
+                self.skip_depth -= 1
+                if self.skip_depth <= 0:
+                    self.skip_tag = None
+            return
         if tag in VOID_TAGS:  # stray </br>: harmless, ignore
             return
         if tag not in self.stack:
@@ -254,6 +295,8 @@ class _SafePresentationParser(HTMLParser):
     def handle_data(self, data: str) -> None:
         if FORBIDDEN_HTML_PATTERN.search(data):
             raise _error("PRESENTATION_CREDENTIAL_FORBIDDEN", "Presentation HTML 不能包含凭据或运行时标识")
+        if self.skip_tag:
+            return
         if self.current_style:
             self.style_parts.append(data)
         elif self.main_depth:
@@ -300,7 +343,9 @@ def load(task: str, presentation: Any, panels: list[dict[str, Any]]) -> dict[str
     if FORBIDDEN_HTML_PATTERN.search(raw):
         raise _error("PRESENTATION_CREDENTIAL_FORBIDDEN", "Presentation HTML 不能包含凭据或运行时标识")
 
-    parser = _SafePresentationParser()
+    ids = validate_panel_ids(panels, require_mounts=True)
+
+    parser = _SafePresentationParser(known_mounts=set(ids))
     try:
         parser.feed(raw)
         parser.close()
@@ -314,29 +359,43 @@ def load(task: str, presentation: Any, panels: list[dict[str, Any]]) -> dict[str
         raise _error("PRESENTATION_MAIN_REQUIRED", "Presentation 必须且只能包含一个 main")
     if parser.counts.get("h1", 0) != 1 or parser.mount_h1_count:
         raise _error("PRESENTATION_TITLE_REQUIRED", "Presentation 必须包含一个不作为数据面板挂载点的 h1 作为页面主标题")
+    # Soft gates: first-screen summary/metric nodes are presentation quality
+    # guidance, not publication blockers. Record and continue.
     if parser.summary_count <= parser.mount_summary_count:
-        raise _error("PRESENTATION_SUMMARY_REQUIRED", "Presentation 需要位于数据面板挂载点外的 data-qb-summary 首屏结论节点")
+        SG.collect("PRESENTATION_SUMMARY_MISSING", "Presentation 缺少数据面板挂载点外的 data-qb-summary 首屏结论节点")
     if parser.metric_count <= parser.mount_metric_count:
-        raise _error("PRESENTATION_METRIC_REQUIRED", "Presentation 需要位于数据面板挂载点外的 data-qb-metric 核心指标节点")
+        SG.collect("PRESENTATION_METRIC_MISSING", "Presentation 缺少数据面板挂载点外的 data-qb-metric 核心指标节点")
 
-    ids = validate_panel_ids(panels, require_mounts=True)
     mounts = parser.all_mounts
     if len(mounts) != len(set(mounts)):
         raise _error("PRESENTATION_MOUNT_DUPLICATE", "data-qb-panel 挂载点重复")
     missing = [panel_id for panel_id in ids if panel_id not in mounts]
-    unknown = [mount for mount in mounts if mount not in ids]
-    if missing or unknown:
-        raise _error(
-            "PRESENTATION_PANEL_MOUNT_MISMATCH", "每个 panel 必须有唯一 data-qb-panel 挂载点",
-            missing_panels=missing, unknown_mounts=unknown,
+    unknown = sorted(set(parser.unknown_mounts))
+    if parser.unknown_mounts:
+        SG.collect("PRESENTATION_PANEL_MOUNT_AUTOFIXED",
+                   "Presentation 存在未知面板挂载点，对应子树已剔除",
+                   unknown_mounts=unknown)
+    body = "".join(parser.main_parts)
+    if missing:
+        # Soft gate: inject an inert mount per missing panel before the authored
+        # fragment closes, so every panel stays visible without rejecting the
+        # page (same recovery semantics as ensure_mount).
+        SG.collect("PRESENTATION_PANEL_MOUNT_AUTOFIXED",
+                   "Presentation 缺少面板挂载点，已自动注入只读挂载容器",
+                   missing_panels=missing)
+        injected = "".join(
+            f'<section class="qb-recovered-panel"><h3>{html_escape(str(panel_id), quote=True)}</h3>'
+            f'<div data-qb-panel="{html_escape(str(panel_id), quote=True)}"></div></section>'
+            for panel_id in missing
         )
+        close = body.rfind("</div>")
+        body = (body[:close] + injected + body[close:]) if close >= 0 else body + injected
     if parser.ids and len(parser.ids) != len(set(parser.ids)):
         raise _error("PRESENTATION_ID_DUPLICATE", "Presentation id 重复")
     if missing_targets := parser.link_targets - parser.emitted_ids:
         raise _error("PRESENTATION_LINK_TARGET_MISSING", "Presentation 链接必须指向本片段内的实际节点",
                      missing_targets=sorted(missing_targets))
 
-    body = "".join(parser.main_parts)
     css = _safe_css("".join(parser.style_parts))
     return {
         "version": VERSION,

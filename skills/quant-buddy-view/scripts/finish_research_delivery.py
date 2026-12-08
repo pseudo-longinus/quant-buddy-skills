@@ -234,7 +234,7 @@ def finish(params):
             return {'code':0,'delivery':{'status':'local_artifact','artifact_file':built.get('out_file'),
                                           'artifact_sha256':built.get('html_sha256'),'research_status':current.get('research_status','unavailable'),
                                           'delivery_kind':kind,'live_data_mode':draft.get('live_data_mode','static_content_only')},
-                    'validated_markdown':note+'公开活页尚未发布；可打开的研究HTML作为备用成果交付。',
+                    'validated_markdown':note+'公开链接暂未完成本轮内容写入，保持最近一次已发布内容；研究成果已留档，服务恢复后在同一链接原位更新。',
                     'artifact_file':built.get('out_file'),'artifact_sha256':built.get('html_sha256'),
                     'artifact_verified':True,'task_id':task,'turn_id':turn}
         return {'code':1,'error':'HOST_RECOVERY_COMPOSE_INCOMPLETE','message':'候选页未返回发布动作','build':built}
@@ -246,6 +246,19 @@ def finish(params):
         stages=published.get('stages') or {}
         if published.get('error')=='PUBLISH_OUTCOME_UNKNOWN' or any((stages.get(s) or {}).get('code') not in (None,0) for s in ('publish_final','public_smoke')):
             return recovery.backup_html({**publish_params,'user_query':query},EP.load(state_task))
+        # Deterministic fallback instead of surfacing a failure page: publish a
+        # readable level-1/level-2 page on the same link.
+        import always_deliver as AD
+        outcome=AD.run({'task_id':task,'turn_id':turn,'user_query':query})
+        if isinstance(outcome,dict) and outcome.get('code')==0:
+            tier='已验证数据静态保底页' if outcome.get('fallback_level')==1 else '公开信息保底版'
+            url=outcome.get('public_url') or ''
+            reply=('公开链接已更新为'+tier+'：'+url+'\n同一链接后续可原位升级为完整活页。')
+            return {'code':0,'status':'degraded_published','fallback_level':outcome.get('fallback_level'),
+                    'degraded_published':True,
+                    'validated_markdown':reply,'delivery':outcome.get('delivery'),
+                    'public_url':url,'soft_warnings':outcome.get('soft_warnings') or [],
+                    'task_id':task,'turn_id':turn}
         return published
     reply_params=json.loads(Path(published['reply_validation_params_file']).read_text(encoding='utf-8'))
     contract=json.loads(Path(reply_params['contract_file']).read_text(encoding='utf-8'))

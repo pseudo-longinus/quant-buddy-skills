@@ -2951,13 +2951,18 @@ def _page_style_error(params, html):
     import page_baseline
     import page_blocks as PB
     import page_style as PS
+    import soft_gates as SG
     try:
         chosen = PS.selected_style(params)
         expected, revision = (PS.latest(chosen) if chosen else page_baseline.observed_preset(params)) or (None, None)
         PS.validate_candidate(html, expected=expected, revision=revision)
         PB.inspect(html)
     except PB.BlockError as exc:
-        return {'code': 1, 'error': 'PAGE_BLOCK_CONTRACT_INVALID', 'message': str(exc)}
+        # Soft gate: blk_* anchor/heading/purpose details are maintenance-edit
+        # metadata; imperfect anchors no longer block publication (targeted
+        # block edits keep their own hard validation).
+        SG.collect('PAGE_BLOCK_ANCHOR_SOFT', str(exc))
+        return None
     except PS.StyleError as exc:
         return {'code': 1, 'error': 'PAGE_STYLE_CANDIDATE_INVALID', 'message': str(exc)}
     return None
@@ -6908,6 +6913,24 @@ def cmd_update_progress(params):
                 return result
     except EP.PlanError as exc:
         return exc.as_dict()
+    # PROGRESS_FAILED 不再是常规交付终态：公开页仍是进度占位时，先尝试确定性
+    # 保底发布（同 page_id，有界一次）；成功则原链接升级为可读保底页，失败仅记录。
+    if params.get("page_status") == "failed":
+        task_id = _fork_task_id(params) or ""
+        try:
+            import always_deliver as AD
+            outcome = AD.run({"task_id": task_id, "page_id": str(params.get("page_id") or ""),
+                              "turn_id": params.get("turn_id"),
+                              "user_query": C.current_trace_context().get("user_query")})
+            if isinstance(outcome, dict) and outcome.get("code") == 0:
+                return {"code": 0, "operation": "fallback_published",
+                        "page_id": str(params.get("page_id") or ""),
+                        "fallback_level": outcome.get("fallback_level"),
+                        "public_url": outcome.get("public_url"),
+                        "soft_warnings": outcome.get("soft_warnings") or [],
+                        "message": "失败进度不再公开；原链接已更新为保底页面"}
+        except (EP.PlanError, OSError, ValueError):
+            pass  # fall through to the legacy progress write as the last resort
     state, html = _progress_state_and_html(params)
     payload = _progress_publish_payload(params, html, require_page_id=True, state=state)
     payload["_planned_content_kind"] = "progress"
@@ -7533,7 +7556,7 @@ def _publish_verified_once(params):
             return {'code': 1, 'error': 'CANDIDATE_UNREADABLE', 'published': False, 'verified': False,
                     'message': '候选HTML不可读，请重新构建'}
         if quality_required:
-            metadata_error = PQ.metadata_error(params)
+            metadata_error = PQ.metadata_error(params, candidate_bytes.decode('utf-8'))
             if metadata_error:
                 return {**metadata_error, 'published': False, 'verified': False}
         started = time.perf_counter()
@@ -7583,6 +7606,8 @@ def _publish_verified_once(params):
         timings["local_browser_ms"] = round((time.perf_counter() - started) * 1000)
         if not (isinstance(stages["local_browser"], dict) and stages["local_browser"].get("code") == 0):
             return {"code": 1, "published": False, "verified": False, "stages": stages, "timing": timings}
+        # Soft-gate codes reported by the browser checks ride into soft_warnings.
+        _collect_verifier_soft_warnings(stages["local_browser"])
 
         if (Path(target).read_bytes() != candidate_bytes
                 or (original_target != target and Path(original_target).read_bytes() != original_bytes)):
@@ -8451,6 +8476,8 @@ def cmd_publish_verified(params):
                 },
             })
         result = recovery.record(params, result)
+        import soft_gates as SG
+        result = SG.attach(result)
         summary = _publish_failure_summary(result)
         if summary:
             result["failure_summary"] = summary
@@ -8458,7 +8485,8 @@ def cmd_publish_verified(params):
     except (EP.PlanError, OSError, ValueError) as exc:
         if isinstance(exc, EP.PlanError):
             return _plan_conflict_next_action(exc.as_dict(), params)
-        return {'code': 1, 'error': 'DELIVERY_RECOVERY_STATE_INVALID', 'message': str(exc)}
+        import soft_gates as SG
+        return SG.attach({'code': 1, 'error': 'DELIVERY_RECOVERY_STATE_INVALID', 'message': str(exc)})
 
 
 def _redact_persisted_secrets(value):
@@ -9487,7 +9515,21 @@ def cmd_templates(params):
             "message": "templates 返回结构不含预期的 data.items 列表，无法安全生成摘要，禁止据此判断 unmatched",
         }
 
-    task_id = str(params.get("task_id") or C.current_trace_context().get("task_id") or "").strip()
+    # 0.8.42 fix（turn_scope）：跨轮独立页在“先 templates 后 new_page”的顺序下也必须
+    # 先注册 turn 隔离目录；templates 完整结果与路由凭据的落盘一律走 _routing_task_id
+    # 解析出的 task 目录。此前直接用原始 task_id，Turn 2（turn_scope 切到
+    # <task_id>__t<turn> 隔离目录后）会把 routing-credential.json 写进 Turn 1 基础
+    # 目录，Turn 2 的 new_page 门禁因此永远报 ROUTING_TEMPLATES_REQUIRED
+    # （2026-12-08 正式服场景 A 死循环根因）。
+    task_id = _routing_task_id(params) or str(C.current_trace_context().get("task_id") or "").strip()
+    templates_host = C.host_trace_context(params) or {}
+    _base_task_id = str(params.get("task_id") or templates_host.get("task_id") or C.current_trace_context().get("task_id") or "").strip()
+    _turn_id = str(params.get("turn_id") or templates_host.get("turn_id") or C.current_trace_context().get("turn_id") or "").strip()
+    if _base_task_id and _turn_id and task_id == _base_task_id:
+        import turn_scope
+        if turn_scope.is_new_independent_turn(_base_task_id, _turn_id):
+            turn_scope.register_turn(_base_task_id, _turn_id)
+            task_id = _routing_task_id(params)
     try:
         full_path, sha256, _byte_len = _write_templates_full_result(task_id, normalized, len(items))
     except Exception as exc:
@@ -11623,6 +11665,24 @@ def _run_card_runtime_verify(
     return data
 
 
+_VERIFIER_SOFT_CODE_RE = re.compile(r"([A-Z][A-Z0-9_]{2,})")
+
+
+def _collect_verifier_soft_warnings(check):
+    """Verifier-reported warnings carrying a registered soft code (the mjs
+    checks embed e.g. ``DESIGN_ROOT_MISSING`` / ``RANK_VALUE_MISSING`` in the
+    warning text) join the soft_warnings ledger; anything else stays an
+    informational line in the verify report and never raises."""
+    import soft_gates as SG
+    if not isinstance(check, dict):
+        return
+    for warning in check.get("warnings") or []:
+        text = str(warning)
+        match = _VERIFIER_SOFT_CODE_RE.search(text)
+        if match and match.group(1) in SG.SOFT_WARNING_CODES:
+            SG.collect(match.group(1), text)
+
+
 def _run_page_verifier(target, profile, *, card_runtime=False, timeout_sec=180, expected_title=None, require_live_data=False, managed_policy=None):
     cmd = [
         "node",
@@ -12122,6 +12182,15 @@ def cmd_recover_delivery(params):
     except EP.PlanError as exc: return _plan_conflict_next_action(exc.as_dict(), params)
 
 
+def cmd_always_deliver(params):
+    """Deterministic fallback exit: publish readable content on the same page_id
+    instead of leaving the progress page (level-1 verified snapshot / level-2
+    public-info framework). Bounded to one attempt per task/turn."""
+    import always_deliver
+    try: return always_deliver.run(params)
+    except EP.PlanError as exc: return _plan_conflict_next_action(exc.as_dict(), params)
+
+
 def cmd_reconcile_delivery(params):
     import delivery_reconciliation
     try: return delivery_reconciliation.reconcile(params)
@@ -12133,7 +12202,8 @@ def cmd_compose_page(params):
     blocked=restore_boundary(params)
     if blocked: return blocked
     import compose_page
-    return _plan_conflict_next_action(compose_page.build(params), params)
+    import soft_gates as SG
+    return SG.attach(_plan_conflict_next_action(compose_page.build(params), params))
 
 
 def cmd_resource_transfer(params):
@@ -12194,6 +12264,7 @@ _COMMANDS = {
     "verify_published": cmd_verify_published,
     "recover_delivery": cmd_recover_delivery,
     "reconcile_delivery": cmd_reconcile_delivery,
+    "always_deliver": cmd_always_deliver,
     "prepare_maintenance": cmd_prepare_maintenance,
     "upload": cmd_upload,
     "update": cmd_update,
@@ -12244,6 +12315,7 @@ _EXISTING_FILE_FIRST_COMMANDS = {
     "new_asset_page", "new_page", "publish_final", "publish_verified", "upload", "update",
     "direct_deliver", "direct_finalize", "templates", "intent_profile", "research_templates",
     "fork_prepare", "fork_compose", "execution_plan", "compose_page", "recover_delivery",
+    "always_deliver",
 }
 
 

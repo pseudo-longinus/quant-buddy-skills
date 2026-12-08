@@ -19,6 +19,7 @@
 - 无法使用目标身份时联系页面管理员。管理员可用 QBV `static_page.py resource_transfer` 预览实际 owner、共享引用和计费变化；向用户说明后，取得明确确认再提交返回的 `confirm_token` 与 `confirm:true`。转接原资源后需重新提交页面；`is_test` 身份不能替代 `is_page_admin`。
 - `PAGE_RESOURCE_NOT_FOUND` 需重新注册真实资源；`PAGE_RESOURCE_CHECK_FAILED` 时原样稍后重试，不因临时核验失败重复注册。签名是取数能力凭证，不豁免归属检查。
 - 一键复制/另存必须为目标用户注册独立资源，保留源资源及原页面；只有管理员明确要调整原资源归属时才使用转接流程。沙箱实例本身不检查、不转接；如果使用已登记的 `sandbox_data` 数据授权，仍检查该授权归属。
+- **单授权单活页约束（Data Grant）**：与公式包不同，同一个 Data Grant（`grant_id`）即使属于同一用户也**只允许绑定一个有效活页**（含软删但未撤销的 `active` 页）。若上传、更新或回滚页面返回 `DATA_GRANT_ALREADY_BOUND`，请交接 QBV 按原 `kind`/`payload` 重新注册独立 `grant_id` 与 `signature`（同任务传 `force_new: true`）并同步替换全部引用，或改为更新原已绑定的 `page_id`。
 
 ## 端点
 
@@ -110,10 +111,11 @@ python scripts/formula_package.py refresh '{"package_id":"pkg_xxx","rotate_signa
 | `PACKAGE_NOT_FOUND` / `PACKAGE_EXPIRED` / `PACKAGE_INACTIVE` | 包不存在 / 过期 / 已撤销 |
 | `SIGNATURE_INVALID` | 签名校验失败 |
 | `OWNER_QUOTA_EXCEEDED` | 所有者配额耗尽 |
+| `OWNER_INSUFFICIENT_POINTS` | 服务端开启活页计费强制校验且所有者积分余额为负，触发重算的取数被拦截 |
 
 ## 计费
 
-注册按公式条数计费；取数计基础读取费，触发重算时按实际重算条数追加。**取数费用计入任务包所有者配额**，取数方不消耗自己配额、也无需 API Key。
+注册按公式条数计费；通过 `queryFormulaPackage` 取数时，**纯读缓存 / 并发合并 / 失败均 0 RU**；仅触发重算且实际重算成功的公式按日频/盘中分钟频单价计入 **任务包所有者积分**（取数方不消耗自己配额、也无需 API Key）。开启 `enforce` 且所有者余额为负时返回 `OWNER_INSUFFICIENT_POINTS`。
 
 ## 选型：何时用公式包 vs `runMultiFormulaBatchStream`
 

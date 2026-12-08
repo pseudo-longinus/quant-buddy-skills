@@ -4,7 +4,7 @@ slug: quant-buddy-view
 displayName: QuantBuddy 宽宝活页
 summary: 将量化分析与多媒体成果一键生成可分享的 QuantBuddy 活页与实时看板，支持实时数据绑定、自适应多端展示与持续原位更新。
 author: guanzhao
-version: 0.8.41
+version: 0.8.43
 description: |
   将量化分析或已有 JPG/PNG、HTML、PDF 发布为 Quant Buddy 可分享活页或实时看板，并支持创建、更新、复用、验收和公开链接交付。适用于个股画像、估值财务、指数异动、多因子筛选、商品日报、模板、分享壳及卡片等页面。
   国内期货期权页面支持部分商品、国内股指及部分 ETF 期权（明细见 guides/cn-index-options.md）；日频槽位行情经 QBS 验证后用公式包绑定，完整期权链 T 型报价/分钟与槽位分钟使用对应 Data Grant。
@@ -14,7 +14,7 @@ description: |
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 0.8.41
+  version: 0.8.43
   author: guanzhao
   category: quant-finance
   tags: [quant, dashboard, formula-package, static-page, publish, visualization]
@@ -108,8 +108,10 @@ runtimeRequirements:
 - 复杂研究页先给维度清单，标注“已有数据 / 待补采 / 缺数据”，再展开各模块。
 - 搜索、分析、建模、建页形成一条链：搜索结果要转化为结论、页面模块和数据需求。
 - 用户明确要求纯文字时不要建页；最终回复不超过 1200 字，不使用多级标题，不附页面链接。
-- 页面构建最多重试 2 次；第 2 次验证失败后降级到最简可交付版本，保留已验证数据和结论，不得无限循环。
-- **降级页也要回答用户问题**：恢复链降级一律走 Presentation Mode（机器保底骨架防裸表格，交付前手写 presentation 替换）；QBS 无可恢复证据时降级为 researched_static 联网研究静态页——联网检索回答原始问题，公开来源逐条带发布日期并写入 `sources_manifest_file`，页面含 `data-qb-sources` 来源区；查无可信来源才落无数据方法页。该档只能由 recover_delivery 触发，不得主动选择绕过 QBS 验证；详见 [guides/researched-static-fallback.md](guides/researched-static-fallback.md) 与 [研究合同与恢复](workflows/research-contract-delivery.md)。
+- 页面构建最多重试 1 次修复；第 2 次验证失败后恢复链自动收口：进程内直接构建并发布降级计划，仍失败则走 `always_deliver` 零 JS 保底出口（同 `page_id`），不得无限循环，也不得让公开链接停留在"生成中/失败"进度页。
+- **门禁分层**：样式与结构规范（设计根节点、表格字号、`blk_*` 锚点细节、内联 `<svg>`、description 缺失等）与中间合同强耦合（`PLAN_SNAPSHOT_CONFLICT` 子集放行、`RESEARCH_RANKING_CONFLICT` 命名不一致、`PRESENTATION_PANEL_MOUNT_MISMATCH` 自动修复）均已降级为**软警告**——写入 `soft_warnings`、允许引导修复一次，但不再一票否决发布。安全红线（凭证/危险脚本进入公开 HTML、静态产物冒充 LIVE、白屏）保持硬门禁，检测到时自动清洗或回落安全模板，不吐失败页。
+- **两级保底发布（Always-Deliver）**：一级保底复用本轮已核验数据渲染零 JS 静态研究页（`SNAPSHOT` 标注 + 数据日期 + 口径说明，`verified_snapshot`）；二级保底在平台无任何数据时发布「公开信息保底版（实时量化数据暂未接入）」研究框架页（`methodology`/`static_content_only`，或已有公开来源清单时 `researched_static`）。终态为 `degraded_published` + `fallback_level: 1|2` + `soft_warnings`，可在同链接原位升级。仅两种极端情况允许保留进度页：写入结果未知（`PUBLISH_OUTCOME_UNKNOWN`）或页面创建失败（无 `page_id`）。
+- **降级页也要回答用户问题**：恢复链降级一律走 Presentation Mode（机器保底骨架防裸表格，交付前手写 presentation 替换）；QBS 无可恢复证据时降级为 researched_static 联网研究静态页——联网检索回答原始问题，公开来源逐条带发布日期并写入 `sources_manifest_file`，页面含 `data-qb-sources` 来源区；查无可信来源才落无数据方法页。该档只能由 recover_delivery / always_deliver 触发，不得主动选择绕过 QBS 验证；详见 [guides/researched-static-fallback.md](guides/researched-static-fallback.md) 与 [研究合同与恢复](workflows/research-contract-delivery.md)。
 - 快速通道页面（new_asset_page）保留页面自身的「边界与风险」；Agent 最终文字回复只保留一个「六、综合观察」，把页面/QBS 数据与本轮可靠公开背景融合，说明印证、矛盾、观察条件和证据缺口。来源与发布日期放在该节末尾，不得再另起“背景与关注点”章节；无外部证据时在该节写明缺口。
 
 ## 页面构建策略（自建整页一律模型手写）
@@ -590,7 +592,7 @@ npx skills update pseudo-longinus/quant-buddy-skills -y
 
 ## K线活页
 
-普通日K线活页优先使用 `query_kline` Grant（见 [工具合同](tools/query_kline.md)），通过 `build_dashboard` 的 `type:candlestick` 面板绑定同一份OHLCV与服务端指标，绘制蜡烛、成交量和均线。授权只固定窗口和指标，资产由页面每次以asset传入（可来自URL/选择控件/业务状态）；QBS使用同名工具以asset验证，支持名称、简称及多种代码格式，复用fast_query资产匹配；基础2RU，含任意计算指标整次3RU；授权注册/重新校验各3RU，页面凭证取数0RU。仅明确只要PNG/图片时使用 `renderKLine`；分钟或多资产沿已有专用工具。
+普通日K线活页优先使用 `query_kline` Grant（见 [工具合同](tools/query_kline.md)），通过 `build_dashboard` 的 `type:candlestick` 面板绑定同一份OHLCV与服务端指标，绘制蜡烛、成交量和均线。授权只固定窗口和指标，资产由页面每次以asset传入（可来自URL/选择控件/业务状态）；QBS使用同名工具以asset验证，支持名称、简称及多种代码格式，复用fast_query资产匹配；基础2RU，含任意计算指标整次3RU；授权注册/重新校验各3RU，页面凭证取数命中缓存0RU，缓存未命中按基础2RU/含指标3RU计入授权所有者积分（余额不足返回 `OWNER_INSUFFICIENT_POINTS`）。仅明确只要PNG/图片时使用 `renderKLine`；分钟或多资产沿已有专用工具。
 
 
 query_kline同源指标列声明 `overlay_source:"grant"`。query_kline面板的asset属于页面数据源，不能写入注册payload。K线页若包含MA/均线，必须放在同一个 `candlestick` 面板的 `overlays` 中，按日期与OHLCV对齐；禁止用独立 line/number 面板冒充K线叠加。

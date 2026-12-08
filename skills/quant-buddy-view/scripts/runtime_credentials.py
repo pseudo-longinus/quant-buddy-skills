@@ -426,12 +426,13 @@ def register(resource,params,contract,endpoint,key,send,legacy_dir):
             if not _record_matches(identity, record):
                 raise CredentialError('REGISTRATION_STATE_CONFLICT','未开始的登记与任务身份不一致')
             record = None
+        force_new = (resource == 'grant' and bool(params.get('force_new')))
         if host_task:
             proofs = []
             if record:
                 if not identity or not _record_matches(identity, record):
                     raise CredentialError('REGISTRATION_STATE_CONFLICT','任务注册索引与登记身份不一致')
-                if record.get('ttl_days') != params.get('ttl_days'):
+                if not force_new and record.get('ttl_days') != params.get('ttl_days'):
                     raise CredentialError('REGISTRATION_OPTIONS_CHANGED','有效期选项变化，请刷新同一凭证')
                 _active(record)
                 verify_binding(task, resource, record['credential_id'], fingerprint)
@@ -447,11 +448,12 @@ def register(resource,params,contract,endpoint,key,send,legacy_dir):
             if not identity:identity=_write(identity_path,{'task_id':task,'registration_context':context})
         if record:
             if not _record_matches(identity, record):raise CredentialError('REGISTRATION_CONTEXT_CONFLICT','任务凭证身份变化，不能复用旧授权')
-            if record.get('ttl_days')!=params.get('ttl_days'):raise CredentialError('REGISTRATION_OPTIONS_CHANGED','有效期选项变化，请刷新同一凭证')
+            if not force_new and record.get('ttl_days')!=params.get('ttl_days'):raise CredentialError('REGISTRATION_OPTIONS_CHANGED','有效期选项变化，请刷新同一凭证')
             _active(record)
             verify_binding(task,resource,record['credential_id'],fingerprint)
-            secret=_read(_secret_path(task,resource,record['credential_id']))
-            return {**_response(resource,record,secret,True), **(public_info if host_task else {})}
+            if not force_new:
+                secret=_read(_secret_path(task,resource,record['credential_id']))
+                return {**_response(resource,record,secret,True), **(public_info if host_task else {})}
         record={'version':'qbv_runtime_registration_v2' if host_task else 'qbv_runtime_registration_v1',
                 'resource':resource,'task_id':task,'contract':copy.deepcopy(contract),
                 'contract_fingerprint':fingerprint,'registration_context':context,

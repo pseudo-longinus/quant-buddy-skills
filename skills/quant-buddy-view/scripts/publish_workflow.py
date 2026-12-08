@@ -591,7 +591,7 @@ def _run_workflow_v1(params):
         result = FP.cmd_register(registration)
         if not (isinstance(result, dict) and result.get("code") == 0 and result.get("package_id") and result.get("signature")):
             return _failure("PACKAGE_REGISTER_FAILED", f"公式包注册失败: {item.get('name') or index}", failed_index=index, registered_packages=registered_packages,
-                            **PR.failure_details(task_id, result, [('package', package_validation), ('grant', grant_validation)]))
+                            **PR.failure_details(task_id, result, [('package', validation), ('grant', grant_validation)]))
         markers = item["markers"]
         html = _replace_marker_field(html, markers["package_id"], result["package_id"], f"packages[{index}].package_id")
         html = _replace_marker_field(html, markers["signature"], result["signature"], f"packages[{index}].signature")

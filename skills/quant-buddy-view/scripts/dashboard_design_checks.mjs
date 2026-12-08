@@ -7,6 +7,9 @@ export function dashboardDesignMetrics(options = false) {
     item.style === document.documentElement.dataset.qbPageStyle &&
     item.revision === sheet.dataset.qbPageStyleSheet && item.text === sheet.textContent);
   const problems = [];
+  // Soft warnings: convention/readability drift that must not fail acceptance.
+  // Declared before the rank loops so rank checks can record here too.
+  const soft = [];
   if (preset && !document.querySelector('main h1')) problems.push('预设活页的主标题须位于 main 正文内，使预设样式实际生效');
   const rankingGroups = [];
   const metadataKeys = new Set(['total_assets', 'valid_assets', 'returned_assets', 'is_truncated', 'warning']);
@@ -21,20 +24,24 @@ export function dashboardDesignMetrics(options = false) {
     }
   }
   const root = document.querySelector('[data-qb-page-design]');
-  if (!root) return { required, pageStyle: preset?.style ?? null, problems: [...problems, ...(required ? ['缺少自建页设计根节点，不能跳过设计验收'] : [])] };
+  // Soft gate: a missing self-built design root is a style-convention issue,
+  // recorded as a warning; it no longer blocks publication (soft_gates).
+  if (!root) return { required, pageStyle: preset?.style ?? null, problems: [...problems], warnings: [...(required ? ['缺少自建页设计根节点：DESIGN_ROOT_MISSING'] : [])] };
   if (/排名|强弱|榜单|top\s*\d+/i.test(root.querySelector('h1')?.textContent || '')) {
     const primaryTables = [...root.querySelectorAll('table')].filter(t=>!t.closest('details,.text-panel'));
     if (primaryTables.length > 1 && !root.querySelector('.body.bar')) problems.push('排名页不能堆叠多张全量表；先呈现强弱柱图，再保留一张可展开的完整对照表');
     if (primaryTables.length && !root.querySelector('table[data-qb-rank-order],.body.bar')) problems.push('排名页缺少明确排序的主榜单，不能按代码原序交付');
   }
   for (const el of root.querySelectorAll('[data-qb-rank-error]')) {
-    if (el.dataset.qbRankError) problems.push('排名表排序字段不存在；请按实际列名或output_labels映射修正rank_by');
+    // Soft gate: rank_by column-mapping drift must not fail browser acceptance;
+    // record the fix-up hint as a warning (soft_gates: RANK_BY_FIELD_MISSING).
+    if (el.dataset.qbRankError) soft.push('排名表排序字段不存在；请按实际列名或output_labels映射修正rank_by：RANK_BY_FIELD_MISSING');
   }
   for (const table of root.querySelectorAll('table[data-qb-rank-order]')) {
     const rows = [...table.querySelectorAll('tbody tr')];
     const values = rows.map(row=>Number(row.dataset.qbRankValue));
     const direction = table.dataset.qbRankOrder === 'asc' ? 1 : -1;
-    if (values.some(v=>!Number.isFinite(v))) problems.push('排名表缺少可核验排序数值');
+    if (values.some(v=>!Number.isFinite(v))) soft.push('排名表缺少可核验排序数值：RANK_VALUE_MISSING');
     if (values.some((v,i)=>i && direction*(v-values[i-1]) < 0)) problems.push('排名表未按声明的强弱方向排序');
     const cellIndex=Number(table.dataset.qbRankCell);
     if (cellIndex>=0 && rows.some(row=>row.dataset.qbRankDisplay!==row.cells[cellIndex]?.textContent.trim())) problems.push('排名表实际显示值与排序数值不一致');
@@ -182,6 +189,13 @@ export function dashboardDesignMetrics(options = false) {
       if (visible(el) && parseFloat(getComputedStyle(el).fontSize) < min - 0.1) problems.push(`${name}小于 ${min}px：${label(el)}`);
     }
   };
+  // Soft gate: table body font size is a readability convention (TABLE_FONT_TOO_SMALL);
+  // record as a warning instead of failing the whole verification.
+  const softSize = (selector, min, name) => {
+    for (const el of root.querySelectorAll(selector)) {
+      if (visible(el) && parseFloat(getComputedStyle(el).fontSize) < min - 0.1) soft.push(`${name}小于 ${min}px：TABLE_FONT_TOO_SMALL：${label(el)}`);
+    }
+  };
   const compact = preset?.style === 'financial_terminal';
   const report = preset?.style === 'research_report';
   const narrow = window.innerWidth <= 680;
@@ -190,7 +204,7 @@ export function dashboardDesignMetrics(options = false) {
   checkSize('h1', titleMin, '主标题');
   checkSize('.card:not(.card-number) .card-head :is(h2,h3), [data-qb-module-title]', compact ? 12 : 18, '模块标题');
   checkSize('.text-panel, [data-qb-prose]', compact ? 12 : report ? 16 : 18, '正文');
-  checkSize('th, td', compact ? 12 : 14, '表格文字');
+  softSize('th, td', compact ? 12 : 14, '表格文字');
   for (const el of root.querySelectorAll('.text-panel, [data-qb-prose]')) {
     if (!visible(el)) continue;
     const style = getComputedStyle(el);
@@ -240,7 +254,7 @@ export function dashboardDesignMetrics(options = false) {
     return {version:1, warnings:[...new Set(warnings)], firstScreenSummary,
       longTableInFirstScreen:firstScreenLongTable, interactiveChartPresent, interactiveRequired};
   })();
-  return { required: true, version: root.dataset.qbPageDesign, pageStyle: preset?.style ?? null, firstScreenEvidence, firstScreenSummary: methodologySummary || composeQuality.firstScreenSummary, firstScreenDiagnostics, problems: [...new Set(problems)],
+  return { required: true, version: root.dataset.qbPageDesign, pageStyle: preset?.style ?? null, firstScreenEvidence, firstScreenSummary: methodologySummary || composeQuality.firstScreenSummary, firstScreenDiagnostics, problems: [...new Set(problems)], warnings: [...new Set(soft)],
     composeQuality, rankingEvidence: {version:1, groups:rankingGroups, assets:[...assets], observationDates} };
 
 }

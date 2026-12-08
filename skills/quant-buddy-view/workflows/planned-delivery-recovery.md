@@ -99,7 +99,7 @@ python scripts/static_page.py reconcile_delivery @reconcile-params.json
 
 注册成功返回`registration_receipt_file`和`contract_fingerprint`。任务凭据落在任务根目录的`credentials/grant|package`，公开注册收据不含signature/API Key。Compose既核对验证收据，也核对**该grant_id/package_id的注册合同**，不能拿一份收据搭配另一授权。
 
-同任务/身份/endpoint/合同的有效注册可复用，不重复注册。已过期或撤销、身份变化、文件hash冲突及注册/签名轮换结果不确定时失败关闭。`registration_status`只读本地证据，不能证明远端请求未执行；不确定时不能盲重发。
+同任务/身份/endpoint/合同的有效注册仅在同一目标活页内可直接复用，不重复注册；同一个 `grant_id` 只能绑定一个有效活页，若同任务需创建/复制第二张活页或提交返回 `DATA_GRANT_ALREADY_BOUND`，注册新 Data Grant 时必须显式传 `force_new: true` 生成独立 `grant_id` 并替换页面全部绑定引用。已过期或撤销、身份变化、文件hash冲突及注册/签名轮换结果不确定时失败关闭。`registration_status`只读本地证据，不能证明远端请求未执行；不确定时不能盲重发。
 
 ```bash
 python scripts/data_grant.py registration_status '{"task_id":"task_xxx","grant_id":"dg_xxx"}'
@@ -177,8 +177,9 @@ python scripts/static_page.py recover_snapshot @recovery-params.json
 - **researched_static 联网研究静态页**：无任何可冻结 QBS 证据时不再直接落无数据方法页，而是降级为联网研究静态页——按 next_action 指令联网检索（来源+发布日期、关键数字双源、查无实据写缺口），手写 presentation 替换机器骨架并保留 `data-qb-sources` 来源区，把来源写入 `sources_manifest_file`；查无可信来源才用 execution_plan 修订回 unavailable/methodology + `static_content_only`。四条红线与发布门禁见 [研究合同与恢复](research-contract-delivery.md) 与 [researched-static-fallback 指南](../guides/researched-static-fallback.md)。
 - **质量 warning**：`composeQuality.warnings` 记录首屏结论缺失、长表前置、交互要求降级、降级交付机器骨架未替换（`PRESENTATION_AUTHORED_MISSING`）等问题；本阶段不阻断发布，但不能用搬长表、假指标或删除数据角色来消除。
 - 按 next_action 执行 `compose_page → publish_verified → reply_validation_command`，真实验收成功后补链接。恢复成功只表示候选参数已准备，不是发布成功。
+- **确定性收口（不再回环）**：本轮第 2 次发布失败即触发恢复链，且恢复产出的降级计划由工具进程内直接构建并发布，不再丢回给下一轮对话；进程内发布仍失败时自动执行 `always_deliver` 零 JS 保底出口（同 `page_id`：一级=已验证快照静态研究页 `verified_snapshot`；二级=「公开信息保底版（实时量化数据暂未接入）」`methodology`/`static_content_only`，已有公开来源清单时 `researched_static`）。终态 `degraded_published` + `fallback_level` + `soft_warnings`，只有写入结果未知或无目标页两种极端情况才保留进度页。
 - snapshot 标注实际数据时点和不会自动更新；有效动态角色保留时为 mixed。`require_live_data:true` 不被技术恢复取消，静态部分不能冒充完整实时交付。
-- 相同确定性错误和参数不循环重试。注册未知不重发，公开写入未知按 delivery_status 核对。恢复路径仍缺必要数据/权限或服务持续不可用时，保留原可读页面及研究产物，如实说明缺口，不绕过门禁显示成功。
+- 相同确定性错误和参数不循环重试。注册未知不重发，公开写入未知按 delivery_status 核对。恢复路径仍缺必要数据/权限或服务持续不可用时，保留原可读页面及研究产物，如实说明缺口，不绕过门禁显示成功，也不得引导用户打开容器内本地文件。
 
 
-有界恢复、方法页与新增研究状态见 [研究合同与恢复](research-contract-delivery.md)。优先执行 recover_delivery，最多两轮修复后同页交付可读成果。
+有界恢复、方法页与新增研究状态见 [研究合同与恢复](research-contract-delivery.md)。优先执行 recover_delivery，最多一轮修复后由恢复链/`always_deliver` 在同页交付可读成果。

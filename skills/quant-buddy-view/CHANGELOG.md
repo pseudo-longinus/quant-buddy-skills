@@ -5,6 +5,17 @@
 
 ---
 
+## [0.8.43] — 2026-12-08
+
+- 门禁分层（soft gates）：样式与结构规范类（设计根节点缺失、表格字号偏小、`blk_*` 锚点细节、`FINAL_DESCRIPTION_REQUIRED` 自动补写）与合同命名不一致类（`PLAN_SNAPSHOT_CONFLICT` 子集放行、`RESEARCH_RANKING_CONFLICT`、`PRESENTATION_PANEL_MOUNT_MISMATCH` 自动挂载）由硬阻断降级为软警告；`cmd_compose_page`/`cmd_publish_verified` 出口统一附带 `soft_warnings`（`scripts/soft_gates.py` 登记表，降级码必须显式登记，未知码 raise）；安全红线（凭证/危险脚本、冒充 LIVE、白屏）保持硬拦截并自动清洗。测试服 G1–G6+F1 回归实测软警告通道生效（`TABLE_FONT_TOO_SMALL` 等出现未阻断，任务终态 succeeded）。
+- 两级确定性保底出口（Always-Deliver）：`static_page.py always_deliver` 每 task/turn 一次防重；L1 复用已验证快照零 JS 渲染（`scripts/fallback_renderer.py`，`verified_snapshot` + SNAPSHOT 徽标 + 数据日期）；L2a `researched_static` / L2b `methodology`/`static_content_only`——平台无数据时发布「公开信息保底版」研究框架页，绝不冒充 LIVE、绝不落「活页生成中-失败」进度页；`update_progress` 在 `page_status=failed` 且公开页仍是进度占位时自动执行一次保底。成功终态 `degraded_published` + `fallback_level` + `soft_warnings`，可观测、同链接可原位升级。测试服 F1 未上市 AI 芯片独角兽题实测 L2b 真保底交付。
+- `guard_calculation` 配额解耦对接（随 QBS 4.25.82）：Formula Package 验证/注册不再被探索配额连坐。
+- 文档与测试：`tools/static_page.md` 保底章节、`workflows/planned-delivery-recovery.md` 同步；新增 `tests/test_soft_gates_fallback.py` 7 场景验收（QBV 1640 passed）。
+
+## [0.8.42] — 2026-12-08
+
+- 修复跨轮独立建页时 `cmd_templates` 漏走 `turn_scope` 的死循环（2026-12-08 正式服场景 A 回归）：`templates` 落盘 `templates-full.json` 与 `routing-credential.json` 此前直接用原始 `task_id`，Turn 2（隔离目录 `<task_id>__t<turn>`）会把凭据写进 Turn 1 基础目录，后续 `new_page` 门禁永远报 `ROUTING_TEMPLATES_REQUIRED`；现改为一律经 `_routing_task_id(params)` 解析落盘目录，并在落盘前对"基础 task + 新 turn"调用 `turn_scope.register_turn`，覆盖 Turn 2 先 `templates` 后 `new_page` 的顺序。新增 `test_cross_turn_bespoke_republish.py::CrossTurnTemplatesTurnScopeTest` 两条回归（先 new_page 后补查 / 先查后建 + 同轮防重）。
+
 ## [0.8.41] — 2026-12-07
 
 - 修复模板 fork 失败改走独立页后仍复用旧 fork 占位发布计划导致的重试死循环（线上事故回归）：`static_page` 新增 `_placeholder_publish_guard` 并接入 `_publish_verified_once` 的 `page_title` 阶段（title 同步之前，只查主标题，保留 title 占位 + h1 真实的合法同步路径），占位候选返回 `PUBLISH_CANDIDATE_PLACEHOLDER` 与重建指引；`publish_workflow` v1/v2 在任何凭证注册前接入同一守卫；`delivery_recovery` 将该错误归入 `CALLER_INPUT_ERRORS`，不烧修复预算、不触发强制兜底。

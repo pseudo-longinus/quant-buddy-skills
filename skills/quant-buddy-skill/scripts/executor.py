@@ -1222,7 +1222,7 @@ def main():
 
     if tool_name in ('runMultiFormulaBatchStream','selectByComposition'):
         from research_contract import guard_calculation
-        limit_error=guard_calculation(research_input,params.get('task_id'))
+        limit_error=guard_calculation(research_input,params.get('task_id'),formulas=params.get('formulas'))
         if limit_error:
             print(json.dumps(limit_error,ensure_ascii=False));sys.exit(1)
 

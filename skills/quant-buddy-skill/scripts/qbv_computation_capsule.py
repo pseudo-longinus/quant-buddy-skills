@@ -853,7 +853,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         params = _read_params(argv)
         if command == "build":
-            result = build_computation_capsule(**params)
+            if isinstance(params.get("validated_roles"), list):
+                # Tolerant routing: callers may hand the compact role-oriented
+                # input to the generic build command; route it to the
+                # role-based builder instead of failing on an unexpected kwarg.
+                result = build_computation_capsule_from_validated_roles(**params)
+            else:
+                result = build_computation_capsule(**params)
         elif command == "validate":
             capsule = params.get("computation_capsule", params)
             result = validate_computation_capsule(capsule)

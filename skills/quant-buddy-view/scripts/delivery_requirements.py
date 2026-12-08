@@ -118,17 +118,17 @@ def _has_verified_snapshot_evidence(params, plan=None, task=None):
 
 def is_authorized_recovery_fallback(params, plan=None):
     """True when the target plan/upload is an authorized degraded fallback for
-    this turn: either (a) a bounded recover_delivery plan bound via
-    degraded_plan_hash, or (b) a verified_snapshot upload/update after live
-    formula/grant validation or registration failed with a real platform/quota/auth
-    error in this task.
+    this turn: either (a) a bounded recover_delivery or always_deliver plan
+    bound via degraded_plan_hash / always_deliver_plan_hash, or (b) a
+    verified_snapshot upload/update after live formula/grant validation or
+    registration failed with a real platform/quota/auth error in this task.
     """
     task = (plan or {}).get('task_id') or (params or {}).get('task_id') or C.current_trace_context().get('task_id')
     if not task:
         return False
     mode = str((params or {}).get('live_data_mode') or (plan or {}).get('live_data_mode') or '').strip()
     inferred_snapshot = (not mode) and _has_verified_snapshot_evidence(params, plan, task=task)
-    if mode not in ('verified_snapshot', 'researched_static') and not inferred_snapshot:
+    if mode not in ('verified_snapshot', 'researched_static', 'static_content_only') and not inferred_snapshot:
         return False
     # Case (b): Bespoke verified_snapshot / partial-live fallback after real registration/quota block.
     if (mode == 'verified_snapshot' or inferred_snapshot) and _has_live_registration_block(task):
@@ -142,16 +142,24 @@ def is_authorized_recovery_fallback(params, plan=None):
         return False
     import delivery_recovery as DR
     rstate = DR.load(task)
-    if not isinstance(rstate, dict) or rstate.get('degraded_plan_hash') != plan['plan_hash']:
+    if not isinstance(rstate, dict):
+        return False
+    armed = (rstate.get('degraded_plan_hash') == plan['plan_hash']
+             or rstate.get('always_deliver_plan_hash') == plan['plan_hash'])
+    if not armed:
         return False
     if mode == 'verified_snapshot':
         return bool(plan.get('snapshot_roles'))
     if mode == 'researched_static':
-        return rstate.get('researched_static_plan_hash') == plan['plan_hash']
-    return False
+        return plan.get('delivery_kind') == 'partial_research' and plan.get('research_status') == 'partial' \
+            and plan['plan_hash'] in (rstate.get('researched_static_plan_hash'), rstate.get('always_deliver_plan_hash'))
+    # static_content_only methodology tier: only the deterministic always-deliver
+    # exit may elect it (公开信息保底版), never an arbitrary publisher.
+    return (rstate.get('always_deliver_plan_hash') == plan['plan_hash']
+            and plan.get('delivery_kind') == 'methodology' and plan.get('research_status') == 'unavailable')
 
 
-DEGRADED_LIVE_FALLBACK_MODES = ('verified_snapshot', 'researched_static')
+DEGRADED_LIVE_FALLBACK_MODES = ('verified_snapshot', 'researched_static', 'static_content_only')
 
 
 def is_degraded_live_fallback(params, plan=None, *, live_data_mode=None):
