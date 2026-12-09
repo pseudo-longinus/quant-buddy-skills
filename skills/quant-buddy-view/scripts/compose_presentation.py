@@ -24,11 +24,12 @@ DESIGN = "compose-bespoke-v1"
 MAX_PRESENTATION_BYTES = 1024 * 1024
 ALLOWED_TAGS = {
     "main", "section", "article", "div", "header", "h1", "h2", "h3", "p", "span",
-    "strong", "em", "a", "ul", "ol", "li", "figure", "figcaption", "details", "summary",
+    "strong", "em", "b", "i", "a", "ul", "ol", "li", "figure", "figcaption", "details", "summary",
     "table", "thead", "tbody", "tr", "th", "td", "style", "h4", "br",
 }
-# Harmless presentational aliases are normalised instead of rejected.
-TAG_ALIASES = {"b": "strong", "i": "em"}
+# <b>/<i> are preserved verbatim so authored CSS like `.cmp-metric b` keeps
+# matching after sanitization; no alias rewriting is applied any more.
+TAG_ALIASES = {}
 # <br> is the only void element; it is emitted self-closed and never pushed on the stack.
 VOID_TAGS = {"br"}
 ALLOWED_ATTRS = {"class", "id", "open", "style", "aria-label", "aria-labelledby", "role"}
@@ -75,44 +76,101 @@ def _error(code: str, message: str, **details: Any) -> PresentationError:
     return PresentationError(code, message, **details)
 
 
+_AT_RULE_HEADER_RE = re.compile(r"@([A-Za-z][A-Za-z0-9-]*)(.*)", re.S)
+# @media 条件只允许无副作用的查询字符；括号/冒号/百分号覆盖常用响应式断点。
+_MEDIA_CONDITION_RE = re.compile(r"[A-Za-z0-9\s(),.:_%-]+")
+
+
+def _safe_css_rule(selector_text: str, body: str) -> str:
+    selectors = [item.strip() for item in selector_text.split(",") if item.strip()]
+    # Token-wise validation avoids nested-quantifier backtracking.
+    compound = r"(?:[.#]?[A-Za-z_][A-Za-z0-9_.:-]*|\*)"
+    def selector_ok(item: str) -> bool:
+        tokens = [t for t in re.split(r"\s*([>+~])\s*|\s+", item) if t]
+        if not tokens or tokens[0] in ">+~" or tokens[-1] in ">+~":
+            return False
+        return all(t in (">", "+", "~") or re.fullmatch(compound, t) for t in tokens)
+    if not selectors or any(not selector_ok(item) for item in selectors):
+        raise _error("PRESENTATION_CSS_SELECTOR_INVALID", "Presentation CSS 选择器必须使用简单 class/id/tag/伪类选择器")
+    if ">" in body:
+        raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation CSS 声明中禁止 > 字符")
+    declarations = []
+    for declaration in body.split(";"):
+        key, sep, value = declaration.partition(":")
+        key, value = key.strip().lower(), value.strip()
+        if not sep or not key or not value:
+            continue
+        # Soft gate: an unsupported CSS property is inert — drop the single
+        # declaration and keep the rest instead of rejecting the page.
+        if key not in ALLOWED_CSS_PROPERTIES:
+            SG.collect("PRESENTATION_CSS_PROPERTY_DROPPED",
+                       f"Presentation CSS 不支持属性 {key}，该条声明已丢弃", selector=",".join(selectors), property=key)
+            continue
+        if key == "position" and value.lower() not in ("static", "relative", "sticky", "absolute"):
+            raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation CSS 禁止 fixed 定位")
+        declarations.append(f"{key}:{value}")
+    if not declarations:
+        return ""
+    return ",".join(selectors) + "{" + ";".join(declarations) + "}"
+
+
+def _safe_css_blocks(text: str) -> str:
+    """Brace-depth block scan instead of a flat selector/body regex.
+
+    Only a safe @media wrapper is preserved with its inner rules nested;
+    any other @-block (@keyframes/@font-face/…) is rejected as a whole —
+    its inner rules must never be flattened into global scope.
+    """
+    output_blocks = []
+    index = 0
+    while index < len(text):
+        brace = text.find("{", index)
+        if brace < 0:
+            # 尾部游离的 `}` 或残缺语句不得静默忽略。
+            if text[index:].strip():
+                raise _error("PRESENTATION_CSS_SELECTOR_INVALID",
+                             "Presentation CSS 存在无法归位的残余内容（如多余的 } 或残缺语句）")
+            break
+        header = text[index:brace].strip()
+        depth, cursor = 1, brace + 1
+        while cursor < len(text) and depth:
+            if text[cursor] == "{":
+                depth += 1
+            elif text[cursor] == "}":
+                depth -= 1
+            cursor += 1
+        if depth:
+            raise _error("PRESENTATION_CSS_SELECTOR_INVALID", "Presentation CSS 大括号未闭合")
+        body = text[brace + 1:cursor - 1]
+        index = cursor
+        at = _AT_RULE_HEADER_RE.fullmatch(header)
+        if at:
+            name, prelude = at.group(1).lower(), at.group(2).strip()
+            if name != "media" or not _MEDIA_CONDITION_RE.fullmatch(prelude):
+                raise _error("PRESENTATION_CSS_AT_RULE_UNSUPPORTED",
+                             f"Presentation CSS 不支持 at 规则 @{name or header}；已整块拒绝，不剥壳平铺")
+            inner = _safe_css_blocks(body)
+            if inner:
+                output_blocks.append("@media " + prelude + "{" + inner + "}")
+            continue
+        rule = _safe_css_rule(header, body)
+        if rule:
+            output_blocks.append(rule)
+    return "\n".join(output_blocks)
+
+
 def _safe_css(text: str) -> str:
     lowered = text.lower()
     if any(token in lowered for token in ("@import", "url(", "expression", "<", "\\", "!important", "position:fixed")):
         raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation CSS 禁止外部引用、fixed 定位或高风险声明")
     if "position" in lowered and re.search(r"position\s*:\s*fixed", text, re.I):
         raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation CSS 禁止 position:fixed")
-    output_blocks = []
-    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", text):
-        selectors = [item.strip() for item in selector.split(",") if item.strip()]
-        # Token-wise validation avoids nested-quantifier backtracking.
-        compound = r"(?:[.#]?[A-Za-z_][A-Za-z0-9_.:-]*|\*)"
-        def selector_ok(item: str) -> bool:
-            tokens = [t for t in re.split(r"\s*([>+~])\s*|\s+", item) if t]
-            if not tokens or tokens[0] in ">+~" or tokens[-1] in ">+~":
-                return False
-            return all(t in (">", "+", "~") or re.fullmatch(compound, t) for t in tokens)
-        if not selectors or any(not selector_ok(item) for item in selectors):
-            raise _error("PRESENTATION_CSS_SELECTOR_INVALID", "Presentation CSS 选择器必须使用简单 class/id/tag/伪类选择器")
-        if ">" in body:
-            raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation CSS 声明中禁止 > 字符")
-        declarations = []
-        for declaration in body.split(";"):
-            key, sep, value = declaration.partition(":")
-            key, value = key.strip().lower(), value.strip()
-            if not sep or not key or not value:
-                continue
-            # Soft gate: an unsupported CSS property is inert — drop the single
-            # declaration and keep the rest instead of rejecting the page.
-            if key not in ALLOWED_CSS_PROPERTIES:
-                SG.collect("PRESENTATION_CSS_PROPERTY_DROPPED",
-                           f"Presentation CSS 不支持属性 {key}，该条声明已丢弃", selector=",".join(selectors), property=key)
-                continue
-            if key == "position" and value.lower() not in ("static", "relative", "sticky", "absolute"):
-                raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation CSS 禁止 fixed 定位")
-            declarations.append(f"{key}:{value}")
-        if declarations:
-            output_blocks.append(",".join(selectors) + "{" + ";".join(declarations) + "}")
-    return "\n".join(output_blocks)
+    # 剥离 CSS 注释，避免 `/* mobile */ @media …` 之类被误判为非法选择器；
+    # 未闭合的 /* 显式拒绝，不做猜测性补全。
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    if "/*" in text:
+        raise _error("PRESENTATION_CSS_SELECTOR_INVALID", "Presentation CSS 存在未闭合的 /* 注释")
+    return _safe_css_blocks(text)
 
 
 def _safe_style_attribute(value: str) -> str:
@@ -383,11 +441,15 @@ def load(task: str, presentation: Any, panels: list[dict[str, Any]]) -> dict[str
         SG.collect("PRESENTATION_PANEL_MOUNT_AUTOFIXED",
                    "Presentation 缺少面板挂载点，已自动注入只读挂载容器",
                    missing_panels=missing)
-        injected = "".join(
-            f'<section class="qb-recovered-panel"><h3>{html_escape(str(panel_id), quote=True)}</h3>'
-            f'<div data-qb-panel="{html_escape(str(panel_id), quote=True)}"></div></section>'
-            for panel_id in missing
-        )
+        # 可读标题优先；没有可读标题时省略 <h3>，内部 panel_id 不进可见标题。
+        panel_titles = {str(panel.get("id") or "").strip(): str(panel.get("title") or "").strip()
+                        for panel in panels if isinstance(panel, dict)}
+        def _injected_section(panel_id: str) -> str:
+            title = panel_titles.get(panel_id, "")
+            heading = f'<h3>{html_escape(title, quote=True)}</h3>' if title else ''
+            return (f'<section class="qb-recovered-panel">{heading}'
+                    f'<div data-qb-panel="{html_escape(panel_id, quote=True)}"></div></section>')
+        injected = "".join(_injected_section(str(panel_id)) for panel_id in missing)
         close = body.rfind("</div>")
         body = (body[:close] + injected + body[close:]) if close >= 0 else body + injected
     if parser.ids and len(parser.ids) != len(set(parser.ids)):

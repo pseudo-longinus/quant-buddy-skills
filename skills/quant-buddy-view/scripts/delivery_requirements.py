@@ -4,10 +4,15 @@ import common as C
 
 # Mirror claw-backend/src/host-delivery-recovery.js.
 _GRANT_REQUEST = r'(?:保持|保留|使用|绑定)\s*(?:原有|现有)?\s*(?:真实)?\s*数据授权'
+# 条件假设从句与规范/合规约束表达描述的是页面合同（若含实时绑定…、不取消…实时绑定、
+# 实时绑定为新页独立登记），不是本轮的实时诉求。
+_CONDITIONAL_LIVE_RE = re.compile(r'^(?:若|如果|如)(?:含|包含|有|需要|采用|使用).*?(?:实时|持续刷新|自动更新)')
+_COMPLIANCE_LIVE_RE = re.compile(r'不取消[^。；;\n]*实时绑定|实时绑定(?:为|须|需|必须)新页独立登记')
 
 
 def live_requested(query):
-    """Ignore explicitly deferred followups, not the current request's live intent.
+    """Ignore explicitly deferred followups, conditional hypothesis clauses and
+    normative compliance constraints; not the current request's live intent.
 
     This is a narrow scope rule, not a general natural-language classifier.
     Unknown phrasing keeps the existing conservative keyword behavior.
@@ -16,7 +21,9 @@ def live_requested(query):
     deferred = r'^(?:实时追问后|(?:后续|下一轮|以后|之后)(?:要求|追问|需要)|(?:如果|若|当)(?:用户|我)(?:追问|要求).*?(?:实时|自动更新|持续刷新))'
     active = [part for part in clauses if not (
         re.search(deferred, part.strip()) and not re.search(r'现在|本轮|立即|马上', part))]
-    return bool(re.search(r'实时|持续刷新|自动更新|不再是昨天|' + _GRANT_REQUEST, '\n'.join(active)))
+    active = [part for part in active if not _CONDITIONAL_LIVE_RE.search(part.strip())]
+    return bool(re.search(r'实时|持续刷新|自动更新|不再是昨天|' + _GRANT_REQUEST,
+                          _COMPLIANCE_LIVE_RE.sub('', '\n'.join(active))))
 
 
 

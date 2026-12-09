@@ -264,6 +264,18 @@ _FILE_AS_SUPPLEMENT_RE = re.compile(
 # Strong text-level existing-page reference (unambiguous "this/original page")
 # Does NOT match bare "页面里" which can appear in new-page contexts.
 _STRONG_EXISTING_PAGE_REF_RE = re.compile(r"(?:这(?:个|张)|原|当前|已有|现有的)(?:活页|页面|网页|看板)", re.I)
+# Quoted references (“不生成范式卡/卡片截图”) are text under discussion, not
+# this turn's attachment; explicit negations are likewise not uploads.
+_QUOTED_TEXT_RE = re.compile(r"“[^”]*”|「[^」]*」|‘[^’]*’|\"[^\"\n]*\"|'[^'\n]*'", re.I)
+_NEGATED_ATTACHMENT_RE = re.compile(
+    r"(?:不生成|不要|无需|无须|勿|别|禁止|不能|不用|不截)(?:[^。；;，,\n把的]{0,8})?(?:截图|截圖|图片|圖片|图像|圖像|附件|文件)",
+    re.I,
+)
+
+
+def _strip_non_attachment_context(query):
+    """Drop quoted references and explicitly negated 截图/图片/附件/文件 mentions."""
+    return _NEGATED_ATTACHMENT_RE.sub('', _QUOTED_TEXT_RE.sub('', str(query or '')))
 
 
 def existing_file_intent(params=None):
@@ -293,6 +305,8 @@ def existing_file_intent(params=None):
         or persisted
         or ""
     )
+    # Quoted/negated 截图/文件/附件 mentions are contract text, not an upload.
+    query = _strip_non_attachment_context(query)
 
     # Check if there's an execution plan with a target page (update scenario)
     # This prevents deadlock between EXISTING_FILE_ROUTE_REQUIRED and PLANNED_* gates

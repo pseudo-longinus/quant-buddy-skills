@@ -139,8 +139,33 @@ def register_binding(state, root):
                 atomic(path, json.dumps(value).encode('utf-8'))
 
 
-def mutation_guard(sp, params, endpoint, *, action):
-    """Do not let ordinary update/upload silently escape a previously managed page."""
+def bound_publication_dir(sp, supplied, endpoint):
+    """The directory itself when it carries a valid publication.json binding for
+    this endpoint; None for missing/unrelated records (an unbound residual dir).
+
+    endpoint is normalized through publication_endpoint so a loopback-proxy
+    caller compares against the identity endpoint recorded in publication.json.
+    """
+    endpoint = publication_endpoint(sp, endpoint)
+    try:
+        root = Path(str(supplied or '')).resolve()
+        record = json.loads((root / 'publication.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(record, dict) or record.get('schema') != 'qbv_file_publication_v1' \
+            or record.get('endpoint') != endpoint:
+        return None
+    return root
+
+
+def mutation_guard(sp, params, endpoint, *, action, planned=False):
+    """Do not let ordinary update/upload silently escape a previously managed page.
+
+    planned=True marks the execution-plan candidate route: a residual
+    file_publish_dir that carries no real binding must not create the
+    FILE_PUBLISH_TRANSFORMATION_MODE_REQUIRED vs PLANNED_TRANSFORMATION_ROUTE_REQUIRED
+    interlock, so an unbound dir may be safely ignored there.
+    """
     endpoint = publication_endpoint(sp, endpoint)
     task = str(params.get('task_id') or sp.C.current_trace_context().get('task_id') or '')
     page = str(params.get('page_id') or '')
@@ -165,7 +190,9 @@ def mutation_guard(sp, params, endpoint, *, action):
                         'page_id': record.get('page_id'), 'bound_task_id': record.get('task_id'),
                         'file_publish_dir': str(Path(root)),
                         'message': '该任务/页面已绑定可恢复发布记录。保留原file_publish_dir及transformation_mode，使用同页update；内容重做用file_enhancement_mode=content，不得省略记录绕过验收。'}
-        if params.get('file_publish_dir') and not sp._is_preserve_html_qbs_live(params):
+        supplied = params.get('file_publish_dir')
+        if supplied and not sp._is_preserve_html_qbs_live(params) \
+                and (not planned or bound_publication_dir(sp, supplied, endpoint) is not None):
             return {'code': 1, 'error': 'FILE_PUBLISH_TRANSFORMATION_MODE_REQUIRED',
                     'message': '有file_publish_dir时必须保留transformation_mode=preserve_html_qbs_live。'}
     except (OSError, ValueError, TypeError, PublishError):

@@ -51,6 +51,10 @@ class _Document(HTMLParser):
     def handle_starttag(self, tag, pairs):
         attrs = dict(pairs)
         style = re.sub(r'\s+', '', attrs.get('style') or '').lower()
+        # <title> inside <svg>/<math> is foreign-namespace accessibility text,
+        # never the document title; track the subtree so both counting and
+        # rewriting stay away from it.
+        foreign = tag in ('svg', 'math') or any(node['foreign'] for node in self.stack)
         excluded = (tag in ('template', 'script', 'style', 'noscript') or 'hidden' in attrs or 'inert' in attrs
                     or (attrs.get('aria-hidden') or '').lower() == 'true'
                     or re.search(r'(?:^|;)(?:display:none|visibility:hidden)(?:!important)?(?:;|$)', style)
@@ -59,7 +63,8 @@ class _Document(HTMLParser):
         start = self.position()
         node = {'tag': tag, 'attrs': attrs, 'start': start,
                 'content_start': start + len(self.get_starttag_text()), 'end': None,
-                'excluded': bool(excluded), 'in_head': any(n['tag'] == 'head' for n in self.stack), 'text': []}
+                'excluded': bool(excluded), 'foreign': bool(foreign),
+                'in_head': any(n['tag'] == 'head' for n in self.stack), 'text': []}
         self.nodes.append(node)
         if tag == 'br':
             self.handle_data(' ')
@@ -81,7 +86,7 @@ class _Document(HTMLParser):
                 break
 
     def handle_data(self, data):
-        if self.stack and self.stack[-1]['excluded']:
+        if self.stack and (self.stack[-1]['excluded'] or self.stack[-1]['foreign']):
             return
         for node in self.stack:
             node['text'].append(data)
@@ -112,7 +117,7 @@ def prepare(document, params, *, sync_heading=False):
     current = normalize(''.join(heading['text']))
     explicit = params.get('title')
     expected = valid(current if explicit is None else explicit)
-    titles = [n for n in parsed.nodes if n['tag'] == 'title' and not n['excluded']]
+    titles = [n for n in parsed.nodes if n['tag'] == 'title' and not n['excluded'] and not n['foreign']]
     if len(titles) > 1 or (titles and titles[0]['end'] is None):
         raise TitleError('PAGE_TITLE_INVALID', 'HTML必须只有一个完整的<title>')
     old_document_title = normalize(''.join(titles[0]['text'])) if titles else ''

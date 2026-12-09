@@ -3477,7 +3477,8 @@ def cmd_update(params):
     endpoint, api_key = C.endpoint_of(cfg), cfg.get("api_key", "")
 
     import file_publication
-    binding_error = file_publication.mutation_guard(sys.modules[__name__], params, endpoint, action="update")
+    binding_error = file_publication.mutation_guard(sys.modules[__name__], params, endpoint, action="update",
+                                                    planned=bool(publication_plan))
     if binding_error:
         return binding_error
 
@@ -3497,6 +3498,16 @@ def cmd_update(params):
         except EP.PlanError as exc:
             return exc.as_dict()
 
+    if publication_plan and params.get('file_publish_dir') and \
+            file_publication.bound_publication_dir(sys.modules[__name__], params.get('file_publish_dir'), endpoint) is None:
+        # 残留且未绑定任何 publication.json 的 file_publish_dir 不能在计划路径上制造
+        # A/B 互锁（不传 preserve 报 FILE_PUBLISH_TRANSFORMATION_MODE_REQUIRED，传了又报
+        # PLANNED_TRANSFORMATION_ROUTE_REQUIRED）：剥离该残留及它连带强制的 preserve 模式，
+        # 让 planned 候选页继续走 publish_verified 条件发布入口。
+        params = {**params}  # 剥离只影响本轮；不得就地修改调用方字典
+        params.pop('file_publish_dir', None)
+        if _is_preserve_html_qbs_live(params):
+            params.pop('transformation_mode', None)
     if publication_plan and _is_preserve_html_qbs_live(params):
         return {"code": 1, "error": "PLANNED_TRANSFORMATION_ROUTE_REQUIRED", "message": "文件转换需独立对齐计划，不能绕过条件发布入口"}
     html, err = _read_html(params, check_chart=False)
