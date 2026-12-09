@@ -160,6 +160,26 @@ _HARDCODED_LIST_CALL_RE = re.compile(
     r'\b(?:set[A-Z]\w*|render[A-Z]\w*)\s*\(\s*\$\([^)]*\)\s*,\s*\['
 )
 
+# queryGrant(CONFIG.xxx) 形态：实参是只有 grant_id/signature 的子对象、缺 endpoint，
+# 运行时会在发请求前抛错、页面静默降级为快照。只匹配「多级属性访问且不含 endpoint
+# 字样」的单一实参——对象字面量（{ endpoint: ... }）与变量对象传参（cfg）不匹配，
+# 保持零误报。左移为软警告：提醒而不阻断编译。
+_QUERYGRANT_MISSING_ENDPOINT_RE = re.compile(
+    r'\bQB\.queryGrant\(\s*[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+\s*(?=[,)])'
+)
+
+
+def _querygrant_endpoint_warning(html):
+    match = _QUERYGRANT_MISSING_ENDPOINT_RE.search(html)
+    if not match or 'endpoint' in match.group(0):
+        return None
+    import soft_gates as SG
+    message = ('检测到 QB.queryGrant(CONFIG.xxx) 形式的调用：实参是只有 grant_id/signature 的子对象，'
+               '缺 endpoint，运行时会在发请求前抛错并静默降级为快照；应改为 '
+               'QB.queryGrant({ endpoint: CONFIG.endpoint, ...CONFIG.snapshot })。非阻塞，仅提醒。')
+    SG.collect('BESPOKE_QUERYGRANT_ENDPOINT_HINT', message)
+    return message
+
 
 def _check(html):
     problems = []
@@ -186,6 +206,9 @@ def _check(html):
             "写死在了 JS 调用参数里，不利于以后定点编辑；建议改成 data-qb-bar-row 属性驱动写法"
             "（见 guides/bespoke-page.md「列表/多行指标类组件」一节）。非阻塞，仅提醒。"
         )
+    querygrant_hint = _querygrant_endpoint_warning(html)
+    if querygrant_hint:
+        warnings.append(querygrant_hint)
     return problems, warnings, size
 
 
@@ -218,11 +241,13 @@ def cmd_compile(params):
     if preview_error:
         return {**preview_error, "problems": [preview_error["message"]], "warnings": warnings, "size": size}
     if problems and not params.get("allow_placeholders"):
-        return {"code": 1, "message": "编译后静态检查未通过", "problems": problems, "warnings": warnings, "size": size}
+        import soft_gates as SG
+        return SG.attach({"code": 1, "message": "编译后静态检查未通过", "problems": problems, "warnings": warnings, "size": size})
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(html)
-    return {"code": 0, "out_file": out_path, "size": size, "problems": problems, "warnings": warnings}
+    import soft_gates as SG
+    return SG.attach({"code": 0, "out_file": out_path, "size": size, "problems": problems, "warnings": warnings})
 
 
 def main():

@@ -15,21 +15,10 @@ import export_delivery as export
 
 
 def _build_contract_reply(plan,contract,live):
-    kind=plan['delivery_kind']
-    modules=(contract.get('page_context') or {}).get('core_sections') or ['研究范围与核验方法']
-    intro={'methodology':'本页为研究方法说明，数据待补；已交付策略、缺口与核验方法。',
-           'partial_research':'已交付部分研究成果，部分数据待补。'}.get(kind,'已交付研究成果，具体覆盖范围以核验记录为准。')
-    mode={'verified_snapshot':'页面为已验证快照，不会自动刷新。','static_content_only':'页面为静态展示，不会自动刷新。',
-          'live':'已核验自动取数能力。','mixed':'页面含实时与静态内容，按各字段日期与状态查看。','researched_static':'页面来自公开来源研究，未能实时验证。'}.get(live,'页面自动更新能力待核验。')
-    url=contract['public_url']
-    label=contract.get('delivery_link_label') or ('策略与核验方法研究页' if kind=='methodology' else {'verified_snapshot':'可分享静态研究页','static_content_only':'可分享静态研究页','live':'可分享实时活页','mixed':'可分享活页（部分实时、部分静态）','researched_static':'可分享研究静态页（公开来源）'}.get(live,'可分享研究页（数据模式待核验）'))
-    reply='**'+str(plan.get('title') or '策略研究与核验方法')+'**\n\n**一句话总结**：'+intro+'\n\n'
-    reply+='## 这份活页做了什么\n\n保留原始研究条件，呈现已核验内容及尚未完成的部分。\n\n'
-    reply+='## 核心模块\n\n'+'\n'.join('- '+str(module) for module in modules)+'\n\n'
-    reply+='## 重点怎么看\n\n逐项核对范围、价格基准、单位、实际观察日与排序。未验证条件保留缺口。\n\n'
-    reply+='## 能力边界\n\n'+intro+' '+mode+' 未取得完整证据不能证明符合条件为零；不构成投资建议。\n\n'
-    reply+='## 公开链接\n\n活页链接见回复末尾。\n\n'+label+'：['+url+']('+url+')\n若效果不满意，页面可进一步升级'
-    return reply
+    # Shared with the always-deliver exit so degraded and normal finishes emit
+    # the same contract-conformant reply shape (single source of truth).
+    import always_deliver as AD
+    return AD.contract_reply(plan,contract,live)
 
 
 def _verified_reply_inputs(task,turn,plan,state):
@@ -123,6 +112,28 @@ def preserve_publication(params, plan, state):
             'next_action':reply_validation_action(task,turn,plan,state) or
                           {'command':'delivery_status','params':{'task_id':task,'page_id':plan['target_page_id']}}}
     return None
+
+
+def _degraded_exit(task,turn,query,state_task=None):
+    """Shared deterministic fallback exit for the host finisher.
+
+    ``state_task`` carries the turn-resolved state directory: always_deliver
+    must read/write the same EP/DS state the finisher resolved, while the
+    returned projection and reply keep the host's original entry identity.
+    Returns None when the always-deliver exit did not publish (caller keeps its
+    own failure path). The delivery projection follows the export_delivery
+    contract (status=='succeeded') so the host worker's success check
+    (fallback.delivery?.status==='succeeded') does not swallow the link.
+    """
+    import always_deliver as AD
+    fallback=AD.deliver_after_failure(state_task or task,turn,query,identity_task=task)
+    if not fallback: return None
+    reply=(fallback.get('validated_markdown')
+           or '公开链接已更新为保底研究页：'+(fallback.get('public_url') or '')+'\n同一链接后续可原位升级为完整活页。')
+    return {'code':0,'status':'degraded_published','fallback_level':fallback.get('fallback_level'),
+            'degraded_published':True,'validated_markdown':reply,'delivery':fallback.get('delivery'),
+            'public_url':fallback.get('public_url'),'soft_warnings':fallback.get('soft_warnings') or [],
+            'task_id':task,'turn_id':turn}
 
 
 def finish(params):
@@ -224,20 +235,30 @@ def finish(params):
     if not prepared.get('next_action'):
         return {'code':1,'error':'HOST_RECOVERY_CANDIDATE_MISSING','message':'恢复未返回可执行候选参数','recovery':prepared}
     draft=json.loads(Path(prepared['next_action']['params_file']).read_text(encoding='utf-8'))
-    built=SP.cmd_compose_page(draft)
-    if built.get('code')!=0:return built
-    if not built.get('next_action'):
-        if built.get('artifact_verified') is True:
-            current=EP.load(state_task) or {}
-            kind=current.get('delivery_kind','methodology')
-            note='本页为研究方法说明，数据待补。' if kind=='methodology' else '本页为部分研究成果，部分数据待补。'
-            return {'code':0,'delivery':{'status':'local_artifact','artifact_file':built.get('out_file'),
-                                          'artifact_sha256':built.get('html_sha256'),'research_status':current.get('research_status','unavailable'),
-                                          'delivery_kind':kind,'live_data_mode':draft.get('live_data_mode','static_content_only')},
-                    'validated_markdown':note+'公开链接暂未完成本轮内容写入，保持最近一次已发布内容；研究成果已留档，服务恢复后在同一链接原位更新。',
-                    'artifact_file':built.get('out_file'),'artifact_sha256':built.get('html_sha256'),
-                    'artifact_verified':True,'task_id':task,'turn_id':turn}
-        return {'code':1,'error':'HOST_RECOVERY_COMPOSE_INCOMPLETE','message':'候选页未返回发布动作','build':built}
+    try:
+        built=SP.cmd_compose_page(draft)
+    except EP.PlanError as error:
+        built=error.as_dict()
+    if isinstance(built,dict) and built.get('code')==0:
+        if not built.get('next_action'):
+            if built.get('artifact_verified') is True:
+                current=EP.load(state_task) or {}
+                kind=current.get('delivery_kind','methodology')
+                note='本页为研究方法说明，数据待补。' if kind=='methodology' else '本页为部分研究成果，部分数据待补。'
+                return {'code':0,'delivery':{'status':'local_artifact','artifact_file':built.get('out_file'),
+                                              'artifact_sha256':built.get('html_sha256'),'research_status':current.get('research_status','unavailable'),
+                                              'delivery_kind':kind,'live_data_mode':draft.get('live_data_mode','static_content_only')},
+                        'validated_markdown':note+'公开链接暂未完成本轮内容写入，保持最近一次已发布内容；研究成果已留档，服务恢复后在同一链接原位更新。',
+                        'artifact_file':built.get('out_file'),'artifact_sha256':built.get('html_sha256'),
+                        'artifact_verified':True,'task_id':task,'turn_id':turn}
+            return {'code':1,'error':'HOST_RECOVERY_COMPOSE_INCOMPLETE','message':'候选页未返回发布动作','build':built}
+    else:
+        # Compose is local-only: its failure (error dict or EP.PlanError) can
+        # never be an uncertain write, so it takes the deterministic fallback
+        # exit directly instead of surfacing the compose failure to the host.
+        degraded=_degraded_exit(task,turn,query,state_task=state_task)
+        if degraded is not None: return degraded
+        return built if isinstance(built,dict) else {'code':1,'error':'HOST_RECOVERY_COMPOSE_FAILED','message':str(built)}
     publish_params=json.loads(Path(built['next_action']['params_file']).read_text(encoding='utf-8'))
     published=SP.cmd_publish_verified(publish_params)
     if published.get('code')!=0:
@@ -248,17 +269,8 @@ def finish(params):
             return recovery.backup_html({**publish_params,'user_query':query},EP.load(state_task))
         # Deterministic fallback instead of surfacing a failure page: publish a
         # readable level-1/level-2 page on the same link.
-        import always_deliver as AD
-        outcome=AD.run({'task_id':task,'turn_id':turn,'user_query':query})
-        if isinstance(outcome,dict) and outcome.get('code')==0:
-            tier='已验证数据静态保底页' if outcome.get('fallback_level')==1 else '公开信息保底版'
-            url=outcome.get('public_url') or ''
-            reply=('公开链接已更新为'+tier+'：'+url+'\n同一链接后续可原位升级为完整活页。')
-            return {'code':0,'status':'degraded_published','fallback_level':outcome.get('fallback_level'),
-                    'degraded_published':True,
-                    'validated_markdown':reply,'delivery':outcome.get('delivery'),
-                    'public_url':url,'soft_warnings':outcome.get('soft_warnings') or [],
-                    'task_id':task,'turn_id':turn}
+        degraded=_degraded_exit(task,turn,query,state_task=state_task)
+        if degraded is not None: return degraded
         return published
     reply_params=json.loads(Path(published['reply_validation_params_file']).read_text(encoding='utf-8'))
     contract=json.loads(Path(reply_params['contract_file']).read_text(encoding='utf-8'))

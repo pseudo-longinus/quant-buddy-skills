@@ -5,6 +5,12 @@
 
 ---
 
+## [4.25.83] — 2026-12-09
+
+- 优化数据口径与计算逻辑的对外表达规范，统一使用自然语言与业务字段说明统计口径，提升可读性。
+- 收紧数据返回与调试信息的展示边界，仅呈现面向研究的业务字段、数值、日期与单位。
+- 细化实时数据配置的查询与管理边界，引导用户通过页面本身查看字段与更新状态。
+
 ## [4.25.82] — 2026-12-08
 
 - `guard_calculation` 新增 `formulas` 参数：本批公式全部已在同一 `contract_hash` 下成功执行过（`record_formulas` 仅 `code==0` 后写入）即放行且不消耗探索预算；Formula Package 验证/注册不再被 `RESEARCH_CALCULATION_LIMIT` 连坐拦截，探索上限不变。`executor.py` / `quant_api.py` 调用点传入 `formulas`，QBV 副本 `research_contract.py` 同步。

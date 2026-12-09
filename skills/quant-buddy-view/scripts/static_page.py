@@ -2942,6 +2942,25 @@ def _prepare_page_title(params, document, *, immutable=False):
     return {**params, 'title': check['title']}, updated, check
 
 
+def _authorized_always_deliver_publish(params):
+    """True when this exact publish belongs to the armed always-deliver plan.
+
+    The zero-JS fallback document has no preset-style marker, so the
+    QB_HOST_PAGE_STYLE / observed-baseline requirement must not block the one
+    deterministic exit; gated on both the explicit opt-out and the armed
+    fallback plan hash so the normal publish path keeps its hard gate.
+    """
+    plan_hash = str(params.get('plan_hash') or '')
+    if not plan_hash or params.get('page_style_override') != 'custom':
+        return False
+    import delivery_recovery as DR
+    try:
+        state = DR.load(_fork_task_id(params))
+    except EP.PlanError:
+        return False
+    return state.get('always_deliver_plan_hash') == plan_hash
+
+
 def _page_style_error(params, html):
     """Check final bytes; never mutate a browser- or plan-bound candidate here."""
     if (params.get('_progress_write_sentinel') is _PROGRESS_WRITE_SENTINEL
@@ -2964,6 +2983,12 @@ def _page_style_error(params, html):
         SG.collect('PAGE_BLOCK_ANCHOR_SOFT', str(exc))
         return None
     except PS.StyleError as exc:
+        # The authorized always-deliver fallback carries no preset-style marker
+        # by design; demote the mismatch to a soft warning instead of blocking
+        # the deterministic exit. Normal candidates keep the hard gate.
+        if _authorized_always_deliver_publish(params):
+            SG.collect('PAGE_STYLE_FALLBACK_BASELINE_PASSED', str(exc))
+            return None
         return {'code': 1, 'error': 'PAGE_STYLE_CANDIDATE_INVALID', 'message': str(exc)}
     return None
 
@@ -3764,6 +3789,41 @@ def _read_evidence_receipt(raw_path, label):
     return receipt, None
 
 
+def _invalid_receipt_entry(raw_path, kind, receipt, error):
+    """Detail one rejected receipt without changing the LIVE_DATA_RECEIPT_INVALID
+    error code: why it was rejected and where a mis-filed receipt belongs."""
+    entry = {"file": str(raw_path), "kind": kind}
+    if error:
+        entry["reason"] = "file_missing"
+        entry["detail"] = str(error.get("message") or "收据不可读")
+        return entry
+    if not isinstance(receipt, dict):
+        entry["reason"] = "wrong_receipt_kind"
+        return entry
+    if receipt.get("version") == _GRANT_VALIDATION_RECEIPT_VERSION:
+        actual = "grant"
+    elif receipt.get("schema") == _QBS_HANDOFF_VALIDATION_RECEIPT_VERSION:
+        # 与参数归类 kind 同名（handoff_materialized），否则合法 Handoff 收据
+        # 仅因 task_id/turn_id 不匹配失败时会被误判为 wrong_receipt_kind。
+        actual = "handoff_materialized"
+    elif receipt.get("version") == _VALIDATION_RECEIPT_VERSION:
+        actual = "formula"
+    else:
+        actual = "unknown"
+    if actual != "unknown" and actual != kind:
+        entry["reason"] = "wrong_receipt_kind"
+        entry["kind_hint"] = actual
+        if actual == "grant" and kind == "formula":
+            entry["hint"] = "该文件是 grant/fast_query 收据：应放入 grant_validation_receipt_files，而不是 validation_receipt_files"
+        elif actual == "handoff_materialized" and kind in ("formula", "grant"):
+            entry["hint"] = "该文件是 QBS Handoff 收据：应放入 handoff_validation_receipt_files"
+        elif actual == "formula" and kind == "grant":
+            entry["hint"] = "该文件是公式包 validate 收据：应放入 validation_receipt_files"
+        return entry
+    entry["reason"] = "identity_mismatch"
+    return entry
+
+
 def _normalized_evidence_path(value):
     try:
         return os.path.normcase(os.path.abspath(_fork_path(value)))
@@ -4017,21 +4077,21 @@ def _validate_live_receipts(params, route, *, allow_partial=False, resolve_path=
         receipt, error = _read_evidence_receipt(raw_path, "formula receipt")
         path_key = _normalized_evidence_path(raw_path)
         if error or not _valid_formula_receipt(receipt, task_id, resolve_path=resolve_path):
-            invalid.append({"file": str(raw_path), "kind": "formula"})
+            invalid.append(_invalid_receipt_entry(raw_path, "formula", receipt, error))
         else:
             formula_receipts[path_key] = receipt
     for raw_path in grant_files:
         receipt, error = _read_evidence_receipt(raw_path, "grant receipt")
         path_key = _normalized_evidence_path(raw_path)
         if error or not _valid_grant_receipt(receipt, task_id):
-            invalid.append({"file": str(raw_path), "kind": "grant"})
+            invalid.append(_invalid_receipt_entry(raw_path, "grant", receipt, error))
         else:
             grant_receipts[path_key] = receipt
     for raw_path in handoff_files:
         receipt, error = _read_evidence_receipt(raw_path, "QBS handoff receipt")
         path_key = _normalized_evidence_path(raw_path)
         if error or not _valid_qbs_handoff_receipt(receipt, task_id, turn_id):
-            invalid.append({"file": str(raw_path), "kind": "handoff_materialized"})
+            invalid.append(_invalid_receipt_entry(raw_path, "handoff_materialized", receipt, error))
         else:
             handoff_receipts[path_key] = receipt
     if invalid:

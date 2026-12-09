@@ -1901,6 +1901,10 @@ function summarize(staticResult, browserResult, options) {
       const headerProblems = options.checkShareShellHeader === true ? shareShellHeaderProblems(r.shareShellHeader) : [];
       for (const problem of headerProblems) problems.push(`${r.viewport}: ${problem}`);
       if (options.checkLayout !== false && r.horizontalOverflow) problems.push(`${r.viewport}: 存在横向溢出`);
+      else if (options.checkLayout === false && options.checkMobileOverflow === true && r.width <= 680 && r.horizontalOverflow) {
+        // 发布冒烟的移动溢出单项：只断言 scrollWidth，不跑完整布局检查。
+        problems.push(`${r.viewport}: 移动视口存在横向溢出`);
+      }
       for (const problem of r.dashboardDesign?.problems || []) problems.push(`${r.viewport}: 自建页设计底线：${problem}`);
       // Soft design warnings (missing design root, small table fonts, …) are
       // diagnostics only: they never fail the verification.
@@ -2071,6 +2075,7 @@ try {
       dashboardDesignOptions: dashboardDesignOptions(verificationProfile.requireDashboardDesign),
       checkShareModal: verificationProfile.checkShareModal,
       checkShareShellHeader: verificationProfile.checkShareShellHeader,
+      checkMobileOverflow: verificationProfile.checkMobileOverflow,
       minVisibleFontPx,
       relaxSecurity: false,
       captureHtml: true,
@@ -2188,6 +2193,7 @@ try {
     dashboardDesignOptions: dashboardDesignOptions(verificationProfile.requireDashboardDesign),
     checkShareModal: verificationProfile.checkShareModal,
     checkShareShellHeader: verificationProfile.checkShareShellHeader,
+    checkMobileOverflow: verificationProfile.checkMobileOverflow,
     minVisibleFontPx,
     // fork-local 在本地 file://(origin=null) 下放开同源策略，让真实取数能跑完渲染；
     // public-smoke 仍用浏览器默认安全策略，核心数据接口 CORS 仍严格拦截。

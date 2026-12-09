@@ -5,6 +5,12 @@
 
 ---
 
+## [0.8.44] — 2026-12-09
+
+- 优化活页交付说明与页面维护回复的措辞规范，统一以面向用户的业务语言呈现页面更新、核验与实时数据状态。
+- 规范活页正文中的指标说明展示，聚焦指标名称、业务定义、统计窗口与更新频率。
+- 同步更新多份活页回复模板的业务化表述。
+
 ## [0.8.43] — 2026-12-08
 
 - 门禁分层（soft gates）：样式与结构规范类（设计根节点缺失、表格字号偏小、`blk_*` 锚点细节、`FINAL_DESCRIPTION_REQUIRED` 自动补写）与合同命名不一致类（`PLAN_SNAPSHOT_CONFLICT` 子集放行、`RESEARCH_RANKING_CONFLICT`、`PRESENTATION_PANEL_MOUNT_MISMATCH` 自动挂载）由硬阻断降级为软警告；`cmd_compose_page`/`cmd_publish_verified` 出口统一附带 `soft_warnings`（`scripts/soft_gates.py` 登记表，降级码必须显式登记，未知码 raise）；安全红线（凭证/危险脚本、冒充 LIVE、白屏）保持硬拦截并自动清洗。测试服 G1–G6+F1 回归实测软警告通道生效（`TABLE_FONT_TOO_SMALL` 等出现未阻断，任务终态 succeeded）。

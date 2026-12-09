@@ -600,8 +600,18 @@ const QB = (function () {
      key 用 grant_id，series/lastValue/topValues/perAsset 等取值器直接复用。 */
   async function queryGrant(cfg) {
     const { endpoint, grant_id, signature } = cfg || {};
-    if (!endpoint || !grant_id || !signature)
-      throw new Error('取数内核：endpoint / grant_id / signature 三者必填');
+    if (!endpoint || !grant_id || !signature) {
+      const missing = [!endpoint && 'endpoint', !grant_id && 'grant_id', !signature && 'signature']
+        .filter(Boolean).join('、');
+      // 最常见误用：把 CONFIG.snapshot 这类只含 grant_id/signature 的子对象直接当 cfg
+      // 传入。内核此时还没发请求就抛错，页面会静默降级成快照、验收报
+      // LIVE_DATA_REQUEST_MISSING —— 报错里直接给出正确写法，避免排查绕远路。
+      const hint = (!endpoint && grant_id && signature)
+        ? '。常见误用：传入了 CONFIG 子对象（只含 grant_id/signature）；应改为 '
+          + 'QB.queryGrant({ endpoint: CONFIG.endpoint, ...CONFIG.snapshot })'
+        : '';
+      throw new Error('取数内核：endpoint / grant_id / signature 三者必填；本次缺少 ' + missing + hint);
+    }
     const rawAsset = typeof cfg.asset === 'function' ? await cfg.asset() : cfg.asset;
     if (rawAsset != null && (typeof rawAsset !== 'string' || !rawAsset.trim() || rawAsset.length > 100)) throw new Error('INVALID_ASSET: asset必须是单个资产名称或代码');
     // Capture once for this call; a selector changing mid-request must not affect its retry or response identity.

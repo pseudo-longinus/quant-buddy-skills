@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "bundle_version": "4.25.82",
+  "bundle_version": "4.25.83",
   "components": {
     "quant-buddy-skill": {
-      "version": "4.25.82"
+      "version": "4.25.83"
     },
     "quant-buddy-view": {
-      "version": "0.8.43",
+      "version": "0.8.44",
       "source_repository": "pseudo-longinus/quant-buddy-view",
-      "source_tag": "v0.8.43",
-      "source_commit": "74c4145705d02c4b948548503b6fbc2c7097d3ad"
+      "source_tag": "v0.8.44",
+      "source_commit": "a6d7736472514cfae31ba9e01d726eac094e2b70"
     }
   }
 }

@@ -164,6 +164,65 @@ def _resolve_title(task, plan, params, query):
     return (text + " · 研究保底页") if text else "研究保底页"
 
 
+def contract_reply(plan, contract, live):
+    """Contract-conformant reply for a degraded/finish delivery.
+
+    Shared by the host finisher (finish_research_delivery) and the fallback
+    exit: the sealed agent_reply_contract validates this exact shape (final
+    share-link block, per-mode auto-refresh disclosure, honest scope).
+    """
+    kind=plan['delivery_kind']
+    modules=(contract.get('page_context') or {}).get('core_sections') or ['研究范围与核验方法']
+    intro={'methodology':'本页为研究方法说明，数据待补；已交付策略、缺口与核验方法。',
+           'partial_research':'已交付部分研究成果，部分数据待补。'}.get(kind,'已交付研究成果，具体覆盖范围以核验记录为准。')
+    mode={'verified_snapshot':'页面为已验证快照，不会自动刷新。','static_content_only':'页面为静态展示，不会自动刷新。',
+          'live':'已核验自动取数能力。','mixed':'页面含实时与静态内容，按各字段日期与状态查看。','researched_static':'页面来自公开来源研究，未能实时验证。'}.get(live,'页面自动更新能力待核验。')
+    url=contract['public_url']
+    label=contract.get('delivery_link_label') or ('策略与核验方法研究页' if kind=='methodology' else {'verified_snapshot':'可分享静态研究页','static_content_only':'可分享静态研究页','live':'可分享实时活页','mixed':'可分享活页（部分实时、部分静态）','researched_static':'可分享研究静态页（公开来源）'}.get(live,'可分享研究页（数据模式待核验）'))
+    reply='**'+str(plan.get('title') or '策略研究与核验方法')+'**\n\n**一句话总结**：'+intro+'\n\n'
+    reply+='## 这份活页做了什么\n\n保留原始研究条件，呈现已核验内容及尚未完成的部分。\n\n'
+    reply+='## 核心模块\n\n'+'\n'.join('- '+str(module) for module in modules)+'\n\n'
+    reply+='## 重点怎么看\n\n逐项核对范围、价格基准、单位、实际观察日与排序。未验证条件保留缺口。\n\n'
+    reply+='## 能力边界\n\n'+intro+' '+mode+' 未取得完整证据不能证明符合条件为零；不构成投资建议。\n\n'
+    reply+='## 公开链接\n\n活页链接见回复末尾。\n\n'+label+'：['+url+']('+url+')\n若效果不满意，页面可进一步升级'
+    return reply
+
+
+def _seal_degraded_reply(task, turn, published, plan, live_mode):
+    """Seal the fallback reply under the contract publish_verified archived.
+
+    publish_verified already froze reply_contract_hash/reply_plan_hash into the
+    delivery state; without completing the reply (validate_reply →
+    DS.finish_reply) export_delivery.export re-projects the degraded publish as
+    ``unknown`` and worker.js strips the fallback link at the last hop. Best
+    effort: a seal failure never rolls the published page back; callers keep
+    their own reply text and the state stays honest.
+    """
+    import hashlib
+    params_file = published.get("reply_validation_params_file")
+    if not params_file:
+        return None
+    try:
+        params = json.loads(Path(params_file).read_text(encoding="utf-8"))
+        contract_file = Path(str(params.get("contract_file") or ""))
+        contract_bytes = contract_file.read_bytes()
+        if hashlib.sha256(contract_bytes).hexdigest() != str(params.get("contract_sha256") or ""):
+            return None
+        contract = json.loads(contract_bytes.decode("utf-8"))
+        contract = contract.get("agent_reply_contract") or contract
+        reply = contract_reply(plan, contract, live_mode)
+        from validate_agent_reply import validate_reply
+        checked = validate_reply(contract, reply)
+        if checked.get("code") != 0:
+            return None
+        import delivery_state as DS
+        DS.finish_reply(plan, params["contract_sha256"], checked["validated_markdown_sha256"])
+        return {"validated_markdown": checked["validated_markdown"],
+                "contract_sha256": params["contract_sha256"]}
+    except (OSError, ValueError, KeyError, TypeError, EP.PlanError):
+        return None
+
+
 def _plan_revision(task, plan, *, mode, snapshot_roles):
     """Create the degraded plan revision this fallback publishes under."""
     import static_page as SP
@@ -264,6 +323,10 @@ def run(params):
         "turn_id": turn or None,
         "page_id": page,
         "plan_hash": new_plan["plan_hash"],
+        # The zero-JS fallback document has no preset-style marker: opting out
+        # of QB_HOST_PAGE_STYLE / baseline presets here keeps the authorized
+        # fallback exit from being blocked by PAGE_STYLE_CANDIDATE_INVALID.
+        "page_style_override": "custom",
         "title": title,
         "description": description,
         "html_file": str(artifact),
@@ -279,13 +342,17 @@ def run(params):
     published = SP.cmd_publish_verified(publish)
     warnings = SG.drain()
     if published.get("code") == 0 and published.get("verified") is True:
+        sealed = _seal_degraded_reply(task, turn, published, new_plan, mode)
         record = _record_degraded(task, page, level, warnings, published)
-        return {"code": 0, "status": "degraded_published", "fallback_level": level,
-                "live_data_mode": mode, "page_id": page,
-                "public_url": published.get("public_url"),
-                "version_no": published.get("version_no"),
-                "soft_warnings": warnings, "delivery": record,
-                "message": "保底页面已发布到原链接（degraded_published，level=%d）" % level}
+        result = {"code": 0, "status": "degraded_published", "fallback_level": level,
+                  "live_data_mode": mode, "page_id": page,
+                  "public_url": published.get("public_url"),
+                  "version_no": published.get("version_no"),
+                  "soft_warnings": warnings, "delivery": record,
+                  "message": "保底页面已发布到原链接（degraded_published，level=%d）" % level}
+        if sealed:
+            result["validated_markdown"] = sealed["validated_markdown"]
+        return result
     # Publish failed: the state stays honest. Only an uncertain write keeps the
     # progress page; every deterministic rejection is reported for diagnosis.
     published.setdefault("fallback_level", level)
@@ -293,6 +360,62 @@ def run(params):
     if published.get("error") not in ("PUBLISH_OUTCOME_UNKNOWN",):
         published["message"] = (published.get("message") or "") + "；保底发布未完成，公开链接保持最近一次已发布内容"
     return published
+
+
+def delivery_projection(task, turn, outcome):
+    """Standard export_delivery-shaped projection of a successful fallback.
+
+    The host worker keys its success exit on ``delivery.status == 'succeeded'``
+    plus ``validated_markdown`` (claw-backend worker.js); the bare
+    ``_record_degraded`` record has no ``status`` field, which would swallow the
+    published fallback link at the last hop.
+    """
+    if not isinstance(outcome, dict) or outcome.get("code") != 0:
+        return None
+    url = str(outcome.get("public_url") or "").strip()
+    delivery = {
+        "schema_version": 1,
+        "status": "succeeded",
+        "task_id": task,
+        "turn_id": turn,
+        "page_delivery_required": True,
+        "page_id": outcome.get("page_id"),
+        "live_data_mode": outcome.get("live_data_mode"),
+        "degraded_published": True,
+    }
+    if url:
+        delivery["result_url"] = url
+        delivery["public_url"] = url
+    if isinstance(outcome.get("version_no"), int):
+        delivery["version_no"] = outcome["version_no"]
+    if isinstance(outcome.get("fallback_level"), int):
+        delivery["fallback_level"] = outcome["fallback_level"]
+    warnings = outcome.get("soft_warnings")
+    if isinstance(warnings, list) and warnings:
+        delivery["soft_warnings"] = warnings[-20:]
+    record = outcome.get("delivery")
+    if isinstance(record, dict) and record.get("delivery_state"):
+        delivery["delivery_state"] = record["delivery_state"]
+    return delivery
+
+
+def deliver_after_failure(task, turn, query, *, identity_task=None):
+    """Shared deterministic fallback exit for recovery and host-finish paths.
+
+    ``task`` is the state-scoped task id (for cross-turn derived pages this is
+    the resolved state_task); ``identity_task`` lets the host keep the original
+    entry identity in the projected delivery. Returns ``None`` when the
+    fallback itself did not publish (the caller keeps its own failure path).
+    Never loops: one attempt per task/turn, enforced by :func:`run`.
+    """
+    outcome = run({"task_id": task, "turn_id": turn, "user_query": query})
+    if not (isinstance(outcome, dict) and outcome.get("code") == 0):
+        return None
+    return {"fallback_level": outcome.get("fallback_level"),
+            "public_url": outcome.get("public_url"),
+            "soft_warnings": outcome.get("soft_warnings") or [],
+            "validated_markdown": outcome.get("validated_markdown"),
+            "delivery": delivery_projection(identity_task or task, turn, outcome)}
 
 
 def _record_degraded(task, page, level, warnings, published):

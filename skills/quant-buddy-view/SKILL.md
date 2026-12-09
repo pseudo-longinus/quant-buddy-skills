@@ -4,7 +4,7 @@ slug: quant-buddy-view
 displayName: QuantBuddy 宽宝活页
 summary: 将量化分析与多媒体成果一键生成可分享的 QuantBuddy 活页与实时看板，支持实时数据绑定、自适应多端展示与持续原位更新。
 author: guanzhao
-version: 0.8.43
+version: 0.8.44
 description: |
   将量化分析或已有 JPG/PNG、HTML、PDF 发布为 Quant Buddy 可分享活页或实时看板，并支持创建、更新、复用、验收和公开链接交付。适用于个股画像、估值财务、指数异动、多因子筛选、商品日报、模板、分享壳及卡片等页面。
   国内期货期权页面支持部分商品、国内股指及部分 ETF 期权（明细见 guides/cn-index-options.md）；日频槽位行情经 QBS 验证后用公式包绑定，完整期权链 T 型报价/分钟与槽位分钟使用对应 Data Grant。
@@ -14,7 +14,7 @@ description: |
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 0.8.43
+  version: 0.8.44
   author: guanzhao
   category: quant-finance
   tags: [quant, dashboard, formula-package, static-page, publish, visualization]
@@ -91,7 +91,7 @@ runtimeRequirements:
 - 恢复 V1 按[历史版本恢复](workflows/page-version-restore.md)执行 `versions → version → rollback`，保留原链接；即使已经恢复过，也必须本轮调用 `rollback` 取得只读核验证明，再说明无需恢复，不凭历史 hash 直接收尾。恢复新增版本的编号与目标 V1 编号分开记录。不得用重新研究或方法页代替恢复，验收通过才报成功。
 - 已发布成果先只读核验，再复用 Capsule / Handoff / 验证收据；缺少草稿不能推断公开页没有数据。
 - 用户要求「修改/改写/更新页面里的 XXX」且只涉及一个已有区块时，按[区块维护](guides/page-blocks.md)读取当前区块目录，唯一定位后用 `download(target_block_id=真实区块ID)` 锁定该轮目标，原位修改并保留 ID。若找不到或有多个合理候选，先问用户，不能把修改转换为追加。明确要求新增时走新增路线。
-- 最终回复依据本轮核验收据说明发布和取数状态；静态快照不得称为实时页，未核验通过不得称为完成。
+- 最终回复依据本轮核验收据说明发布和取数状态；静态快照不得称为实时页，未核验通过不得称为完成。交付说明一律用产品化业务表述（如“页面已更新并通过多端核验”“实时数据正常刷新”），不向用户复述内部工程术语：工具名、脚本名、报告文件名（如 verify_page.mjs、refresh-report.json）、验收明细键值（如 problems=[]）、平台代号（QBS）、凭证类型英文名（Data Grant / Formula Package）与 `pkg_*` 包 ID 均不写入最终回复；数据来源统一表述为“实时数据配置 / 数据授权”。
 - 自建实时页 `upload` 返回的是已写入的候选版本；先按 `next_action` 调用 `verify_published`。单独运行浏览器检查不能替代本轮发布凭据。
 - 宿主托管的 Data Grant 和 Formula Package 以服务端核验的账号与环境为准，对同一合同复用已有授权，不比对代理地址或 Key 指纹。遇到 `AUTH_CONTEXT_UNAVAILABLE`、`ACCOUNT_OR_ENV_MISMATCH` 或 `LEGACY_PROOF_REQUIRED`，保留已有结果并说明不能自动更新的部分；遇到 `REGISTRATION_OUTCOME_UNKNOWN` 先查状态，不重复注册。禁止自行更换任务 ID、删除旧记录或改用非托管连接绕过校验。
 - 同任务跨轮追问，先 `interpret` 原页面并按本轮计划续写：保留原 `page_id`、URL、有效授权和旧收据，禁止复制旧 `turn_id` 到本轮参数。`verify_published` 返回 `CURRENT_PUBLICATION_REQUIRED` 时，`historical_verification` 只说明旧版结果；按 `next_action` 继续当前计划，不把旧版当作本轮已交付，不重注册已有授权。`PUBLIC_RECHECK_STALE` 先重读状态，不能盲重发。
@@ -404,6 +404,8 @@ python scripts/static_page.py new_asset_page '{"task_id":"task_xxx","asset":"贵
 
 活页用同级 `page_context` 描述用途/模块/输出，用 `agent_reply_template.template_ref` 指向 [reply-templates/](reply-templates/) 的 Markdown 骨架。字段契约、hybrid 规则和发布继承见 [tools/static_page.md](tools/static_page.md)。
 
+- 回复骨架中的用户可见文案必须保持产品化业务表述；模板只约束格式与证据，不把内部执行细节（工具名、脚本名、报告文件名、验收明细、平台代号、凭证类型英文名与凭证 ID）带进交付文字。
+
 - `page_context` 不得包含实时数值、api_key、signature、Bearer token 或本地路径；fork 后必须按最终页面重建，direct 才沿用原页。
 - 读取型命令返回 `agent_reply_hint.terminal=false`；`new_page/update_progress` 也不是终态。成功的 `new_asset_page/direct_deliver/direct_finalize/upload/update/publish_final/publish_verified` 可返回 `agent_reply_contract.terminal=true`；其中 `new_asset_page` 返回含唯一综合观察 marker 的 `agent_reply_markdown_draft` 和面向当前 Agent的 `agent_summary_request`。
 - fork/unmatched 遇到必须由用户决定的口径时，用同一 `task_id/page_id` 进入 `waiting_input`，用户回答后继续原任务；不要重新建 Trace 或首链。`feishu-group` 的 waiting hint 不含 `public_url`，提问时也不得附带进度链接。
@@ -484,6 +486,7 @@ npx skills update pseudo-longinus/quant-buddy-skills -y
 - **页面是"活"的**：数据不焊进 HTML，运行时实时取；构建期只取一次数做质量体检（数据健康 + 单标的文案一致性），不内联。
 - **关联字段平级**：页面 metadata 中 `package_ids` 与 `grant_ids` 分别记录两类凭证；任一通道都可以单独支撑实时页，也可以同时存在。
 - **通道按数据性质选择**：普通行情、估值和财务优先 Data Grant；确需计算、自定义公式口径时才使用 Formula Package，不得为了让页面成为实时页而强行改写成公式。
+- **页面正文不裸展公式 DSL**：页面正文（含卡片、口径说明、公式任务包/实时数据配置区块）只写业务指标口径与字段说明（指标名、业务定义、统计窗口、更新频率），不得把平台公式 DSL 原文渲染进公开页正文——包括函数语法（`板块()`、`缺失填充()`、`昨天()` 等）、`〔xx数据〕` 内部字段标注、`F_xxx=` 变量链，或代码块形式的公式清单。构建期随包落进页面 payload 的 `formulas` 溯源字段属构建器行为，是否收敛另行评审。
 - **共同前提（均已满足）**：`queryFormulaPackage` / `queryDataGrant` 对页面域名 `pages.quantbuddy.cn` 放开 CORS，且两类 `signature` 都是允许嵌入页面的公开取数能力令牌。
 - ⚠️ **协议必须一致**：页面发布在 `https://`，`config.json` 的 `endpoint` 也必须是 `https://`，否则浏览器会以 mixed-content 拦截取数。当前 endpoint 已是 `https://www.quantbuddy.cn/skill`。
 

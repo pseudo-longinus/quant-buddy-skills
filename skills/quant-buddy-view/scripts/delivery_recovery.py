@@ -239,15 +239,16 @@ def _deterministic_delivery(task, recovery, params):
                 'degraded_published': True, 'published': True, 'verified': True,
                 'public_url': published.get('public_url'), 'version_no': published.get('version_no')}
     import always_deliver as AD
-    outcome = AD.run({'task_id': task, 'turn_id': params.get('turn_id'),
-                      'user_query': params.get('user_query')})
-    if isinstance(outcome, dict) and outcome.get('code') == 0:
+    fallback = AD.deliver_after_failure(task, params.get('turn_id'), params.get('user_query'))
+    if isinstance(fallback, dict):
         return {'code': 0, 'status': 'degraded_published',
                 'deterministic_delivery': 'always_deliver_published',
-                'fallback_level': outcome.get('fallback_level'),
+                'fallback_level': fallback.get('fallback_level'),
                 'degraded_published': True, 'published': True, 'verified': True,
-                'public_url': outcome.get('public_url'), 'version_no': outcome.get('version_no'),
-                'soft_warnings': outcome.get('soft_warnings') or []}
+                'public_url': fallback.get('public_url'),
+                'version_no': (fallback.get('delivery') or {}).get('version_no'),
+                'soft_warnings': fallback.get('soft_warnings') or [],
+                'delivery': fallback.get('delivery')}
     return None
 
 

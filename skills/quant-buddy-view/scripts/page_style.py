@@ -168,6 +168,8 @@ def main():
             raise StyleError('请选择要应用的预设风格')
         style, revision = preset
         result = apply(document, style, revision=revision)
+        if args.output.exists():
+            raise StyleError('输出文件已存在，请改用新输出文件名：' + str(args.output))
         with args.output.open('xb') as target:
             target.write(result.encode('utf-8'))
     except (OSError, StyleError, PB.BlockError, UnicodeError) as exc:

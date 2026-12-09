@@ -35,12 +35,16 @@ const PROFILES = {
     cardRuntimeOnly: false,
   },
   'public-smoke': {
-    viewports: [{ name: 'publicSmoke', width: 1280, height: 800, mobile: false }],
+    viewports: [{ name: 'publicSmoke', width: 1280, height: 800, mobile: false },
+      { name: 'mobile390', width: 390, height: 844, mobile: true }],
     checkLayout: false,
+    // 发布冒烟不跑完整布局/设计检查，但移动视口横向溢出是验收红线（AGENTS.md §7），
+    // 这里只断言 scrollWidth <= clientWidth，保持秒级耗时。
+    checkMobileOverflow: true,
     checkShareShellHeader: true,
     cardRuntimeOnly: false,
-    // 注意：public-smoke 只验证公网功能结构（运行态、核心错误、CORS），不跑布局/设计检查。
-    // 它通过 ≠ 视觉质量通过；视觉结论必须来自 full / self-built / ui-refinement 的三视口设计检查 + 截图审阅。
+    // 注意：public-smoke 只验证公网功能结构（运行态、核心错误、CORS）+ 移动横向溢出单项，
+    // 不跑布局/设计检查。它通过 ≠ 视觉质量通过；视觉结论必须来自 full / self-built / ui-refinement 的三视口设计检查 + 截图审阅。
   },
   'ui-refinement': {
     viewports: ALL_VIEWPORTS,
@@ -67,6 +71,7 @@ export function resolveVerificationProfile(name = 'full') {
     name: normalized,
     viewports: profile.viewports.map(viewport => ({ ...viewport })),
     checkLayout: profile.checkLayout,
+    checkMobileOverflow: profile.checkMobileOverflow === true,
     requireDashboardDesign: profile.requireDashboardDesign === true,
     checkShareModal: profile.checkShareModal === true,
     checkShareShellHeader: profile.checkShareShellHeader === true,

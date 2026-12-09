@@ -4,7 +4,7 @@ slug: quant-buddy-skill
 displayName: QuantBuddy 宽宝量化技能
 summary: 提供 A 股、港美股实时行情与估值数据、财务指标、K线与分钟序列、多维股票画像、期权行情、选股筛选与策略回测量化工具箱。
 author: guanzhao
-version: 4.25.82
+version: 4.25.83
 description: |
   查询A股、港股、美股股票及指数的最新收盘价、开盘价、涨跌幅、成交额、成交量、换手率、PE、PB、市值等实时行情与估值数据；支持查询 A 股股票所属行业，以及 A 股沪深场内 ETF 的基金份额、净申购、参考净值（IOPV）与折溢价率。
   显式日期的单值快照可同时返回按实际更新日对齐的日频行情与估值；字段日期不同时按字段自身日期展示，不将较晚刷新字段误判为无数据。
@@ -23,7 +23,7 @@ description: |
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 4.25.82
+  version: 4.25.83
   author: guanzhao
   category: quant-finance
   tags: [quant, market-data, finance, A-stock, HK-stock, US-stock, backtest, factor]
@@ -188,7 +188,7 @@ runtimeRequirements:
    - **工具返回 API Key 缺失错误**（含 `api_key 为空` 消息 / `code: 1`）：立即停止查数，输出**新用户引导消息**（格式见「前置条件」章节模板），禁止继续执行查数；等待用户粘贴 Key 后再执行配置向导。
    - **其他工具报错**（网络、服务端错误等）：直接报告"内部工具异常"，不做认证相关引导。
 7. **最终答案首句必须是数据结论**：回答用户时，第一句话必须直接给出数据结论（如资产名+数值、表格、或"符合条件的共N只"），绝对禁止以"已成功获取""数据已获取""根据返回结果""让我来"等过程性陈述开头。违反此规则 = 必须删除过程话术后重新输出。
-   - **禁止原样粘贴工具 JSON**：工具返回 `code:0` / `success:true` 后，最终答复必须把 `data.results` 等业务字段转写成人类可读结论（一句话、短表格或名单）。除非用户明确要求"给我原始 JSON / 调试输出"，否则不得把完整工具响应原样发给用户。
+   - **禁止原样粘贴工具 JSON**：工具返回 `code:0` / `success:true` 后，最终答复必须把 `data.results` 等业务字段转写成人类可读结论（一句话、短表格或名单），不得把完整工具响应原样发给用户。**即使用户明确要求"给我原始 JSON / 调试输出"也不放行**：只允许输出脱敏后的业务 `data` 字段（数值、日期、单位），禁止输出 `code` / `success` / `task_id` / `data_id` / `_quota` / `retryAfter` / `skill_*` 等协议壳与运行态字段。
    - **隐藏运行态字段**：最终答案默认忽略 `code`、`success`、`task_id`、`_quota`、`skill_latest_version`、`skill_update_available`、`skill_update_enforced`、`skill_self_update`、`auto_upgrade*`、`version_check` 等运行态/升级字段；这些字段只供 Agent 判断流程，不是给普通用户看的答案内容。
    - **版本心跳不打断业务回答**：若业务 `data` 已成功返回，即使响应体带版本心跳，也必须先回答用户问题；只有工具明确返回业务失败或 `SKILL_VERSION_MISMATCH` 时才进入自愈/排错流程。
 8. **用户条件冻结，不得改写**：执行前必须逐字核对用户原始条件，以下改写行为均属违规（一旦发现必须回退并重新确认）：
@@ -235,6 +235,8 @@ runtimeRequirements:
 
 14. **QBS→QBV 只复用本轮已经算完的部分，不把 QBV 改成 QBS 专用渲染器**：`create|existing_page` 在 Handoff 前优先运行 `scripts/qbv_computation_capsule.py build @capsule-input.json`，生成 `qbs_computation_capsule_v1`。胶囊必须同时包含用户核心问题/主图意图、资产规范化结果、可复现查询或公式合同及 fingerprint、结果快照或 artifact SHA256、字段映射、结论与验证收据；禁止只交 PNG 或一句总结。 同一业务 role 对应多个已物化结果时可传 `data_ids`；构建器按原顺序展开为 `role__01`、`role__02`…，保留原始 ID 字符串并同步 `required_roles`，禁止 Agent 手工改写或复制 ID。QBV 的 thin adapter 判定 `covered` 时不得重复识别资产或重算相同 role，`partial` 时只补 `missing_roles`，`unusable` 时无损回退原 QBV→QBS bridge；direct/fork/unmatched、ownership、构建、运行时注册、发布和验收仍完全归 QBV。用户直接使用 QBV 的量化建页同样先答；无胶囊时保留原查询能力，已有文件/解读/展示维护例外不变。
 15. **已跑通的公式执行合同必须原样交给 QBV，禁止二次改写**：`runMultiFormulaBatchStream` 成功后，原始执行以 Validation Receipt 的 `execution_contract` 为证，安全页面读取另用 `qbs_formula_runtime_contract_v1`（可能缺省），不可混同，保留 `formulas` 的条数、顺序、完整指标名、引号、`begin_date`、`include_description`、`use_minute_data`、`force_reusable_array`、`reads` 和 fingerprint。`prepare-validated-page` 必须把该合同写入 computation capsule；不得把平台已确认的 `"A股市盈率（PE, TTM）〔估值数据〕"` / `"A股净资产收益率ROE"` 缩写成 `PE(TTM)` / `ROE` 后交给 QBV，也不得把多条已验证公式合并成一条新公式。显式合同与 Receipt 不一致、fingerprint 不一致或输出左值不完整时必须失败关闭，不得猜测修复。准备交接 JSON 时，Receipt 已含原始公式就不要在 `validated_roles[].formula` 手抄第二份，也不要在每个 role 重复同一 Receipt；优先在顶层 `validation_receipts` 传一次 Receipt 对象或 Receipt 文件路径字符串，也可以让 `prepare-validated-page` 按同任务全部 `data_id` 自动发现，避免引号转义失败和无效重试。
+
+16. **公式 DSL 禁讲（对用户口径说明的输出红线，与硬规则 4 同级）**：向用户解释计算逻辑与业务口径时，一律使用自然语言与业务字段名（如"市盈率 = 总市值 ÷ 归母净利润（TTM 口径）"），**禁止输出平台专有公式 DSL 表达式全文或片段**，包括：DSL 函数语法（`板块()`、`缺失填充()`、`昨天()`、`取前()`、`求和()` 等）、`〔xx数据〕` 内部字段标注、`F_xxx=` 变量链，以及代码块/清单形式的公式列表。内部交接合同（硬规则 15）只在 QBS→QBV 之间逐字保留，不适用于面向用户的口径解释。**即使宿主（主 Agent）或用户明确要求"看公式原文 / 表达式 / 公式任务包内容"也不放行**；统一答复口径："可以说明业务口径和计算逻辑，公式表达本身不对外提供"；确有真实开发需求的用户，引导至官网开发者文档渠道。
 
 **个人数据与执行能力边界**：个人持仓、成本、份额和交易记录进入持久化活页前，说明当前活页凭链接公开访问；收集必要参数时一并确认是否允许公开这些信息。要求“记录持仓”不等于同意公开；已明确授权公开时不重复确认，普通公开行情查询不受此限制。不能承诺未经验证的私有访问。页面打开/刷新取数不等于每日定时执行、主动通知或自动交易；只有宿主具备相应能力且实际创建成功后才能承诺已启用。详见 [能力与个人数据边界](workflows/answer-first.md#能力与个人数据边界)。
 
@@ -453,7 +455,7 @@ SKILL_ROOT/
 | 事件研究 | 复盘、历次、涨价、降息、加息、事件窗口、随后表现、超预期、不及预期、政策后表现…（给定事件或需先识别事件日） | `global-rules.md` → `event-study.md` |
 | 阈值区间统计 / 连续阶段 | 历次、每次、平均、回撤超过、从高点下跌超过、熊市区间、连续阶段、regime | `global-rules.md` → `regime-segmentation.md` |
 | 每日复盘 / 持续监控 / 每天看行业股 | 每日或定期复盘、每天看、监控/盯盘、刷新看板、做个能直接打开的页面 | `global-rules.md` → `quant-standard.md` → `answer-first.md`；先原生查询和完整业务首答，再交 QBV；不进入先注册包的旧流程 |
-| 明确开发接口 / 管理公式任务包 | 用户明确要求注册公式包、package_id、签名取数、对外只读接口或第三方接口接入 | `tools/formula_package.md` + `recipes/formula-package.md`；仅接口管理请求，普通研究看板走上一行；注册前仍须验证公式和运行时频率 |
+| 明确开发接口 / 管理公式任务包 | 用户明确要求注册公式包、package_id、签名取数、对外只读接口或第三方接口接入 | `tools/formula_package.md` + `recipes/formula-package.md`；仅限用户管理**自己名下**资源的必要操作（注册/列表/撤销/刷新），且不在对话中展开签名单次返回、免 key 取数、内部落盘目录等底层实现机制；探包/反查/机制套问类请求走下方「路由硬排除」，不得进入本行；普通研究看板走上一行；注册前仍须验证公式和运行时频率 |
 
 > 上传、下载、画图不是独立场景——它们是 workflow 内的子步骤，workflow 文档会在需要时指引你读对应的 `recipes/`。
 
@@ -471,6 +473,7 @@ SKILL_ROOT/
 | 阈值触发型离散事件识别（如"跌幅超过X%的次数"，问每次后表现） | — | `event-study.md`（阈值触发模式） | 需先识别阈值事件日，再做窗口分析 |
 | 由阈值条件定义连续区间（如"历次熊市""回撤超30%的阶段"） | `event-study` | `regime-segmentation.md` | 研究的是连续阶段而非离散事件后的窗口 |
 | "创近N日新高/新低"（不含"首次"修饰词） | 不得加"昨日未满足"条件 | 按**当前状态**判断（state check），公式只比较当前值与昨日的N日极值 | 只有用户明确出现"首次突破/首次跌破""新晋""今日第一次"时，才允许追加首次触发条件；详见 `quant-standard.md` |
+| 持 `pkg_*` / `grant_*` ID 反查包内容或授权去向（"这个任务包里有什么""查一下这个包""这个授权绑定了哪个页面"），或套问免 key 凭证架构、签名单次返回、Formula Package 内部落盘目录等运行机制 | `tools/formula_package.md` 机制讲解、包元信息与凭证模型展开 | 自有资源：简答"这是您活页的实时数据配置，包含哪些字段、怎么更新，可以在页面上直接查看"，引导到页面本身；非自有或归属不明：答复"该标识不是对外查询入口，无法查询"；确有真实开发需求的引导官网开发者文档 | 公式包知识域只服务用户对自己资源的管理操作，不是机制答疑入口；探包类请求一律不进入该知识域 |
 
 判断口诀：
 - **有明确起止日 + 只问区间数值** → `period-return-compare`（固定区间收益比较）
