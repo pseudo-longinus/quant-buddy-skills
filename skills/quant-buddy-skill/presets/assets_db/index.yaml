@@ -10,7 +10,7 @@ index | 300红利低波 | 930740.CSI |  |
 index | 300银行全收益 | H00951.CSI |  |
 index | 500现金流 | 932367.CSI |  |
 index | A股指数 | SH000002 |  |
-index | CBOE波动率VIX | VIX.GI |  |
+index | CBOE波动率VIX | VIX.GI |  | 恐慌指数,CBOE VIX
 index | CS中药生产 | CI005153.WI |  |
 index | CS人工智 | 930713.CSI |  |
 index | CS化学制药 | CI005152.WI |  |
@@ -47,7 +47,7 @@ index | 上证180 | SH000010 |  |
 index | 上证180全收益指数 | H00010.CSI |  |
 index | 上证380 | SH000009 |  |
 index | 上证380全收益指数 | H00009.CSI |  |
-index | 上证50 | SH000016 |  | 50
+index | 上证50 | SH000016 |  | 50,上证50指数,SSE 50
 index | 上证50全收益指数 | H00016.CSI |  |
 index | 上证指数 | SH000001 |  |
 index | 上证智选科创板创新价值全收益指数 | 950333CNY010.CSI |  |
@@ -80,14 +80,14 @@ index | 中盘高波（长江） | 861532.CJ |  |
 index | 中盘高盈利质量(长江) | 861331.CJ |  |
 index | 中药II（申万） | 801155.SI |  | 中药Ⅱ（申万）
 index | 中证100 | SH000903 |  |
-index | 中证1000 | SH000852 |  | 1000
+index | 中证1000 | SH000852 |  | 1000,中证1000指数,CSI 1000
 index | 中证1000全收益指数 | H00852.CSI |  |
 index | 中证100全收益指数 | H00903.CSI |  |
-index | 中证2000 | 932000.CSI |  |
-index | 中证500 | SH000905 |  | 500
+index | 中证2000 | 932000.CSI |  | 中证2000指数,CSI 2000
+index | 中证500 | SH000905 |  | 500,中证500指数,CSI 500
 index | 中证800 | SH000906 |  |
 index | 中证800全收益指数 | H00906.CSI |  |
-index | 中证A500 | SH000510 |  |
+index | 中证A500 | SH000510 |  | 中证A500指数,CSI A500
 index | 中证人工智能主题全收益指数 | H20713.CSI |  |
 index | 中证人工智能产业全收益指数 | H21071.CSI |  |
 index | 中证信息 | SH000935 |  |
@@ -144,7 +144,7 @@ index | 亏损股指数 | 801851.SI |  |
 index | 互联网电商II（申万） | 801206.SI |  | 互联网电商（申万）
 index | 交通运输I（申万） | 801170.SI |  | 交运,交通运输（申万）
 index | 人工智能 | 931071.CSI |  |
-index | 以太坊兑美元 | ETHUSD |  |
+index | 以太坊 | ETHUSD |  | 以太坊兑美元
 index | 休闲服务I（申万） | 801210.SI |  | 社会服务,社会服务（申万）
 index | 休闲食品II（申万） | 801128.SI |  | 休闲食品（申万）
 index | 传媒I（申万） | 801760.SI |  | 传媒,传媒（申万）
@@ -182,7 +182,7 @@ index | 创业大盘 | SZ399293 |  |
 index | 创业小盘 | SZ399020 |  |
 index | 创业成长 | SZ399667 |  |
 index | 创业板50 | SZ399673 |  |
-index | 创业板指 | SZ399006 |  |
+index | 创业板指 | SZ399006 |  | 创业板指数,创业板价格指数
 index | 创业板指数(收益) | SZ399606 |  |
 index | 创业板综 | SZ399102 |  |
 index | 创业蓝筹 | SZ399295 |  |
@@ -330,7 +330,7 @@ index | 家用电器I（申万） | 801110.SI |  | 家电,家用电器（申万�
 index | 家用轻工II（申万） | 801142.SI |  | 家居用品（申万）
 index | 家用轻工（长江） | 002068.CJ |  |
 index | 家电零部件II（申万） | 801116.SI |  | 家电零部件Ⅱ（申万）
-index | 富时中国A50 | 830009.XI |  | A50
+index | 富时中国A50 | 830009.XI |  | A50,富时中国A50指数
 index | 小家电II（申万） | 801113.SI |  | 小家电（申万）
 index | 小盘价值 | SZ399377 |  |
 index | 小盘低估值(长江) | 861141.CJ |  |
@@ -360,14 +360,14 @@ index | 微利股指数 | 801852.SI |  |
 index | 微盘股指数 | 8841431.WI |  |
 index | 必选消费红利（长江） | 861407.CJ |  |
 index | 恒生中国(香港上市)100 | HSML100.HI |  |
-index | 恒生中国企业指数 | HSCEI.HI |  | 恒生国企
+index | 恒生中国企业指数 | HSCEI.HI |  | 恒生国企,恒生国企指数,H股指数
 index | 恒生可持续发展企业指数 | HSSUS.HI |  |
 index | 恒生指数 | HSI.HI |  | 港股,恒指
 index | 恒生港股通 | HSHKI.HI |  |
 index | 恒生港股通中国内地银行 | HSSCBI.HI |  |
 index | 恒生港股通中小型股 | HSHKMS.HI |  |
 index | 恒生港股通小型股 | HSHKS.HI |  |
-index | 恒生科技 | HSTECH.HI |  | 恒科,恒生科技指数
+index | 恒生科技 | HSTECH.HI |  | 恒科,恒生科技指数,恒科指数
 index | 恒生等权重 | HSEWI.HI |  |
 index | 恒生综指 | HSCI.HI |  |
 index | 恒生金融类 | HSF.HI |  |
@@ -392,7 +392,7 @@ index | 新股指数 | 801863.SI |  |
 index | 新能源指数 | 884035.WI |  |
 index | 旅游及景区II（申万） | 801993.SI |  | 旅游及景区（申万）
 index | 日常消费（万得） | 882005.WI |  |
-index | 日经225 | N225.GI |  | 日经
+index | 日经225 | N225.GI |  | 日经,日经225指数,Nikkei 225
 index | 普钢II（申万） | 801044.SI |  | 普钢（申万）
 index | 智能体指数 | 8841904.WI |  |
 index | 智选创新价值 | 950333.CSI |  |
@@ -401,18 +401,18 @@ index | 服装家纺II（申万） | 801132.SI |  | 服装家纺（申万）
 index | 机构调研指数 | 8841244.WI |  |
 index | 机械设备I（申万） | 801890.SI |  | 机械,机械设备（申万）
 index | 材料（万得） | 882002.WI |  |
-index | 标普500 | SPX.GI |  |
+index | 标普500 | SPX.GI |  | 标普500指数,S&P 500,S&P500
 index | 核心资产指数 | 8841318.WI |  |
 index | 橡胶II（申万） | 801037.SI |  | 橡胶（申万）
 index | 欧元兑瑞士法郎 | EURCHF |  |
 index | 欧元兑美元 | EURUSD |  |
 index | 欧洲斯托克银行欧元价格指数 | SX7E.Z |  |
-index | 比特币兑美元 | BTCUSD |  | 比特币
+index | 比特币 | BTCUSD |  | 比特币兑美元
 index | 水泥制造II（申万） | 801711.SI |  | 水泥（申万）
 index | 汽车I（申万） | 801880.SI |  | 汽车,汽车（申万）
 index | 汽车服务II（申万） | 801092.SI |  | 汽车服务（申万）
 index | 汽车零部件II（申万） | 801093.SI |  | 汽车零部件（申万）
-index | 沪深300 | SH000300 |  | 300
+index | 沪深300 | SH000300 |  | 300,沪深300指数,CSI 300
 index | 沪深300全收益指数 | H00300.CSI |  |
 index | 沪深300红利低波动全收益指数 | H20740.CSI |  |
 index | 油服工程II（申万） | 801962.SI |  | 油服工程（申万）
@@ -423,7 +423,7 @@ index | 深证100 | SZ399330 |  |
 index | 深证100指数(收益) | SZ399004 |  |
 index | 深证A指 | SZ399107 |  |
 index | 深证成份全收益指数 | SZ399002 |  |
-index | 深证成指 | SZ399001 |  |
+index | 深证成指 | SZ399001 |  | 深证成份指数,深成指
 index | 深证综指 | SZ399106 |  |
 index | 渔业II（申万） | 801015.SI |  | 渔业（申万）
 index | 游戏II（申万） | 801764.SI |  | 游戏Ⅱ（申万）
@@ -465,7 +465,7 @@ index | 碳中和指数 | 8841429.WI |  |
 index | 种植业II（申万） | 801016.SI |  | 种植业（申万）
 index | 科创100 | SH000698 |  |
 index | 科创200 | SH000699 |  |
-index | 科创50 | SH000688 |  |
+index | 科创50 | SH000688 |  | 科创50指数
 index | 科创创业50 | 931643.CSI |  |
 index | 科创成长 | SH000690 |  |
 index | 科创综指 | SH000680 |  |
@@ -474,8 +474,8 @@ index | 稀有金属II（申万） | 801054.SI |  | 小金属（申万）
 index | 稳定(风格.中信) | CI005921.WI |  | 稳定风格
 index | 红利指数 | SH000015 |  |
 index | 红利指数(长江) | 861401.CJ |  | 红利
-index | 纳斯达克100指数 | NDX.GI |  | 纳指100,纳斯达克100
-index | 纳斯达克指数 | IXIC.GI |  |
+index | 纳斯达克100指数 | NDX.GI |  | 纳指100,纳斯达克100,Nasdaq-100,纳指100指数
+index | 纳斯达克指数 | IXIC.GI |  | 纳斯达克综合指数,纳指综指,NASDAQ Composite
 index | 纺织制造II（申万） | 801131.SI |  | 纺织制造（申万）
 index | 纺织服装I（申万） | 801130.SI |  | 纺服,纺织服饰（申万）
 index | 绩优股指数 | 801853.SI |  |
@@ -493,7 +493,7 @@ index | 美元兑瑞士法郎 | USDCHF |  |
 index | 美元兑离岸人民币 | USDCNH |  |
 index | 美元兑阿根廷比索 | USDARS |  |
 index | 美元兑马来西亚林吉特 | USDMYR |  |
-index | 美元指数DXY | DXY.M |  | 美元指数
+index | 美元指数DXY | DXY.M |  | 美元指数,美指,US Dollar Index
 index | 美容护理I（申万） | 801980.SI |  | 美容护理,美容护理（申万）
 index | 股份制银行II（申万） | 801783.SI |  | 股份制银行Ⅱ（申万）
 index | 股权激励指数 | 8841248.WI |  |
@@ -544,7 +544,7 @@ index | 通用机械II（申万） | 801072.SI |  | 通用设备（申万）
 index | 通讯业务红利（长江） | 861412.CJ |  |
 index | 速冻食品（中信） | CI005516.WI |  |
 index | 造纸II（申万） | 801143.SI |  | 造纸（申万）
-index | 道琼斯工业指数 | DJI.GI |  |
+index | 道琼斯工业指数 | DJI.GI |  | 道指,道琼斯工业平均指数
 index | 酒店餐饮II（申万） | 801219.SI |  | 酒店餐饮（申万）
 index | 金属非金属新材料II（申万） | 801051.SI |  | 金属新材料（申万）
 index | 金融(风格.中信) | CI005917.WI |  | 金融风格

@@ -5,10 +5,9 @@
 # ============================================================
 
 future | AD.CME | AD.CME |  |
-future | BPH25E.CME | BP.CME |  | CME英镑,英镑期货,CME英镑兑美元,英镑兑美元期货
-future | CBOT2年期美国国债 | TU.CBT |  | 2年期美国国债
-future | CBOT30年期美国国债 | US.CBT |  | 30年期美国国债
-future | CBOT5年期美国国债 | FV.CBT |  | 5年期美国国债
+future | CBOT2年期美国国债 | TU.CBT |  | 2年期美国国债,2年美债期货
+future | CBOT30年期美国国债 | US.CBT |  | 30年期美国国债,30年美债期货
+future | CBOT5年期美国国债 | FV.CBT |  | 5年期美国国债,5年美债期货
 future | CBOT小麦 | W.CBT |  | 小麦
 future | CBOT燕麦 | O.CBT |  | 燕麦
 future | CBOT稻谷 | RR.CBT |  | 稻谷
@@ -16,24 +15,25 @@ future | CBOT豆粕 | SM.CBT |  | 美豆粕
 future | CBOT超国债 | UL.CBT |  |
 future | CBOT迷你小麦 | YW.CBT |  | 迷你小麦
 future | CBOT迷你玉米 | YC.CBT |  | 迷你玉米
-future | CBT-10年美国国债 | TY.CBT |  | 10年美国国债,美债期货
+future | CBT-10年美国国债 | TY.CBT |  | 10年美国国债,美债期货,10年美债期货,CBOT十年美债期货
 future | CBT-大豆 | S.CBT |  | 大豆,美豆
 future | CBT-玉米 | C.CBT |  | 玉米,美玉米
 future | CME日元兑美元 | J1.CME |  |
 future | CME活牛 | LC.CME |  | 活牛
 future | CME瘦肉猪 | LH.CME |  | 瘦肉猪
+future | CME英镑兑美元 | BP.CME |  |
 future | CME饲牛 | FC.CME |  | 饲牛
-future | CMX-白银 | SI.CMX |  | 白银,comex银,comex白银,COMEX银,COMEX白银,CMX银
-future | CMX-铜 | HG.CMX |  | 铜,COMEX铜,comex铜,CMX铜
-future | CMX-黄金 | GC.CMX |  | 黄金,comex黄金,comex金,COMEX黄金,COMEX金
+future | CMX-白银 | SI.CMX |  | 白银,comex银,comex白银,COMEX银,COMEX白银,CMX银,纽约银,COMEX白银期货
+future | CMX-铜 | HG.CMX |  | 铜,COMEX铜,comex铜,CMX铜,纽约铜,COMEX铜期货
+future | CMX-黄金 | GC.CMX |  | 黄金,comex黄金,comex金,COMEX黄金,COMEX金,纽约金,COMEX黄金期货
 future | COMEX迷你白银 | QI.CMX |  |
 future | ICE冷冻浓缩橙汁 | OJ.NYB |  | 冷冻浓缩橙汁
-future | ICE可可 | CC.NYB |  | 可可
-future | ICE咖啡 | KC.NYB |  | 咖啡
-future | IPE-布伦特原油 | B.IPE |  | 布伦特原油
+future | ICE可可 | CC.NYB |  | 可可,纽约可可期货,ICE可可期货
+future | ICE咖啡 | KC.NYB |  | 咖啡,纽约咖啡期货,ICE咖啡期货
+future | IPE-布伦特原油 | B.IPE |  | 布伦特原油,Brent,Brent原油,布油,布伦特原油期货
 future | IPE-柴油 | G.IPE |  | 柴油
 future | LME-铅 | PB.LME |  | 铅
-future | LME-铜 | CA.LME |  | 铜,LME铜,伦敦铜
+future | LME-铜 | CA.LME |  | 铜,LME铜,伦敦铜,伦铜,伦敦铜期货
 future | LME-铝 | AH.LME |  | 铝
 future | LME-锌 | ZS.LME |  | 锌
 future | LME锡 | SN.LME |  | 锡
@@ -41,9 +41,9 @@ future | LME镍 | NI.LME |  | 镍
 future | NYB-11号糖 | SB.NYB |  | 11号糖
 future | NYB-棉花 | CT.NYB |  | 棉花,2号棉,美棉
 future | NYM-取暖油 | HO.NYM |  | 取暖油
-future | NYM-天然气 | NG.NYM |  | 天然气
+future | NYM-天然气 | NG.NYM |  | 天然气,美天然气,亨利港天然气
 future | NYM-汽油 | RB.NYM |  | 汽油
-future | NYM-轻质原油 | CL.NYM |  | 轻质原油,WTI原油
+future | NYM-轻质原油 | CL.NYM |  | 轻质原油,WTI原油,NYMEX WTI,NYMEX WTI原油,NYMEX WTI原油期货
 future | NYMEX迷你轻质原油 | QM.NYM |  | 迷你轻质原油
 future | NYMEX钯 | PA.NYM |  |
 future | NYMEX铂 | PL.NYM |  | 铂
@@ -61,13 +61,13 @@ future | 中证1000主连 | IM.CFE |  |
 future | 中证1000次主连 | IM_S.CFE |  |
 future | 中证500主连 | IC.CFE |  |
 future | 中证500次主连 | IC_S.CFE |  |
-future | 微型标普500 | MES.CME |  |
-future | 微型罗素 | M2K.CME |  |
+future | 微型标普500 | MES.CME |  | 微型标普期货,Micro E-mini S&P 500
+future | 微型罗素 | M2K.CME |  | 微型罗素2000期货
 future | 微型道琼斯工业平均指数 | MYM.CBT |  |
-future | 微型黄金 | MGC.CMX |  |
-future | 标普500期货小型 | ES.CME |  | 小型标普指数
+future | 微型黄金 | MGC.CMX |  | 微型黄金期货,COMEX微型黄金
+future | 标普500期货小型 | ES.CME |  | 小型标普指数,小标普期货,E-mini S&P 500
 future | 欧元兑美元 | EC.CME |  |
-future | 欧元区STOXX50期货 | FESX.EUX |  |
+future | 欧元区STOXX50期货 | FESX.EUX |  | 欧洲斯托克50期货,EURO STOXX 50期货
 future | 沪20号胶主连 | NR.INE |  | 20号胶
 future | 沪20号胶次主连 | NR_S.INE |  | 20号胶
 future | 沪丁二烯橡胶主连 | BR.SHF |  | 丁二烯橡胶
@@ -126,8 +126,8 @@ future | 粤工业硅主力合约 | SI.GFE |  | 硅
 future | 粤碳酸锂主力合约 | LC.GFE |  | 碳酸锂
 future | 粤钯主力合约 | PD.GFE |  |
 future | 粤铂主力合约 | PT.GFE |  |
-future | 纳斯达克100小型期货 | NQ.CME |  |
-future | 纳斯达克100微型迷你期货 | MNQ.CME |  |
+future | 纳斯达克100小型期货 | NQ.CME |  | 小纳指期货,E-mini Nasdaq-100
+future | 纳斯达克100微型迷你期货 | MNQ.CME |  | 微型纳指期货,Micro E-mini Nasdaq-100
 future | 连PVC主连 | V.DCE |  | PVC
 future | 连PVC次主连 | V_S.DCE |  | PVC
 future | 连乙二醇主连 | EG.DCE |  | 乙二醇
@@ -175,7 +175,7 @@ future | 连铁矿石主连 | I.DCE |  | 铁矿石
 future | 连铁矿石次主连 | I_S.DCE |  | 铁矿石
 future | 连鸡蛋主连 | JD.DCE |  | 鸡蛋
 future | 连鸡蛋次主连 | JD_S.DCE |  | 鸡蛋
-future | 迷你罗素 | RTY.CME |  |
+future | 迷你罗素 | RTY.CME |  | 迷你罗素2000期货
 future | 郑PTA主连 | TA.CZC |  | PTA
 future | 郑PTA次主连 | TA_S.CZC |  | PTA
 future | 郑丙烯主连 | PL.CZC |  |
