@@ -30,7 +30,7 @@ SOFT_WARNING_CODES = frozenset({
     "TABLE_FONT_TOO_SMALL",               # dashboard_design_checks: 表格字号低于阈值
     "RANK_BY_FIELD_MISSING",              # dashboard_design_checks: 排名表 rank_by 列名映射偏差
     "RANK_VALUE_MISSING",                 # dashboard_design_checks: 排名表缺少可核验排序数值
-    "PAGE_BLOCK_ANCHOR_SOFT",             # page_blocks: blk_* 锚点/标题/用途细节不合格
+    "PAGE_BLOCK_ANCHOR_SOFT",             # page_blocks: blk_* 锚点/标题/用途细节不合格（发布与普通全页更新同口径放行；定点块编辑仍硬校验）
     "PAGE_STYLE_FALLBACK_BASELINE_PASSED",  # static_page: 授权保底发布不带预设样式标记，放行并记录
     "BESPOKE_QUERYGRANT_ENDPOINT_HINT",   # compile_bespoke_page: queryGrant(CONFIG.xxx) 子对象实参缺 endpoint，疑似漏传
 })

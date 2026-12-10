@@ -24,6 +24,11 @@ def _build_contract_reply(plan,contract,live):
 def _verified_reply_inputs(task,turn,plan,state):
     """Read the current verified publication's sealed reply inputs, or None."""
     try:
+        # 本轮写入/公开验收失败时 last_good_version 是保住的旧版本；此时既不能
+        # 自动完成回复，也不能把“页面已验收，尚待回复校验”当作下一步——那会把
+        # 失败交付误报成已验收（PRESERVED_LAST_GOOD_PAGE 回退场景）。修复/重构
+        # 成功后 mark_verified 会把 execution_status 移出 failed，该入口自动恢复。
+        if state.get('execution_status') == 'failed': return None
         good=state.get('last_good_version') or {}
         contract_hash=str(state.get('reply_contract_hash') or '')
         flags=DS.flags(state)

@@ -25,6 +25,8 @@ python scripts/static_page.py prepare_maintenance @maintenance-params.json
 
 工具生成独立的task-scoped维护收据和`next_action.params_file`。原样执行返回的`publish_verified`：写入前重新检查候选哈希、权限、线上基线，继续执行数据证据、本地浏览器、公开浏览器和版本一致性验收。不能只设置`maintenance_mode`跳过校验；首次构建、未完成验收、未知写入、数据合同变化及并发版本变化均拒绝维护。此入口不修改原Compose计划/收据，不另建任务或页面。
 
+**与内容重构的分工**：本入口（含 `maintenance_mode:"runtime_loading"`）只做展示层微调，BOOT 源配置与取数内核逐字节锁定。候选返回 `MAINTENANCE_DATA_CONTRACT_CHANGED`、`MAINTENANCE_RUNTIME_UNSUPPORTED`、`MAINTENANCE_PRESENTATION_SCRIPT_INVALID` 等错误时，说明本轮要新增或变更研究脚本/数据合同——这不是“页面不能原位改”，而是内容重构超出了维护入口边界。此时保留同 `page_id` 与公开 URL，按计划候选直接走 `publish_verified` 全页原位覆盖（数据证据、本地/公开浏览器与版本门禁照常执行），不要转 `new_page` 新建替代页（计划任务会被 `PLANNED_PAGE_ALREADY_CREATED` 拦截，还会污染 turn 隔离状态）。
+
 已验收的 `bespoke-v1` 自建页也支持此入口：要求保留唯一数据内核、全部原有数据脚本及声明式图表绑定。新增导航等仅操作 DOM 的内联脚本可标记 `data-qb-presentation-script="true"`，该脚本随候选哈希封存，不得包含网络请求、动态导入或数据凭证/全局数据改写。普通新增脚本、原脚本修改、输出绑定变化仍拒绝；历史证据恢复继续核对原始注册及收据哈希，不重写旧证据。
 
 旧任务跨轮次或跨主机恢复时，可在 `prepare_maintenance` 参数中传 `recover_runtime_evidence:true`，以及 `receipt_path_map:{"原绝对路径":"恢复后的本地绝对路径"}`。映射只用于定位原始验证收据及其子批次，文件必须逐字节保留，不能重写收据内的路径或轮次。工具核验当前维护权限、线上已验收版本、未变的数据合同和内核，并检查原注册记录、凭证有效性、合同指纹、原收据及子批次 SHA256 后，生成当前轮次路由。发布前再次核验全部证据；普通构建仍拒绝跨轮次证据。缺失、篡改、撤销、过期或未知状态均不会放行。

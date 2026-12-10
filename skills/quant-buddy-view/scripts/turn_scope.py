@@ -74,6 +74,21 @@ def register_turn(task_id, turn_id, page_id=""):
     return effective
 
 
+def deregister_turn(task_id, turn_id):
+    """撤销一次 turn 隔离登记。
+
+    cmd_new_page 在校验前登记（兼容"先 templates 后 new_page"的顺序），但同页
+    follow-up 误走 new_page 时会被 PLANNED_PAGE_ALREADY_CREATED 拦下——页面没有
+    创建，登记却是副作用，会把本轮后续状态操作全部劫持到空的隔离目录（收尾
+    delivery_status 因此误报 PLAN_REQUIRED）。未真正创建独立页时必须撤销。
+    """
+    index = read_turn_index(task_id)
+    turns = index.get("turns", {})
+    if str(turn_id) in turns:
+        turns.pop(str(turn_id))
+        write_turn_index(task_id, index)
+
+
 def resolve_turn_task_id(task_id, turn_id):
     """Resolve the effective task_id for a given (task_id, turn_id) pair.
 

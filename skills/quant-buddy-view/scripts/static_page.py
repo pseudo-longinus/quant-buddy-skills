@@ -3268,9 +3268,10 @@ def _record_direct_upload_delivery(params, task, out, body, html):
         return {"code": 1, "error": "DIRECT_UPLOAD_DELIVERY_STATE_INVALID", "message": str(exc)}
 
 
-def _guard_block_reference(meta, reference):
+def _guard_block_reference(meta, reference, *, scope=None):
     import page_baseline
     import page_blocks
+    import soft_gates as SG
     url = _record_url(meta)
     if not url:
         raise EP.PlanError('BLOCK_BASE_REQUIRED', '无法核验当前活页区块；未写入')
@@ -3280,7 +3281,14 @@ def _guard_block_reference(meta, reference):
     try:
         catalog = page_blocks.inspect(source)
     except page_blocks.BlockError as exc:
-        raise EP.PlanError('PAGE_BLOCK_CONTRACT_INVALID', str(exc)) from exc
+        # 口径对齐发布侧软门禁与 fa10c49：存量页历史遗留的非规范 blk_ 锚点不得
+        # 锁死普通全页更新/重构；合法候选发布时按 compare(None, candidate) 重建
+        # 区块合约，页面恢复完全合规后定点编辑能力自动恢复。定点编辑依赖原页
+        # 区块目录定位目标，保持硬校验。
+        if scope is not None:
+            raise EP.PlanError('PAGE_BLOCK_CONTRACT_INVALID', str(exc)) from exc
+        SG.collect('PAGE_BLOCK_ANCHOR_SOFT', str(exc))
+        return None
     clarification = page_baseline.block_clarification(catalog, reference)
     if clarification:
         raise clarification
@@ -3289,7 +3297,17 @@ def _guard_block_reference(meta, reference):
 def _prepare_direct_block_update(body, *, scope=None):
     """Derive history from the candidate and the exact server version it will replace."""
     import page_blocks as PB
-    candidate = PB.inspect(body['html'])
+    import soft_gates as SG
+    try:
+        candidate = PB.inspect(body['html'])
+    except PB.BlockError as exc:
+        # 口径对齐发布侧软门禁：同一候选在 upload/publish_verified 会被
+        # PAGE_BLOCK_ANCHOR_SOFT 放行，普通全页更新不得因 blk_ 锚点细节不合格
+        # 死锁。定点编辑依赖候选区块目录定位目标，保持硬校验。
+        if scope is not None:
+            raise EP.PlanError('PAGE_BLOCK_CONTRACT_INVALID', str(exc)) from exc
+        SG.collect('PAGE_BLOCK_ANCHOR_SOFT', str(exc))
+        return None
     if candidate is None and scope is None:
         return None
     if scope is not None:
@@ -3309,10 +3327,17 @@ def _prepare_block_update(body, meta, candidate=None, *, scope=None):
     """Use the plan's observation (or the direct edit's) as the exact base."""
     import page_blocks as PB
     import page_style as PS
+    import soft_gates as SG
     try:
         candidate = PB.inspect(body['html']) if candidate is None else candidate
     except PB.BlockError as exc:
-        raise EP.PlanError('PAGE_BLOCK_CONTRACT_INVALID', str(exc)) from exc
+        # 口径对齐发布侧软门禁：候选 blk_ 锚点细节不合格时，普通全页更新放行
+        # （发布同一候选会被 PAGE_BLOCK_ANCHOR_SOFT 放行）；定点编辑仍需可解析
+        # 的候选区块目录。
+        if scope is not None:
+            raise EP.PlanError('PAGE_BLOCK_CONTRACT_INVALID', str(exc)) from exc
+        SG.collect('PAGE_BLOCK_ANCHOR_SOFT', str(exc))
+        candidate = None
     if candidate is None and scope is None:
         return None
     version = meta.get('current_version_id') or meta.get('version_id')
@@ -3336,7 +3361,16 @@ def _prepare_block_update(body, meta, candidate=None, *, scope=None):
             label = PS.LABELS[after_style]
             style_note = (f'升级{label}为深色终端（v2）' if before_preset == ('financial_terminal', 'v1')
                           and after_preset == ('financial_terminal', 'v2') else f'切换为{label}')
-        previous = PB.inspect(source)
+        try:
+            previous = PB.inspect(source)
+        except PB.BlockError as exc:
+            # 存量页历史遗留的非规范 blk_ 锚点不得锁死普通全页更新；合法候选会
+            # 在本次更新中按 compare(None, candidate) 重建区块合约，页面恢复
+            # 完全合规后定点编辑能力自动恢复。定点编辑依赖原目录，保持硬校验。
+            if scope is not None:
+                raise
+            SG.collect('PAGE_BLOCK_ANCHOR_SOFT', str(exc))
+            previous = None
         if scope:
             try:
                 if style_note:
@@ -3493,7 +3527,7 @@ def cmd_update(params):
             expected = page_baseline.expected(params)
             if expected and expected != version:
                 raise EP.PlanError('BLOCK_BASE_VERSION_CHANGED', '活页版本已变化，请重新下载后编辑，未写入')
-            _guard_block_reference(meta, block_reference)
+            _guard_block_reference(meta, block_reference, scope=block_scope)
             params = {**params, 'expected_current_version_id': version}
         except EP.PlanError as exc:
             return exc.as_dict()
@@ -3654,7 +3688,8 @@ def cmd_update(params):
         out = PT.write(publication_plan, body, endpoint, api_key, observe_publication,
                        content_kind=params.get("_planned_content_kind", "candidate"),
                        read_only=params.get('verify_existing_publication') is True,
-                       **({'before_new_write': lambda current: _guard_block_reference(current, block_reference)}
+                       **({'before_new_write': lambda current: _guard_block_reference(current, block_reference,
+                                                                                      scope=block_scope)}
                           if block_reference else {}),
                        **({'prepare_block_edit': lambda candidate_body, current: _prepare_block_update(
                            candidate_body, current, scope=block_scope)}
@@ -6935,6 +6970,12 @@ def cmd_new_page(params):
     payload['_bootstrap_creation'] = True
     out = cmd_upload(payload)
     if not (isinstance(out, dict) and out.get("code") == 0):
+        if isinstance(out, dict) and out.get("error") == "PLANNED_PAGE_ALREADY_CREATED" and _base_task_id and _turn_id:
+            # 计划已绑定目标页：本轮不允许新建独立页（同页 follow-up 误走 new_page
+            # 被拦）。撤销本轮的 turn 隔离登记（无论登记来自本次预登记还是此前的
+            # templates 分支），避免把本轮状态操作劫持进没有任何状态的隔离目录。
+            import turn_scope
+            turn_scope.deregister_turn(_base_task_id, _turn_id)
         return out
     routing_binding, plan, binding_error = _record_routing_decision(params, routing_decision, out.get("page_id"))
     if binding_error:
@@ -7563,9 +7604,34 @@ def _verified_trace_evidence(params, *, browser_precheck_passed):
     }
 
 
+_MAINTENANCE_CONTENT_CONTRACT_ERRORS = frozenset({
+    # prepare_maintenance 只做 Compose 展示层微调；这些错误说明候选新增/变更了
+    # 研究脚本或数据合同，属于内容重构，不是“页面不能原位改”。
+    'MAINTENANCE_DATA_CONTRACT_CHANGED',
+    'MAINTENANCE_RUNTIME_UNSUPPORTED',
+    'MAINTENANCE_RUNTIME_INVALID',
+    'MAINTENANCE_PRESENTATION_SCRIPT_INVALID',
+    'MAINTENANCE_LOADING_CONTRACT_CHANGED',
+})
+
+
 def cmd_prepare_maintenance(params):
     import maintenance_candidate
-    return maintenance_candidate.prepare(sys.modules[__name__], params)
+    result = maintenance_candidate.prepare(sys.modules[__name__], params)
+    if isinstance(result, dict) and result.get('code') != 0 \
+            and result.get('error') in _MAINTENANCE_CONTENT_CONTRACT_ERRORS:
+        # 明确指向同页 publish_verified 全页原位覆盖，防止 Agent 误判
+        # “原位维护拒绝新增研究脚本/数据”后转走 new_page 新建替代页。
+        hint = ('prepare_maintenance 仅限 Compose 展示层微调，不能新增或变更研究脚本/数据合同；'
+                '若需同页重构或新增研究数据/脚本，请直接走 publish_verified 全页原位覆盖'
+                '（保留同 page_id 与公开 URL，防覆盖与浏览器验收门禁照常执行），不要新建替代页。')
+        result['message'] = '；'.join(part for part in (str(result.get('message') or ''), hint) if part)
+        result['repair_hints'] = [*(result.get('repair_hints') or []), hint]
+        task = str(params.get('task_id') or '')
+        handoff = _planned_publish_next_action(task) if task else None
+        if handoff and handoff.get('command') == 'publish_verified':
+            result['next_action'] = handoff
+    return result
 
 
 def _observe_published_template(page_id):
@@ -12169,6 +12235,29 @@ def cmd_bind_runtime_route(params):
         return {'code': 1, 'error': 'ROUTE_EVIDENCE_INVALID', 'message': '注册或验证证据不可读取'}
 
 
+def _plan_holding_base_task(task, params):
+    """Turn-scope 误登记兜底：解析出的任务目录没有执行计划时，回看基础任务。
+
+    同页 follow-up 误走 new_page 会先注册 turn 隔离目录再被 PLANNED_PAGE_ALREADY_CREATED
+    拦截（页面未创建，登记是副作用；旧现场登记无法撤销），此后跨轮收尾的
+    delivery_status 会被解析进没有任何计划的隔离目录。若基础任务仍绑定同任务
+    计划（且目标页一致），按基础任务识别，而不是把收尾锁死在 PLAN_REQUIRED。
+    """
+    source = params if isinstance(params, dict) else {}
+    base = str(source.get('task_id') or '').strip()
+    if not base:
+        host = C.host_trace_context(params) or {}
+        base = str(host.get('task_id') or os.environ.get('QBV_TASK_ID', '')
+                   or C.current_trace_context().get('task_id') or '').strip()
+    if not base or base == task:
+        return None
+    try:
+        plan = EP.require(base, page_id=params.get("page_id"))
+    except EP.PlanError:
+        return None
+    return plan, DS.load(base, plan["target_page_id"])
+
+
 def cmd_delivery_status(params):
     task = _routing_task_id(params)
     try:
@@ -12181,8 +12270,14 @@ def cmd_delivery_status(params):
         try:
             _, state, plan = _load_direct_maintenance_delivery(task, params.get("page_id"))
         except EP.PlanError as direct_exc:
-            return direct_exc.as_dict()
-        direct_maintenance = True
+            fallback = _plan_holding_base_task(task, params)
+            if fallback is None:
+                return direct_exc.as_dict()
+            plan, state = fallback
+            task = plan['task_id']
+            direct_maintenance = False
+        else:
+            direct_maintenance = True
     try:
         # Additive top-level fields; delivery_state stays byte-identical to the
         # hashed file (legacy states are derived from the write journal).

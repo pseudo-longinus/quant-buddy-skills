@@ -4,7 +4,7 @@ slug: quant-buddy-view
 displayName: QuantBuddy 宽宝活页
 summary: 将量化分析与多媒体成果一键生成可分享的 QuantBuddy 活页与实时看板，支持实时数据绑定、自适应多端展示与持续原位更新。
 author: guanzhao
-version: 0.8.45
+version: 0.8.46
 description: |
   将量化分析或已有 JPG/PNG、HTML、PDF 发布为 Quant Buddy 可分享活页或实时看板，并支持创建、更新、复用、验收和公开链接交付。适用于个股画像、估值财务、指数异动、多因子筛选、商品日报、模板、分享壳及卡片等页面。
   国内期货期权页面支持部分商品、国内股指及部分 ETF 期权（明细见 guides/cn-index-options.md）；日频槽位行情经 QBS 验证后用公式包绑定，完整期权链 T 型报价/分钟与槽位分钟使用对应 Data Grant。
@@ -14,7 +14,7 @@ description: |
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 0.8.45
+  version: 0.8.46
   author: guanzhao
   category: quant-finance
   tags: [quant, dashboard, formula-package, static-page, publish, visualization]
@@ -246,6 +246,8 @@ python scripts/static_page.py interpret '{"url":"用户提供的页面 URL"}'
 **技术失败后继续生成**：历史 CSV 验证、来源凭证或注册出错时，执行 [同页恢复](workflows/planned-delivery-recovery.md#同页恢复而非停留在失败页)。优先修正原合同；已有完整验证结果但注册不可用时，使用 `recover_snapshot` 生成同页快照候选，再继续 `compose_page → publish_verified`。不把一次工具失败当作任务结束，不改用 `static_content_only`；用户明确要求实时的页面不能用静态结果冒充完整交付。
 
 已公开验收的计划页面，仅修改正文/布局并保留标准看板取数合同和内核时，可按 `interpret` 确认同页 owner/page_admin 权限后运行 `static_page.py prepare_maintenance @params.json`。它从线上当前版本核验基线，生成独立的维护候选收据及 `publish_verified` 参数；不改写原 Compose 收据。首次建页、未完成公开验收、数据合同变化、版本冲突及未知写入结果不适用。具体约束见 [浏览器批注维护](guides/browser-feedback-refinement.md)。
+
+**两种同页入口的分工**：`prepare_maintenance` 仅限 Compose 展示层微调（panels/share/CSS/DOM，BOOT 与取数内核逐字节锁定）；它返回 `MAINTENANCE_DATA_CONTRACT_CHANGED`、`MAINTENANCE_RUNTIME_UNSUPPORTED` 等错误时，说明候选新增或变更了研究脚本/数据合同——这不是“页面不能原位改”，而是内容重构超出了该入口边界。此时保留同 `page_id` 与公开 URL，按计划候选直接走 `publish_verified` 全页原位覆盖（数据证据、浏览器验收与版本门禁照常执行），不要转 `new_page` 新建替代页。
 
 自建与Compose的发布底线见[自建质量](guides/self-build-quality.md)；资产身份、研究定义、完整公式合同和最小取数范围见[研究与数据合同](guides/research-data-contract.md)。价格或榜单会变化的文字必须使用动态绑定或显式标注历史分析日，不把静态正文当成实时结论。
 
