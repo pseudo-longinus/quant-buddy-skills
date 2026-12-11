@@ -4,7 +4,7 @@ slug: quant-buddy-skill
 displayName: QuantBuddy 宽宝量化技能
 summary: 提供 A 股、港美股实时行情与估值数据、财务指标、K线与分钟序列、多维股票画像、期权行情、选股筛选与策略回测量化工具箱。
 author: guanzhao
-version: 4.25.84
+version: 4.25.85
 description: |
   查询A股、港股、美股股票及指数的最新收盘价、开盘价、涨跌幅、成交额、成交量、换手率、PE、PB、市值等实时行情与估值数据；支持查询 A 股股票所属行业，以及 A 股沪深场内 ETF 的基金份额、净申购、参考净值（IOPV）与折溢价率。
   显式日期的单值快照可同时返回按实际更新日对齐的日频行情与估值；字段日期不同时按字段自身日期展示，不将较晚刷新字段误判为无数据。
@@ -15,6 +15,7 @@ description: |
   查询上市公司最近报告期的营业收入、净利润、归母净利润、ROE、总资产、资产负债率等财务指标（A股及部分港/美股字段，以工具返回为准）。
   查询单只股票的预计算及千维动态指标画像，按估值、财务分析、资金流向、波动率、宏观胜率背景、资产走势等维度返回最新值与上一有效值。
   查询国内期货期权的代表性槽位行情，覆盖部分商品、国内股指及部分 ETF 期权（用于观察标准位置的价格、IV、持仓量和成交额，不等于完整期权链）；部分美股及国内商品期权另支持当前对应合约、空槽和滚动换约查询。
+  金融资讯快讯、午间新闻、政策/行业消息回查及部分海外深度分析使用 search_financial_news，支持按原始发布时间和来源筛选；来源目录用 list_financial_news_sources。检索样本不是全量资讯流。
   支持A股选股筛选、因子计算、策略回测、净值对比、行业聚合排名、上传自有因子CSV、渲染图表。
   仅输入可唯一识别的 A 股名称、简称或代码时，默认个股快页：先交付已验证的完整个股分析，再同轮调用 QBV 固定快速通道；具体字段查数或明确不要网页仍只回答。
   港股、美股优先支持行情价格查询；财务/报告期字段应先尝试 fast_query(report)，按工具实际返回决定。
@@ -23,7 +24,7 @@ description: |
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 4.25.84
+  version: 4.25.85
   author: guanzhao
   category: quant-finance
   tags: [quant, market-data, finance, A-stock, HK-stock, US-stock, backtest, factor]
@@ -107,6 +108,8 @@ runtimeRequirements:
 ## 平台工具参数速查（高频踩坑，先看这一段）
 
 **取价函数盘中刷新**：`收盘价/开盘价/最高价/最低价(资产,最后一日分钟刷新)` 保留日频序列，最近交易日使用盘中行情。`use_minute_data:true` 执行时服务端会为四类普通取价调用补上该参数（已带参数不重复追加），并映射全市场分钟刷新数据源。做活页公式包时，单资产盘中监控可用显式参数配 `use_minute_data:false`（或省略），涉及全市场盘中刷新可直接按 `use_minute_data:true` 验证并原样登记；A股及全市场映射结果与派生结果按 `cn.chart:intra` 刷新。严禁把已验证的 true 合同删字段改称日频重登记。详见 [盘中刷新模式](tools/run_multi_formula.md#盘中刷新模式)。
+
+**日频交易日移位**：取严格的上一交易日数据，用 `昨天("全市场每日收盘价", "A股交易日")`。按资产市场选日历：A 股用 `"A股交易日"`，中国境内期货用 `"中国期货交易日"`，港股用 `"港股交易日"`，美股用 `"美股交易日"`。不把省略日历的旧移位当作严格交易日计数。`前天`、`明天`、`后天` 同样接受日历；`前几天`、`延迟` 先传 N 再传日历。严格模式不自动前值填充。详见 [时间移位与交易日历](tools/search_functions.md#时间移位与交易日历)。
 
 **活页资源归属**：交接 QBV 前，数据授权和公式包须使用目标页面所有者的 API Key 注册。签名可公开取数不代表可跨用户复用；复制页面须为目标用户创建独立资源。遇到提交归属拒绝，按原有 `message` 更换注册身份、重建原口径资源并完整替换 ID 与 signature 后重提；不得只改页面用户名、只替换 ID 或删除分析内容。管理员也须先预览影响并取得明确确认后才转接，详见 [公式包与页面归属](tools/formula_package.md#页面归属与提交拒绝恢复)。沙箱实例本身暂不处理归属。
 
@@ -327,6 +330,7 @@ SKILL_ROOT/
 │
 ├── tools/                   ← API 工具完整参数文档（默认不读；workflow 标注「必读」或报错时再查）
 │   │                           ⚠️ 下表列出所有可用工具的**实际调用名**，调用时必须使用此名，不得变体
+│   ├── search_financial_news.md → `search_financial_news` / `list_financial_news_sources` 金融资讯检索及来源目录
 │   ├── fast_query.md            → 工具名 `fast_query`          快速合并查询（行情/估值/财务，≤1000资产，支持CSV）
 │   ├── query_macro.md           → 工具名 `queryMacro`          宏观及一维时序指标快捷查询（仅返回原始值，支持快照/区间序列）
 │   ├── fast_query_minute_range.md → 历史单资产跨日1分钟CSV全列（日期/自然日offset）
@@ -435,6 +439,7 @@ SKILL_ROOT/
 | 多资产/全市场分钟、每日时段或交易日滚动 | 多个资产、market、分钟范围、最近N个交易日或current_trade_day规则 | `tools/fast_query_minute_range_multi.md` → `fast_query_minute_range_multi`；用assets/asset/market三选一，不传tickers/fields/format |
 | 单资产日内分钟 / 分时序列 | 明确要求分钟、分时、1分钟、每分钟、日内 OHLCV、逐分钟开高低收/成交量；不含历史日期、区间或多资产 | 先按资产库规则确认唯一资产 → 直接调用 `fast_query_minute` → 成功即停 |
 | 最新/历史时点行情 / 估值 / 千维指标 / 基础信息（快照） | 最新价、今日收盘、最新涨跌幅、当前换手率、最新PE/PB/市值、所属行业、某日千维维度分/细分指标快照… | Fast Path 条件满足 → 只读 `fast-snapshot.md`（千维指标检索 `presets/dimensions.yaml`）；不满足/无法查询 → `global-rules.md` → `quick-snapshot.md` |
+| 金融资讯 / 政策或行业快讯 | 午间消息、某时间窗口内的财经新闻、市场催化线索、指定来源快讯 | `tools/search_financial_news.md` → `search_financial_news`；按发布时间检索，来源目录用 `list_financial_news_sources`。重要事实以官方原文为准；不把新闻相关度当成行情影响分。 |
 | 宏观指标 / 全球股指 / 商品现货一维时序 | CPI、PPI、GDP、PMI、社融、M2、LPR、国债收益率、美元指数、原油/现货、海外股指最新值或历史序列 | 先搜 `presets/index_info_catalog/macro_indicators.yaml` 确认精确名称 → 读 `tools/query_macro.md` → `queryMacro`（`snapshot` / `series`，仅返回原始值；需做剪刀差等二次公式计算时再转 `quant-standard.md`） |
 | 最近N日序列 / 历史区间走势 / 窗口统计 | 最近5日、最近20日、近N个交易日、指定起止日期的行情/估值/千维物化指标走势、窗口最高/最低/振幅… | Fast Path 条件满足 → 只读 `fast-window.md`（千维指标检索 `presets/dimensions.yaml`）；不满足/无法查询 → `global-rules-lite.md` → `quick-window.md` |
 | 最近报告期财务 | 营收、净利润、归母净利润、ROE、总资产、总负债、资产负债率… | Fast Path 条件满足 → 只读 `fast-report-period.md`；不满足/无法查询 → `global-rules.md` → `quick-report-period.md` |

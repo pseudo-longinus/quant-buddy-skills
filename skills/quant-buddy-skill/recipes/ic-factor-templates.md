@@ -7,6 +7,8 @@
 
 ## 基础数据（所有因子前置）
 
+以下是 A 股日频示例。其他市场用对应日历；交易日位移不补停牌或缺失数据。
+
 ```python
 B_Close = 收盘价(X)         # X = 目标资产名（来自 presets/assets_db 的 name）
 B_Ind   = 收盘价(Ind)       # Ind = 行业指数名
@@ -46,7 +48,7 @@ B_FundRank  = 数值水位("B_Fund", 250)
 ## D4 波动率 / 风险
 
 ```python
-B_PrevClose = 前几天("B_Close", 1)
+B_PrevClose = 昨天("B_Close", "A股交易日")
 B_High      = 最高价(X)
 B_Low       = 最低价(X)
 B_TR  = 比较取大("B_High"-"B_Low", 比较取大(绝对值("B_High"-"B_PrevClose"), 绝对值("B_Low"-"B_PrevClose")))
@@ -101,7 +103,7 @@ B_Profit_F   = 缺失填充("B_Profit_Raw" * 取出(X的代码))
 B_Ret20       = 涨跌幅("B_Close", 20)
 B_IndRet20    = 涨跌幅("B_Ind", 20)
 B_Alpha20     = "B_Ret20" - "B_IndRet20"
-B_Ret20_Next  = 前几天(涨跌幅("B_Close", 20), -20)   # 未来20日收益（IC计算目标）
+B_Ret20_Next  = 前几天("B_Close", -20, "A股交易日") / "B_Close" - 1  # 未来20个交易日收益，仅作 IC 标签
 
 B_PriceRank   = 数值水位("B_Close", 250)
 B_RS          = "B_Close" / "B_Ind"
@@ -114,11 +116,11 @@ B_RS_Rank     = 数值水位("B_RS", 250)
 
 ```python
 # 内联写法（推荐，无跨变量依赖）
-PE_IC = 相关系数(前几天(数值水位("B_PE", 250), 20), 涨跌幅(收盘价(X), 20), 250)
+PE_IC = 相关系数(前几天(数值水位("B_PE", 250), 20, "A股交易日"), 涨跌幅(收盘价(X), 20), 250)
 
 # 引用写法（同一 task_id 内）
 B_PE_Rank = 数值水位("B_PE", 250)
-PE_IC     = 相关系数(前几天("B_PE_Rank", 20), 涨跌幅("B_Close", 20), 250)
+PE_IC     = 相关系数(前几天("B_PE_Rank", 20, "A股交易日"), 涨跌幅("B_Close", 20), 250)
 ```
 
 > 不同 task_id 之间不能引用变量——newSession 后旧 session 的变量全部丢失

@@ -157,6 +157,8 @@ def _enrich_error_category(err, fallback_category="server_error"):
 # 工具名 → HTTP 方法 + 路径 映射表
 # ────────────────────────────────────────────────
 TOOL_ROUTES = {
+    "search_financial_news": ("POST", "/news/search"),
+    "list_financial_news_sources": ("GET", "/news/sources"),
     "query_kline":           ("POST", "/queryKLine"),
     "query_option_contracts": ("POST", "/queryOptionContracts"),
     "fast_query":            ("POST", "/fastQuery"),
@@ -192,6 +194,8 @@ TOOL_ROUTES = {
 # 部分工具需要覆盖默认超时（单位：秒）
 # 未在此表的工具统一使用 call_post/call_get 的默认值（900s）
 TOOL_TIMEOUTS = {
+    "search_financial_news": 25,  # Server vector lookup may retry internally.
+    "list_financial_news_sources": 15,
     "query_kline": 120,  # 单资产结构化日K线，含指标；基础2RU，含计算指标整次3RU
     "queryMacro": 120,   # 宏观及一维指标快捷查询
     "query_option_contracts": 120,  # 合约映射只读查询；服务端Celery等待30s

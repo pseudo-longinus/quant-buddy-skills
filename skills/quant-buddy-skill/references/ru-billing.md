@@ -18,6 +18,8 @@
 | `render_kline` | fixed | 1 | |
 | `re_render_chart` | fixed | 1 | |
 | `queryMacro` | fixed | 1 | 宏观及一维指标直读（纯 DB 查询） |
+| `search_financial_news` | fixed | 1 | 每次成功检索（含空结果）；被拒绝或搜索失败为 0 RU，内部补搜不额外计费 |
+| `list_financial_news_sources` | free | 0 | 查询支持的资讯来源 |
 | `read_data` | fixed | 2 | |
 | `search_similar_cases` | fixed | 5 | |
 | `assets_db` 本地资产库 | deferred | 1～6 × 意图数 | DB 精确匹配 1 RU，LLM 路径 6 RU |
@@ -27,7 +29,7 @@
 | `render_chart` | dynamic | **1 × 线数** | 如 3 条线 = 3 RU |
 
 > **deferred 模式**：先预扣 1 RU/意图，请求完成后按实际路径补扣差额。
-> **错误请求退款**：所有端点发生错误时（4xx/5xx），实际 RU 降为 1 RU。
+> **错误请求**：按工具自身合同结算。金融资讯搜索被拒绝或失败为 0 RU；不要用通用失败路径的 1 RU 上限覆盖明确的工具规则。
 
 ---
 
