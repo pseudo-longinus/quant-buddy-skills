@@ -1,16 +1,34 @@
-# query_option_contracts — 美股及国内商品期权槽位合约
+# query_option_contracts — 槽位合约映射与 COMEX 铜期权日报
 
-`POST /skill/queryOptionContracts`。只读 assignment 与必要同表前序，不重选、不前填，不附加行情检查。
+`POST /skill/queryOptionContracts`。映射模式只读 assignment 与必要的同表前序。
 国内功能需部署新增dataServer任务及配套skill_server；Skill更新不等于服务上线。
 
-**本工具只判断合约映射能力，不判断行情覆盖。** `国内期货期权-*` 的日频槽位行情包含沪深300、上证50、中证1000（IF.CFE、IH.CFE、IM.CFE）和南方中证500ETF、华夏科创50ETF、易方达创业板ETF（SH510500、SH588000、SZ159915）。价格/IV/持仓量/成交额查询走 [国内股指及ETF期权槽位行情](../workflows/cn-index-options.md)。当前接口未开放这些股指和ETF的具体合约映射；已有日频槽位行情也不能证明期权合约分钟行情或完整期权链可查。
+**映射模式按实际选约记录判断该模式的覆盖。** `国内期货期权-*` 的日频槽位行情包含沪深300、上证50、中证1000（IF.CFE、IH.CFE、IM.CFE）和南方中证500ETF、华夏科创50ETF、易方达创业板ETF（SH510500、SH588000、SZ159915）。价格/IV/持仓量/成交额查询走 [国内股指及ETF期权槽位行情](../workflows/cn-index-options.md)。当前接口未开放这些股指和ETF的具体合约映射；已有日频槽位行情也不能证明期权合约分钟行情或完整期权链可查。
 
-## 何时调用
+## COMEX 铜期权日报
+
+```sh
+python scripts/call.py query_option_contracts '{"asset":"COMEX 铜期权","query_type":"daily_report"}'
+python scripts/call.py query_option_contracts '{"asset":"HG.CMX","query_type":"daily_report","trade_date":"2026-12-08","revision":1}'
+```
+
+`asset` 接受铜期权名称或 HG.CMX。日期按交易所交易日，省略取最新发布日。指定日期可用非负整数 `revision` 复查某次日报修订。取回 `task_id` 用于定位调用，答案使用 `data.live_page_url` 提供该品种正式活页。
+
+- `release.slots` 有近月（E1）、远月（E2），每组的 `ATM_CALL`、`ATM_PUT`、`25P`、`25C` 分别是平值看涨、平值看跌、25 Delta 看跌、25 Delta 看涨。`price` 是美元/磅结算价，`volume` 和 `open_interest` 为手，零为真实零值。`release` 同时给出日报版本、发布时间和六项标准期限 IV。
+- `iv_30d_*`、`iv_60d_*` 分别为 30 天、60 天同一行的 `put25`、`atm`、`call25`。返回值为小数，展示为百分比时乘 100。缺值保留 `null`，可说明 `missing_reason` 或 `iv_missing_reasons`。
+- `decision` 独立保存下一开盘前能用的六项。说明 `cutoff_beijing`、实际 `reference_date` 及 `decision_status`。`upstream_replay` 为供应商时间回放，只有 `observed_on_time` 有本机截止前留存证据。`unavailable` 代表无完整一组并应列出缺项，无参考日且六项全空。`pending_cutoff` 仍待截止，`missing` 无留存；不拿盘后值补齐决策值。
+- `status: missing` 为没有请求日期或修订的日报，`not_ingested` 为无正式数据。非零 `code` 为请求失败，不解释为缺数。平台成功调用计 2 RU。
+
+`daily_report` 查询完整日报。映射模式的 `slots`、`lookback_days`、`mode` 和 `option_contracts` 数据授权沿用各自参数。
+
+## 美股及国内商品合约映射
+
+### 何时调用
 
 查询槽位当前对应合约、空槽或最近换约，解释拼接IV/价格/持仓量跳变时使用。
 仅查IV数值不强制附加本工具；不能把拼接价变化当作持有同一合约的收益。
 
-## 参数
+### 参数
 
 - `asset` 必填，单个名称、简称或代码，如 苹果、AAPL、螺纹钢、RB、RB.SHF，按既有多字段匹配，不强制后缀。
   国内本接口按商品品种查询，不接受具体月份期货合约；股指及ETF期权的具体合约映射暂未开放，已有槽位行情不受此结论影响。歧义时按候选代码修正。

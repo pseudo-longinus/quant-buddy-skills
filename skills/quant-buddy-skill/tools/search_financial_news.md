@@ -25,7 +25,7 @@ python scripts/call.py list_financial_news_sources '{}'
 | 参数 | 口径 |
 | --- | --- |
 | `query` | 必填，1–500 字。优先写明确主题、事件或要核实的事实。 |
-| `doc_type` | `news`（默认）、`report` 或 `all`。研报范围看实际来源与 `warnings`，不能当作中文券商研报全库。 |
+| `doc_type` | `news`（默认）、`report` 或 `all`。研报范围看实际来源与 `warnings`，不能当作中文券商研报全库；当前未开放研报源时返回空及提示。 |
 | `start_time` / `end_time` | 支持日期、日期时间或带时区 ISO 时间；无时区按北京时间。纯日期端点补到当天的起止。希望查特定盘中窗口时两端都传具体时分秒。 |
 | `lookback_days` | 1–365；仅在不传 `start_time` 时生效，默认 7 天。 |
 | `keywords` / `exclude_keywords` | 可选的正向 / 排除关键词数组，各最多 20 个。 |

@@ -4,7 +4,7 @@ slug: quant-buddy-skill
 displayName: QuantBuddy 宽宝量化技能
 summary: 提供 A 股、港美股实时行情与估值数据、财务指标、K线与分钟序列、多维股票画像、期权行情、选股筛选与策略回测量化工具箱。
 author: guanzhao
-version: 4.25.85
+version: 4.25.86
 description: |
   查询A股、港股、美股股票及指数的最新收盘价、开盘价、涨跌幅、成交额、成交量、换手率、PE、PB、市值等实时行情与估值数据；支持查询 A 股股票所属行业，以及 A 股沪深场内 ETF 的基金份额、净申购、参考净值（IOPV）与折溢价率。
   显式日期的单值快照可同时返回按实际更新日对齐的日频行情与估值；字段日期不同时按字段自身日期展示，不将较晚刷新字段误判为无数据。
@@ -15,7 +15,7 @@ description: |
   查询上市公司最近报告期的营业收入、净利润、归母净利润、ROE、总资产、资产负债率等财务指标（A股及部分港/美股字段，以工具返回为准）。
   查询单只股票的预计算及千维动态指标画像，按估值、财务分析、资金流向、波动率、宏观胜率背景、资产走势等维度返回最新值与上一有效值。
   查询国内期货期权的代表性槽位行情，覆盖部分商品、国内股指及部分 ETF 期权（用于观察标准位置的价格、IV、持仓量和成交额，不等于完整期权链）；部分美股及国内商品期权另支持当前对应合约、空槽和滚动换约查询。
-  金融资讯快讯、午间新闻、政策/行业消息回查及部分海外深度分析使用 search_financial_news，支持按原始发布时间和来源筛选；来源目录用 list_financial_news_sources。检索样本不是全量资讯流。
+  金融资讯快讯、午间新闻、政策/行业消息回查使用 search_financial_news，支持按原始发布时间和来源筛选；来源目录用 list_financial_news_sources。检索样本不是全量资讯流。
   支持A股选股筛选、因子计算、策略回测、净值对比、行业聚合排名、上传自有因子CSV、渲染图表。
   仅输入可唯一识别的 A 股名称、简称或代码时，默认个股快页：先交付已验证的完整个股分析，再同轮调用 QBV 固定快速通道；具体字段查数或明确不要网页仍只回答。
   港股、美股优先支持行情价格查询；财务/报告期字段应先尝试 fast_query(report)，按工具实际返回决定。
@@ -24,7 +24,7 @@ description: |
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 4.25.85
+  version: 4.25.86
   author: guanzhao
   category: quant-finance
   tags: [quant, market-data, finance, A-stock, HK-stock, US-stock, backtest, factor]
@@ -139,6 +139,10 @@ runtimeRequirements:
 ### 美股及国内商品期权对应合约查询
 
 用户问槽位对应合约、换约/换月，或要解释期权IV、价格、持仓量变化时，读取 [tools/query_option_contracts.md](tools/query_option_contracts.md)，使用 `query_option_contracts`。参数为 `asset + query_type`：snapshot查最新已生效映射，window用lookback_days查自然日窗口。美股按纽约日期，国内按北京时间及品种夜盘归属交易日；国内empty为空槽，不能补旧合约，E1/E2不等同于期货主力/次主力。支持QBV `option_contracts` 动态授权。保留实际trade_date，按行情实际日与选约生效日对齐，不把拼接价格当持有收益。skill_server将公开参数转换为各市场Celery五字段日期查询；国内依赖新增dataServer查询任务，未部署不得假装成功。
+
+## COMEX 铜期权日报与决策快照
+
+用户问 COMEX 铜期权、美铜期权或 HG.CMX 的 8＋6 日报、八槽、标准期限 IV、开盘前可用记录或正式监控页，先用 [query_option_contracts](tools/query_option_contracts.md#comex-铜期权日报) 的 `query_type:"daily_report"`。最新省略 `trade_date`；指定交易日用 ISO 日期。决策问题用 `decision` 的值、截止、实际参考日和状态。读 `live_page_url` 提供正式监控链接。WebAgent 的这些问题复用该正式监控页即可，避免为同一份日报再造一张活页。
 
 ## 连续期货研究与局部数据差异
 

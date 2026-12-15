@@ -5,6 +5,10 @@
 
 ---
 
+## [4.25.86] — 2026-12-15
+
+- `query_option_contracts` 增加 `daily_report` 并支持 COMEX 铜期权资产名及 `HG.CMX`，读取 8＋6 盘后日报、独立的下一开盘前决策快照及正式监控链接。
+
 ## [4.25.85] — 2026-12-11
 
 - 新增金融资讯搜索 `search_financial_news`（成功每次 1 RU）和免费来源目录 `list_financial_news_sources`，支持原始发布时间窗口、语义及来源筛选。
