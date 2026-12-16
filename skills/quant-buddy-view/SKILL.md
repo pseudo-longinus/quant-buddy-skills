@@ -4,7 +4,7 @@ slug: quant-buddy-view
 displayName: QuantBuddy 宽宝活页
 summary: 将量化分析与多媒体成果一键生成可分享的 QuantBuddy 活页与实时看板，支持实时数据绑定、自适应多端展示与持续原位更新。
 author: guanzhao
-version: 0.8.46
+version: 0.8.47
 description: |
   将量化分析或已有 JPG/PNG、HTML、PDF 发布为 Quant Buddy 可分享活页或实时看板，并支持创建、更新、复用、验收和公开链接交付。适用于个股画像、估值财务、指数异动、多因子筛选、商品日报、模板、分享壳及卡片等页面。
   国内期货期权页面支持部分商品、国内股指及部分 ETF 期权（明细见 guides/cn-index-options.md）；日频槽位行情经 QBS 验证后用公式包绑定，完整期权链 T 型报价/分钟与槽位分钟使用对应 Data Grant。
@@ -14,7 +14,7 @@ description: |
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 0.8.46
+  version: 0.8.47
   author: guanzhao
   category: quant-finance
   tags: [quant, dashboard, formula-package, static-page, publish, visualization]
@@ -510,6 +510,7 @@ npx skills update pseudo-longinus/quant-buddy-skills -y
 | 国内期货/股指/ETF完整期权链合约列表、T 型报价截面（含同日 `slots` 槽位标识） | 数据授权 `option_chain`（支持 `expiry_ranks` + `atm_strike_steps` 活页滚动） | `grant_id` |
 | 国内期货/股指/ETF期权链指定合约或动态局部链 1 分钟行情 / 日内微笑 | 数据授权 `option_chain_minute`（16 列自带到期日/行权价/C-P，自动 JSON/CSV） | `grant_id` |
 | 部分美股及国内商品期权槽位当前合约 / 空槽 / 滚动窗口换约表 | 数据授权 `option_contracts`（snapshot/window，动态日期，真实trade_date） | `grant_id` |
+| 已登记的海外期货期权日报及采集进度 | 数据授权 `option_contracts`（`daily_report`，正式监控用 `view: "monitor"`），见 [日报授权](tools/data_grant.md#海外期货期权日报授权) | `grant_id` |
 | 个股预计算画像卡（估值/财务质量等维度画像） | 数据授权 `stock_profile` | `grant_id` |
 | 已上线维度分的 TopN / 榜单 / 异动名单（动量反转、趋势结构…） | 数据授权 `composition_select` | `grant_id` |
 

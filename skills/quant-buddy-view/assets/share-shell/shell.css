@@ -14,6 +14,8 @@
   --qb-shell-accent-strong:#f89e1b;
   --qb-shell-green:#43e091;
 }
+/* 防止作者 display 样式覆盖原生 [hidden] */
+[hidden]{display:none!important}
 .qb-head{position:relative;z-index:10;width:100%;background:var(--qb-shell-header-bg);color:var(--qb-shell-ink);overflow:hidden}
 .qb-head>iframe{display:block;width:100%;height:53px;border:0;background:var(--qb-shell-header-bg)}
 .qb-live-page-header-fallback{display:none;min-height:53px;padding:9px 16px;align-items:center;justify-content:space-between;gap:12px;background:var(--qb-shell-header-bg)}

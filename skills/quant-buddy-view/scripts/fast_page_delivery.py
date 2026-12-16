@@ -11,6 +11,48 @@ from single_stock_reply import AGENT_SUMMARY_MARKER
 
 FILE = 'receipts/new-asset-delivery.json'
 
+# The summary instruction tells the model to put sources at the end of its
+# observation section, and chat models (notably PPIO flash) routinely append a
+# "参考来源/参考链接" citation list after the sealed disclaimer tail. The tail
+# itself must still appear verbatim; only a bounded citation appendix may
+# follow it. Anything longer or differently headed stays a mismatch.
+_SOURCE_TAIL_MAX_CHARS = 2000
+_SOURCE_TAIL_MAX_ENTRIES = 20
+_SOURCE_TAIL_LINE_MAX_CHARS = 500
+_SOURCE_TAIL_HEADING_RE = re.compile(
+    r'(?:数据来源与日期|参考来源与日期|参考来源|参考链接|参考资料|资料来源|'
+    r'数据来源|信息来源|引用来源|来源说明|来源与日期|延伸阅读|来源)')
+
+
+def _is_reference_source_appendix(text):
+    """True for a short citation list headed by a reference-source heading."""
+    if len(text) > _SOURCE_TAIL_MAX_CHARS:
+        return False
+    lines = [line.strip() for line in text.splitlines()]
+    pos = 0
+    while pos < len(lines) and (not lines[pos] or re.fullmatch(r'[-*_]{3,}', lines[pos])):
+        pos += 1
+    if pos >= len(lines):
+        return False
+    heading = re.sub(r'^#{1,6}\s*', '', lines[pos]).strip()
+    heading = re.sub(r'^(?:\*+|__+)|(?:\*+|__+)$', '', heading).strip().rstrip('：:').strip()
+    if not _SOURCE_TAIL_HEADING_RE.fullmatch(heading):
+        return False
+    entries = [line for line in lines[pos + 1:] if line]
+    if len(entries) > _SOURCE_TAIL_MAX_ENTRIES:
+        return False
+    return all(len(line) <= _SOURCE_TAIL_LINE_MAX_CHARS for line in entries)
+
+
+def _tail_contract_satisfied(reply, tail):
+    """Tail must appear verbatim exactly once; only a citation appendix may follow."""
+    if reply.rstrip().endswith(tail):
+        return True
+    if reply.count(tail) != 1:
+        return False
+    appendix = reply[reply.index(tail) + len(tail):].strip()
+    return not appendix or _is_reference_source_appendix(appendix)
+
 
 def _verify_observation(page_id, url, expected_title, observed):
     if expected_title is not None and PTC.normalize(observed.get('title')) != expected_title:
@@ -177,7 +219,7 @@ def export(task, turn, reply_text='', *, finalize_reply=False):
                         'error_code': 'FAST_PAGE_REPLY_MISMATCH', 'page_id': record['page_id'],
                         'progress_url': record['url']}
             tail = str(record.get('page_ready_tail_markdown') or '').strip()
-            if tail and not reply.rstrip().endswith(tail):
+            if tail and not _tail_contract_satisfied(reply, tail):
                 return {**unknown, 'status': 'failed', 'failure_stage': 'reply_validation',
                         'error_code': 'FAST_PAGE_REPLY_MISMATCH', 'page_id': record['page_id'],
                         'progress_url': record['url']}

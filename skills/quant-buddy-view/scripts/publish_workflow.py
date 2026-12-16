@@ -794,7 +794,25 @@ def _run_workflow_v2(params):
             try:
                 EP.require(task_id, runtime_roles=roles)
             except EP.PlanError as exc:
-                return exc.as_dict()
+                # Degraded recovery (bounded_delivery_recovery) empties the plan's
+                # runtime_roles — via Fix 1 with build_mode forced to compose_page,
+                # or via the handoff-snapshot path which returns before Fix 1 and
+                # keeps build_mode='inherit' — while the fork manifest keeps its
+                # original credential view for the fixed HTML markers, and
+                # compose_page re-points manifest.execution_plan_hash at the
+                # degraded plan. That re-entry collided (manifest roles vs
+                # expected=0). The plan is the authority only for a fully
+                # degraded plan (no roles left, fork-inherit or compose build
+                # mode); any other mismatch — e.g. a manifest bound to a plan
+                # whose roles really differ — must keep failing.
+                if (exc.code != "PLAN_ROLE_CONFLICT"
+                        or execution_plan.get("runtime_roles")
+                        or execution_plan.get("build_mode") not in ("inherit", "compose_page")):
+                    return exc.as_dict()
+                try:
+                    EP.require(task_id, runtime_roles=execution_plan.get("runtime_roles"))
+                except EP.PlanError:
+                    return exc.as_dict()
         stages["manifest"] = FRC.validate_manifest_html(manifest, html)
         resolved = FRC.resolve_review(manifest, review, html, intent_profile=manifest.get("intent_profile"))
         resolved_contract_sha256 = FRC.contract_fingerprint({

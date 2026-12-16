@@ -1321,8 +1321,37 @@ function pageMetricsExpression() {
     return { modules: roots.size, emptyValues };
   }
 
+  // [hidden] 失效检测：作者类样式（如 .board-error{display:flex}）优先级高于
+  // 浏览器默认的 [hidden]{display:none}，会让 hidden 属性失效（线上翻车案例：
+  // 报错条 hidden 却常驻显示）。命中条件：元素带 hidden 属性、跳过非渲染标签、
+  // 自身计算样式 display 非 none 且非 visibility:hidden，且真实占宽高或有可见
+  // 文本（getClientRects 为空说明祖先链隐藏，此时 innerText 会回退 textContent，
+  // 不得据此判可见）。修复方式：shell.css 全局兜底，或作者改用 class 控制显隐。
+  function hiddenAttrMetrics() {
+    const skipTags = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META', 'BASE', 'SLOT', 'INPUT', 'DATALIST']);
+    const items = [];
+    for (const el of document.querySelectorAll('[hidden]')) {
+      if (skipTags.has(el.tagName)) continue;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      const rect = el.getBoundingClientRect();
+      const rendered = el.getClientRects().length > 0;
+      const hasText = rendered && String(el.innerText || '').replace(/\s+/g, '').length > 0;
+      const occupies = rect.width > 1 && rect.height > 1;
+      if (!occupies && !hasText) continue;
+      items.push({
+        selector: elementLabel(el, ''),
+        display: style.display,
+        text: String(el.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 60),
+        rect: { width: Number(rect.width.toFixed(1)), height: Number(rect.height.toFixed(1)) },
+      });
+    }
+    return { scanned: true, items };
+  }
+
   const stockComparison = stockComparisonMetrics();
   return {
+    hiddenAttr: hiddenAttrMetrics(),
     scrollWidth: doc.scrollWidth,
     clientWidth: doc.clientWidth,
     scrollHeight: doc.scrollHeight,
@@ -1395,6 +1424,7 @@ function viewportResult(viewport, metrics, options = {}) {
     runtime: metrics.runtime,
     failureTextHits: metrics.failureTextHits || [],
     loadingTextHits: metrics.loadingTextHits || [],
+    hiddenAttr: metrics.hiddenAttr || { scanned: false, items: [] },
     liveValues: metrics.liveValues || { modules: 0, emptyValues: [] },
     visibleFonts: metrics.visibleFonts || { minimumPx: null, smallest: [] },
     shareModal: metrics.shareModal || null,
@@ -1915,6 +1945,9 @@ function summarize(staticResult, browserResult, options) {
       if (r.runtime && r.runtime.pending > 0) problems.push(`${r.viewport}: 数据运行态仍有 ${r.runtime.pending} 个 pending`);
       if (r.runtime && r.runtime.status === 'error') problems.push(`${r.viewport}: 数据运行时失败: ${r.runtime.error || '未知错误'}`);
       if (r.failureTextHits.length) problems.push(`${r.viewport}: 页面显示失败状态 ${r.failureTextHits.join(', ')}`);
+      for (const item of (r.hiddenAttr?.items || [])) {
+        problems.push(`${r.viewport}: HIDDEN_ATTR_OVERRIDDEN ${item.selector} display=${item.display}${item.text ? ` "${item.text}"` : ''}`);
+      }
       if (r.loadingTextHits.length && r.runtime && r.runtime.pending === 0) {
         problems.push(`${r.viewport}: 数据完成后仍显示加载态 ${r.loadingTextHits.join(', ')}`);
       }

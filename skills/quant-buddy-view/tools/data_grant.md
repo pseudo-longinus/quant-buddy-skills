@@ -300,6 +300,19 @@ QBS使用query_option_contracts验证，QBV通过qbs_bridge.py validate_grant_se
 - 400按error.parameter/error.usage改正；502批次/数据异常、503配置/日历/服务问题、504超时按既有失败流程处理，不立即重复提交。
 - 过期、撤销和签名轮换沿用既有规则。刷新失败保留上次有效内容并明确失败，不更改业务日期。
 
+## 海外期货期权日报授权
+
+`option_contracts` 的 `daily_report` 从正式发布记录读取八槽、六项 IV 和冻结的决策快照。已开通铜 `HG.CMX`，其他品种以生产数据及登记结果为准。
+
+```json
+{"kind":"option_contracts","payload":{"asset":"HG.CMX","query_type":"daily_report"}}
+```
+
+- 日报授权固定一个资产，读取最新已发布交易日。普通报告最多缓存 30 秒。指定历史交易日或日报修订号时，使用已认证的 `query_option_contracts`。
+- 正式监控活页登记时在 `payload` 另传 `"view":"monitor"`。返回 `ticker`、报价元数据和 `deflate_base64`。先 Base64 解码，再按 zlib/deflate 解压并读取 UTF-8 JSON。历史、采集进度及运行记录一起返回，最多缓存 120 秒。
+- 现有通用 `build_dashboard` 的 `option_contracts` 合约映射表仅适用于 `snapshot` 和 `window`。日报监控走专用 HTML，由页面所有者通过 `registerDataGrant` 真实试跑登记；浏览器调用 `queryDataGrant` 时只提交 `grant_id` 和 `signature`。
+- 新品种先验收正式采集和历史，再登记品种元数据、采集目录、日历起点、日志和独立页面。按实际报价单位展示；盘后日报修订和冻结快照分别对账。
+
 ## 外盘期货分钟与日频换月授权
 
 资产与起点按 [外盘覆盖表](../references/minute-data-coverage.md#外盘期货主力连续) 逐 ticker 检查；三个既有分钟 kind 沿用原验证和刷新流程。单日仍传 `asset` + `fields`，历史 Range 不传 `fields`/`format`；多资产示例：
