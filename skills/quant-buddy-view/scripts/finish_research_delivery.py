@@ -289,9 +289,20 @@ def finish(params):
     return {'code':0,'validated_markdown':checked['validated_markdown'],
             'delivery':export.export(task,turn,checked['validated_markdown'],finalize_reply=True)}
 
+def apply_delivery_policy(params):
+    """G4: the host delivery policy is the single live-intent source (additive,
+    R7: older hosts omit the field). An explicit positive request still wins
+    over the policy."""
+    policy=params.get('delivery_policy')
+    if isinstance(policy,dict) and isinstance(policy.get('require_live_data'),bool) \
+            and params.get('require_live_data') is not True:
+        params['require_live_data']=policy['require_live_data']
+    return params
+
+
 if __name__=='__main__':
     try:
-        params=json.loads(sys.stdin.read(64000))
+        params=apply_delivery_policy(json.loads(sys.stdin.read(64000)))
         C.configure_trace_context(params)
         result=finish(params)
     except (ValueError,OSError,KeyError,TypeError,EP.PlanError) as error:

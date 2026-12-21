@@ -88,6 +88,149 @@ def _friendly_role_title(role_id, fallback='已核验数据'):
     return text
 
 
+# --- 保底壳展示底线（0.8.47）：标题业务化、面板中文名、按 value_semantics 的
+# --- 确定性数值格式化；严禁硬编码通用标题与裸英文 role key 上页面。 ---
+
+ROLE_DISPLAY_NAMES = {
+    'pb_ranking': '市净率（PB）排名',
+    'pb': '市净率（PB）',
+    'pe_ranking': '市盈率（PE）排名',
+    'pe': '市盈率（PE）',
+    'dividend_ranking': '股息率排名',
+    'dividend_yield_ranking': '股息率排名',
+    'dy_ranking': '股息率排名',
+    'dy': '股息率',
+    'return_20d_ranking': '近20个交易日涨跌幅排名',
+    'return_ranking': '涨跌幅排名',
+    'price_ranking': '收盘价排名',
+    'market_cap_ranking': '总市值排名',
+    'turnover_ranking': '成交额排名',
+    'volume_ranking': '成交量排名',
+}
+_ENGLISH_BASE_NAMES = {'pb': '市净率（PB）', 'pe': '市盈率（PE）', 'dy': '股息率', 'roe': '净资产收益率（ROE）'}
+_COLUMN_LABELS = {'name': '名称', 'asset': '代码', 'stock': '股票', 'date': '数据日期', 'code': '代码'}
+_RATIO_MARKERS = ('涨跌幅', '涨幅', '涨跌', '增长', '收益率变动', 'return', 'change', 'growth', 'pct')
+_TITLE_VERB_PREFIX_RE = re.compile(r'^(?:帮我|请|帮忙|麻烦)?(?:做|制作|生成|创建|构建|画|出|整理)?(?:一张|一份|一个|期)?(?:研究)?')
+FALLBACK_RENDER_CODE = 'FALLBACK_RECOVERY_RENDERED'
+
+
+def _role_reference_map(handoff):
+    """role 名 -> data_reference（兼容顶层与 computation_capsule 两种 handoff 形态）。"""
+    out = {}
+    for source in ((handoff or {}).get('validated_outputs'),
+                   ((handoff or {}).get('computation_capsule') or {}).get('validated_outputs')):
+        for item in source or []:
+            if isinstance(item, dict) and item.get('role'):
+                out.setdefault(str(item['role']), item.get('data_reference') or {})
+    return out
+
+
+def _parse_value_semantics(reference):
+    semantics = str((reference or {}).get('value_semantics') or '')
+    order = 'asc' if '升序' in semantics else ('desc' if '降序' in semantics else None)
+    abs_display = ('存储为负值' in semantics and '绝对值' in semantics) or '展示取绝对值' in semantics
+    unit = None
+    m = re.search(r'单位([^\s，,；;（）()]+)', semantics)
+    if m:
+        unit = m.group(1)
+    return {'semantics': semantics, 'order': order, 'abs_display': abs_display, 'unit': unit}
+
+
+def _display_base_name(role_id, semantics_text):
+    """业务名词：登记表 → 语义声明首词 → None（调用方给序号名）。"""
+    role_key = str(role_id or '').strip()
+    if role_key in ROLE_DISPLAY_NAMES:
+        return ROLE_DISPLAY_NAMES[role_key]
+    text = str(semantics_text or '')
+    base = re.split(r'升序|降序|全量|（|，|,', text)[0].strip()
+    known = _ENGLISH_BASE_NAMES.get(base.lower())
+    if known:
+        base = known
+    if base and not _INTERNAL_ID_RE.fullmatch(base):
+        return base + ('排名' if role_key.endswith('_ranking') or '排名' in text else '')
+    return None
+
+
+def _snapshot_display_spec(role_id, reference, index):
+    """单个快照面板的展示规格：中文标题、友好列名、按语义声明的数值格式。
+
+    未登记且语义不可解读的 role 回退为「数据面板 N」序号名；任何情况下
+    裸 role key 都不出现在页面上。"""
+    info = _parse_value_semantics(reference)
+    name = _display_base_name(role_id, info['semantics']) or f'数据面板 {index + 1}'
+    unit = info['unit']
+    labels = dict(_COLUMN_LABELS)
+    formats = {}
+    if info['abs_display']:
+        labels['value'] = name + (('（' + unit + '）') if unit and unit != '小数' else '')
+        formats['value'] = {'style': 'abs', 'suffix': (' ' + unit) if unit and unit != '小数' else ''}
+    elif unit in ('%', '％'):
+        labels['value'] = name + '（%）'
+        formats['value'] = {'style': 'percent', 'scale': 1, 'decimals': 2}
+    elif unit == '小数' and any(m in (role_key_space := str(role_id or '') + ' ' + info['semantics']) for m in _RATIO_MARKERS):
+        labels['value'] = name
+        formats['value'] = {'style': 'percent', 'scale': 100, 'decimals': 2}
+    elif unit and unit != '小数':
+        labels['value'] = name + '（' + unit + '）'
+        formats['value'] = {'style': 'abs', 'suffix': ' ' + unit}
+    else:
+        labels['value'] = name
+    spec = {'title': name, 'output_labels': labels, 'rank_by': 'value'}
+    if info['order']:
+        spec['rank_order'] = info['order']
+    if formats:
+        spec['column_formats'] = formats
+    return spec
+
+
+def _apply_snapshot_display(panels, role_ids, handoff):
+    """把展示规格套到快照面板上（按 snapshot_roles 顺序一一对应）。"""
+    reference_map = _role_reference_map(handoff)
+    for index, (panel, role_id) in enumerate(zip(panels, role_ids)):
+        if not isinstance(panel, dict) or panel.get('type') in ('text', 'image'):
+            continue
+        spec = _snapshot_display_spec(role_id, reference_map.get(role_id), index)
+        panel['title'] = spec['title']
+        panel.setdefault('compose_module', '已验证研究结果')
+        panel.update({k: spec[k] for k in ('output_labels', 'rank_by') if k in spec})
+        for key in ('column_formats', 'rank_order'):
+            if key in spec:
+                panel[key] = spec[key]
+    return panels
+
+
+def _fallback_page_title(params, handoff=None):
+    """从业务问题推导保底页标题；推导不出再退登记名组合，绝不写死通用标题。"""
+    candidates = [(handoff or {}).get('user_query'), params.get('user_query'),
+                  C.current_trace_context().get('user_query')]
+    for source in candidates:
+        text = re.sub(r'\s+', ' ', str(source or '')).strip()
+        if not text:
+            continue
+        first = re.split(r'[。？！?!;；\n]', text)[0].strip()
+        first = _TITLE_VERB_PREFIX_RE.sub('', first).strip(' ：:，,')
+        head = first.split('：', 1)[0].strip()
+        if len(head) > 24:
+            head = re.split(r'[，,（(]', head)[0].strip()
+        if len(head) > 24:
+            head = head[:24].rstrip()
+        if len(head) >= 6:
+            return head
+    return None
+
+
+def _fallback_generic_title(role_ids, references):
+    names = []
+    for index, role_id in enumerate(role_ids or []):
+        spec = _snapshot_display_spec(role_id, (references or {}).get(role_id), index)
+        name = spec.get('title') or ''
+        if name and name not in names:
+            names.append(name)
+        if len(names) == 3:
+            break
+    return (' · '.join(names) + ' 数据快照') if names else None
+
+
 def _friendly_gap_text(item):
     if not isinstance(item, dict):
         text = str(item or '').strip()
@@ -554,17 +697,18 @@ def _handoff_snapshot_recovery(params,plan,changes,modules,panels):
     prior_authored=isinstance(changes.get('presentation'),dict) and changes.get('presentation_origin') in (None,'authored')
     text_panels=[copy.deepcopy(p) for p in panels if p.get('type') in ('text','image')]
     default_module=modules[0] if modules else '已验证研究结果'
+    role_ids=[str(r.get('role_id') or '') for r in snapshot_roles]
+    data_panels=[]
     for role in snapshot_roles:
-        title=_friendly_role_title(role.get('role_id'),'已核验数据')
-        panel_id=_handoff_panel_id(role.get('role_id') or title)
-        if prior_authored:
-            changes['presentation']=CP.ensure_mount(plan['task_id'],changes['presentation'],panel_id,title)
-        text_panels.append({
-            'type':'table','id':panel_id,'title':title,'compose_module':default_module,
+        panel_id=_handoff_panel_id(role.get('role_id') or 'data')
+        panel={'type':'table','id':panel_id,'title':'','compose_module':default_module,
             'snapshot_receipt_file':role['snapshot_receipt_file'],
             'snapshot_receipt_sha256':role['snapshot_receipt_sha256'],
-            'snapshot_outputs':role.get('required_outputs') or [],
-        })
+            'snapshot_outputs':role.get('required_outputs') or []}
+        data_panels.append(panel)
+    # 展示规格先落地（业务名/列名/语义格式化），挂载与标题一律用业务名。
+    _apply_snapshot_display(data_panels, role_ids, handoff)
+    text_panels.extend(data_panels)
     missing=bundle.get('missing_roles') or []
     if missing:
         missing_notes = []
@@ -579,8 +723,9 @@ def _handoff_snapshot_recovery(params,plan,changes,modules,panels):
         })
     # Presentation Mode requires every panel to own a mount, text panels included.
     _ensure_panel_ids(text_panels,'handoff')
-    if changes.get('title') in ('策略研究与核验方法','',None):
-        changes['title']='策略研究与核验结果'
+    derived_title=_fallback_page_title(params,handoff) or _fallback_generic_title(role_ids,_role_reference_map(handoff))
+    if changes.get('title') in ('策略研究与核验方法','策略研究与核验结果','',None) and derived_title:
+        changes['title']=derived_title
     if prior_authored:
         for panel in text_panels:
             changes['presentation']=CP.ensure_mount(plan['task_id'],changes['presentation'],panel['id'],str(panel.get('title') or panel['id']))
@@ -588,9 +733,14 @@ def _handoff_snapshot_recovery(params,plan,changes,modules,panels):
     else:
         changes['presentation']=_machine_presentation_for_panels(plan['task_id'],text_panels,changes['title'],
             '本页展示本轮已核验的数据快照；已覆盖维度可正常查阅，未覆盖维度不视为零命中。',
-            ['已核验数据组 '+str(sum(1 for p in text_panels if p.get('type') not in ('text','image'))),'数据状态 已核验快照'],
+            ['数据维度 '+str(sum(1 for p in data_panels))+' 组','数据状态 已核验快照'],
             'handoff-presentation.html')
         changes['presentation_origin']='machine'
+    import soft_gates as SG
+    SG.collect(FALLBACK_RENDER_CODE,'保底恢复页面已渲染；标题与面板名已业务化，数值按语义声明格式化',
+               title=str(changes.get('title') or ''),
+               panels=[str(p.get('title') or '') for p in data_panels],
+               phase='handoff_snapshot')
     changes.update(
         runtime_roles=[],snapshot_roles=snapshot_roles,panels=text_panels,
         unassigned_panels=[],live_data_mode='verified_snapshot',
@@ -744,6 +894,9 @@ def recover(params):
             if state.get('degraded_plan_hash') != after['plan_hash']:
                 state.update(degraded_plan_hash=after['plan_hash'], degraded_built=False)
                 _save_state(task, state)
+    if isinstance(out, dict):
+        import soft_gates as SG
+        SG.attach(out)
     return out
 
 
@@ -893,7 +1046,12 @@ def _recover(params):
                 if 'outputs' in panel: panel['snapshot_outputs'] = panel.pop('outputs')
         panels = [p for p in panels if p.get('type') in ('text','image') or p.get('snapshot_receipt_file')]
         if evidence_roles:
-            if changes.get('title') in ('策略研究与核验方法', ''): changes['title'] = '策略研究与核验结果'
+            evidence_handoff=None
+            try: evidence_handoff=_find_handoff(task, params)
+            except Exception: evidence_handoff=None
+            derived_title=_fallback_page_title(params, evidence_handoff if isinstance(evidence_handoff,dict) else None)
+            if changes.get('title') in ('策略研究与核验方法', '策略研究与核验结果', '') and derived_title:
+                changes['title'] = derived_title
             # Receipt-derived snapshots have no plan role to map onto; give each
             # unconsumed one its own table so compose_page binds it exactly once.
             module = modules[0] if modules else '已验证研究结果'
@@ -909,7 +1067,7 @@ def _recover(params):
         for role in frozen:
             receipt = str(Path(role['snapshot_receipt_file']).resolve())
             if receipt in consumed_files: continue
-            panels.append(_evidence_panel(task, role, _friendly_role_title(role.get('role_id'), '已核验数据'), default_module))
+            panels.append(_evidence_panel(task, role, _display_base_name(role.get('role_id'), '') or f'数据面板 {len(consumed_files) + 1}', default_module))
             consumed_files.add(receipt)
         changes.update(runtime_roles=[],snapshot_roles=frozen,panels=panels, live_data_mode='verified_snapshot')
         if evidence_roles or missing or plan.get('require_live_data') or plan.get('research_status') == 'partial':
@@ -1012,7 +1170,16 @@ def _recover(params):
             parts=re.split(r'(?<=[。\n；])',panel.get('text',''))
             panel['text']=''.join('当前仅展示已核验部分，完整股票池与全部条件仍待核验。\n' if research_claim_errors(part,'partial') else part for part in parts)
     _assign_recovery_modules(changes, panels)
-    if not changes.get('title'): changes['title'] = '策略研究与核验结果'
+    current_title = changes.get('title')
+    if (not current_title or current_title in ('策略研究与核验方法', '策略研究与核验结果')) \
+            and not params.get('methodology_only'):
+        # 保底数据页禁用硬编码通用标题；methodology 页保持既有方法页标题契约。
+        changes['title'] = _fallback_page_title(params, None) or '研究数据快照'
+    import soft_gates as SG
+    SG.collect(FALLBACK_RENDER_CODE, '保底恢复页面已渲染；标题与面板名已业务化，数值按语义声明格式化',
+               title=str(changes.get('title') or ''),
+               panels=[str(p.get('title') or '') for p in panels if p.get('type') not in ('text', 'image')][:8],
+               phase='evidence_snapshot' if frozen else 'degraded_plan')
     researched = (not frozen) and not params.get('methodology_only')
     # Fix 1: when recovery degrades fork/inherit to runtime_roles=[], force
     # build_mode='compose_page' so cmd_execution_plan produces a valid next_action.

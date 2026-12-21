@@ -37,6 +37,14 @@ def current_query(params):
 
 
 def live_required(params):
+    # G4: the host delivery policy is the single live-intent source when the
+    # current backend provided one (additive, R7: absent policy keeps the
+    # local inference below). An explicit positive parameter still wins —
+    # a positive current request cannot be weakened by any stale value.
+    policy = C.host_delivery_policy()
+    if params.get('require_live_data') is not True and isinstance(policy, dict) \
+            and isinstance(policy.get('require_live_data'), bool):
+        return policy['require_live_data']
     # A positive current request cannot be weakened by a stale false parameter.
     query=current_query(params)
     # Quoted examples and explicitly negated capabilities are not requests.
@@ -175,6 +183,11 @@ def is_degraded_live_fallback(params, plan=None, *, live_data_mode=None):
     if isinstance(plan, dict) and plan.get('require_live_data') is True and p.get('require_live_data') is not True:
         p['require_live_data'] = True
     if not live_required(p):
+        return False
+    # G4: the host policy may restrict degraded fallbacks (additive, R7). The
+    # policy can only narrow authorization; absence keeps the existing locks.
+    policy = C.host_delivery_policy()
+    if isinstance(policy, dict) and policy.get('allow_degraded_live_fallback') is False:
         return False
     mode = str(live_data_mode or p.get('live_data_mode') or (plan or {}).get('live_data_mode') or '').strip()
     if mode not in DEGRADED_LIVE_FALLBACK_MODES:

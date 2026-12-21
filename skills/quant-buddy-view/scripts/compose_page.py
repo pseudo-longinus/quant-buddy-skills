@@ -39,6 +39,57 @@ COMPOSE_LAYOUT_CSS = (
 
 _TABLE_SCROLL_WRAPPERS = {'qb-table-scroll', 'prose-table'}
 
+# G3 L1: safe line-break fallback CSS. Long tokens (codes, URLs, numbers) wrap
+# instead of overflowing 320px/390px viewports. R3 red line: this only enables
+# wrapping and column shrink — it never adds a horizontal scrollbar to core
+# content (tables keep the sanctioned .qb-table-scroll wrapper pattern).
+SAFE_WRAP_CSS = (
+    '.qb-dashboard,.qb-dashboard *{overflow-wrap:anywhere;word-break:normal}'
+    '.qb-dashboard td,.qb-dashboard th{overflow-wrap:anywhere;hyphens:auto}'
+    '.qb-dashboard .text-panel,.qb-dashboard [data-qb-prose],.qb-compose-panels,.qb-compose-module{min-width:0}'
+)
+
+DELIVERY_DISCLAIMER_TEXT = '本页由 AI 生成，仅供研究参考，不构成投资建议。'
+
+
+def _observation_dates(document):
+    match = re.search(r'data-qb-observation-dates=["\'](\[[^\]]*\])["\']', str(document or ''))
+    if not match:
+        return []
+    try:
+        values = json.loads(match.group(1))
+    except (ValueError, TypeError):
+        return []
+    return [str(item) for item in values if isinstance(item, (str, int)) and str(item).strip()][:3]
+
+
+def ensure_delivery_footnotes(document):
+    """G3 L1 metadata auto-fill: append the standard AI/disclaimer footnote and
+    the dataset's observation dates when the candidate lacks them. Returns
+    ``(document, filled_items)``; an unchanged document returns no items."""
+    import soft_gates as SG
+    source = str(document or '')
+    if not source.strip():
+        return source, []
+    filled = []
+    parts = []
+    if '不构成投资建议' not in source:
+        parts.append(f'<p class="qb-delivery-footnote">{DELIVERY_DISCLAIMER_TEXT}</p>')
+        filled.append('disclaimer')
+    dates = _observation_dates(source)
+    if dates and '观察日' not in source and '数据日期' not in source:
+        parts.append('<p class="qb-delivery-footnote">数据观察日：' + '、'.join(dates) + '（以页面数据源返回日期为准）。</p>')
+        filled.append('observation_dates')
+    if not parts:
+        return source, []
+    note = '<div class="qb-delivery-footnotes" data-qb-delivery-footnote="autofilled">' + ''.join(parts) + '</div>'
+    anchor = source.rfind('</main>')
+    insert_at = anchor if anchor >= 0 else source.rfind('</body>')
+    if insert_at < 0:
+        return source, []
+    SG.collect('DELIVERY_FOOTNOTE_AUTOFILLED', '已自动补齐交付脚注（免责声明/观察日标注）', items=','.join(filled))
+    return source[:insert_at] + note + source[insert_at:], filled
+
 
 def _wrap_bare_tables(fragment):
     """Wrap bare <table> elements in a horizontal-scroll container to prevent 320px/390px overflow."""
@@ -333,10 +384,13 @@ def build(params):
             document = document.replace('data-qb-page-design="research-v1"', 'data-qb-page-design="compose-bespoke-v1"', 1)
             if compose_quality.get('interactivityRequired'):
                 document = document.replace('<main class="qb-dashboard"', '<main class="qb-dashboard" data-qb-interactivity-required="true"', 1)
-        css = COMPOSE_LAYOUT_CSS
+        css = COMPOSE_LAYOUT_CSS + SAFE_WRAP_CSS
         if presentation_info is not None:
             css += '\n' + presentation_info['css']
         document = document.replace('</head>', '<style>' + css + '\n' + '\n'.join(styles) + '</style></head>', 1)
+        import soft_gates as SG
+        SG.collect('SAFE_WRAP_CSS_INJECTED', '已注入安全折行兜底 CSS（仅折行与列宽收缩，不加横向滚动条）')
+        document, footnotes_filled = ensure_delivery_footnotes(document)
         import page_baseline
         chosen_style = PS.selected_style(params)
         try:

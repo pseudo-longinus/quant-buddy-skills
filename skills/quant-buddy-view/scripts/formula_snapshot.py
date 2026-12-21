@@ -67,6 +67,23 @@ def materialize(task, proof_file, proof):
         response = read_qbs(task, params)
         entries = RDE.extract_read_data_items(response)
         matching = [e for e in entries if str(e.get('id') or e.get('data_id') or e.get('indexinfo_id') or '') == data_id]
+        # G3 L1: a truncated last_column_full read retries once with the
+        # max_rows bound doubled (2x + absolute cap). A still-truncated retry
+        # keeps the honest invalid-data gate below.
+        if len(matching) == 1 and not matching[0].get('error') and _truncated(matching[0]):
+            retry_mode_params, expand_detail = RDE.auto_expand_max_rows(read['read_mode'], read.get('mode_params'))
+            if retry_mode_params is not None:
+                retry_api = RDE.read_data_params(read['read_mode'], retry_mode_params, today=date.today())
+                retry_api.update(task_id=task, user_query=C.current_trace_context().get('user_query') or '物化已验证公式研究快照', ids=[data_id])
+                retry_entries = RDE.extract_read_data_items(read_qbs(task, retry_api))
+                retry_match = [e for e in retry_entries if str(e.get('id') or e.get('data_id') or e.get('indexinfo_id') or '') == data_id]
+                if (len(retry_match) == 1 and not retry_match[0].get('error')
+                        and BD._inspect_output_data(retry_match[0]) is None):
+                    matching = retry_match
+                    import soft_gates as SG
+                    SG.collect('MAX_ROWS_AUTOFIXED',
+                               f"last_column_full 读取截断，已按 2 倍封顶扩限重读（{expand_detail['original_max_rows']}→{expand_detail['expanded_max_rows']}）",
+                               output=output, **expand_detail)
         if len(matching) != 1 or matching[0].get('error') or BD._inspect_output_data(matching[0]) is not None:
             raise EP.PlanError('SNAPSHOT_READ_DATA_INVALID', '公式产出为空或ID不匹配', output=output)
         outputs[output] = {'data': matching[0]}

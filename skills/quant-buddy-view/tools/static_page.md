@@ -772,6 +772,8 @@ live tag 规则：未声明 `data-qb-live-mode` 的 div 默认就是未转换的
 > `publish_final` 的公开验收同样遵守这一定义：显式 `live_data_mode=static_content_only|verified_snapshot|static_after_live_probe|researched_static`（或已绑定为 methodology / partial_research 的受限交付）允许 `is_live=false`，不会把它误判为发布失败；只有声明实时取数的页面才要求 `is_live=true`。
 >
 > `researched_static` 是恢复链专属的联网研究静态档：仅 `recover_delivery` 产出的 `partial_research + partial` 降级计划可发布（恢复状态登记 `researched_static_plan_hash`，否则 `RESEARCHED_RECOVERY_ORIGIN_REQUIRED`）；必须 `market_data_required:false`、不传 `asset` 与任何实时收据；必须提交 `sources_manifest_file`（`researched_sources_v1`：`sources[]` 每条 `title/url(https)/publisher/published_at(YYYY-MM-DD)/supports`，位于任务输出目录），且 HTML 含 `data-qb-sources` 来源汇总区。发布校验通过后回执 `researched_sources_file/_sha256`，回复链接标签为「可分享研究静态页（公开来源）」。
+>
+> `static_content_only` 两条路，先分清页面性质：**涉及行情/估值/财务/计算指标或任何个股语义的页面禁止用此档逃避验证**（含 `asset` 或金融 `target_scope` 时直接硬拒，无出口）。明确**非行情的纯公开信息研究页**（如监管裁决、政策法规、事件梳理，页面无任何行情/估值/财务/计算指标）发布时必须显式传 `live_data_mode:"static_content_only"` + `market_data_required:false`（并保持不传 `asset` 与任何实时收据）。漏传 `market_data_required:false` 会返回 `STATIC_CONTENT_ONLY_FORBIDDEN`，此时按返回的 `next_action` 补参数**原样重发 `publish_verified`** 即可——这是参数补齐不是页面失败，**不要执行 `recover_delivery`**（那会用降级重建覆盖已手写好的 bespoke 页）。
 
 提交、更新及页面详情回执增加两个字段：`llm_billing` 表示含 AI 刷新计费，`billing_notice` 是收费说明。为 true 时，在交付链接旁用独立的 **AI 刷新计费提醒** 段完整展示说明，可按句换行；CLI、发布验收及回复合同均保留这两个字段，回复校验会检查是否漏告知。为 false 时无需提醒。
 

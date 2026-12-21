@@ -1,6 +1,9 @@
 // Serialized into the browser by both verification engines; keep self-contained.
 export function dashboardDesignMetrics(options = false) {
   const required = options === true || options?.required === true;
+  // G3 (gate governance): STRICT_QUALITY_GATE=1 keeps every demoted style rule
+  // as a hard offline gate; online runs record them as soft warnings only.
+  const strictGate = options === true || options?.strictQualityGate === true;
   const sheets = document.querySelectorAll('style[data-qb-page-style-sheet]');
   const sheet = sheets.length === 1 && sheets[0].parentNode === document.head ? sheets[0] : null;
   const preset = sheet && (options?.styleSheets || []).find(item =>
@@ -10,7 +13,14 @@ export function dashboardDesignMetrics(options = false) {
   // Soft warnings: convention/readability drift that must not fail acceptance.
   // Declared before the rank loops so rank checks can record here too.
   const soft = [];
-  if (preset && !document.querySelector('main h1')) problems.push('预设活页的主标题须位于 main 正文内，使预设样式实际生效');
+  // L2 demotion helper: the rule is recorded as a warning (with its soft_gates
+  // code embedded for the Python ledger); under the offline strict gate the
+  // same finding is also a problem so CI keeps the hard acceptance.
+  const demote = (code, message) => {
+    soft.push(`${message}：${code}`);
+    if (strictGate) problems.push(`${message}（离线严格模式）`);
+  };
+  if (preset && !document.querySelector('main h1')) demote('PRESET_H1_NOT_IN_MAIN', '预设活页的主标题须位于 main 正文内，使预设样式实际生效');
   const rankingGroups = [];
   const metadataKeys = new Set(['total_assets', 'valid_assets', 'returned_assets', 'is_truncated', 'warning']);
   for (const table of document.querySelectorAll('table')) {
@@ -29,8 +39,8 @@ export function dashboardDesignMetrics(options = false) {
   if (!root) return { required, pageStyle: preset?.style ?? null, problems: [...problems], warnings: [...(required ? ['缺少自建页设计根节点：DESIGN_ROOT_MISSING'] : [])] };
   if (/排名|强弱|榜单|top\s*\d+/i.test(root.querySelector('h1')?.textContent || '')) {
     const primaryTables = [...root.querySelectorAll('table')].filter(t=>!t.closest('details,.text-panel'));
-    if (primaryTables.length > 1 && !root.querySelector('.body.bar')) problems.push('排名页不能堆叠多张全量表；先呈现强弱柱图，再保留一张可展开的完整对照表');
-    if (primaryTables.length && !root.querySelector('table[data-qb-rank-order],.body.bar')) problems.push('排名页缺少明确排序的主榜单，不能按代码原序交付');
+    if (primaryTables.length > 1 && !root.querySelector('.body.bar')) demote('RANK_PAGE_STACKED_TABLES', '排名页不能堆叠多张全量表；先呈现强弱柱图，再保留一张可展开的完整对照表');
+    if (primaryTables.length && !root.querySelector('table[data-qb-rank-order],.body.bar')) demote('RANK_PAGE_PRIMARY_ORDER_MISSING', '排名页缺少明确排序的主榜单，不能按代码原序交付');
   }
   for (const el of root.querySelectorAll('[data-qb-rank-error]')) {
     // Soft gate: rank_by column-mapping drift must not fail browser acceptance;
@@ -53,7 +63,7 @@ export function dashboardDesignMetrics(options = false) {
   }
   for (const cell of root.querySelectorAll('table th')) {
     if (/^(asset|value|name|date|close|pct_chg|pe_ttm)$/.test(cell.textContent.trim()))
-      problems.push('表头暴露内部字段名；请使用业务列名（名称、代码、观察日、数值等）或output_labels');
+      demote('INTERNAL_FIELD_HEADER', '表头暴露内部字段名；请使用业务列名（名称、代码、观察日、数值等）或output_labels');
   }
   if (root.querySelector('[data-qb-binding-error]')) problems.push('动态正文绑定失败');
   // Market opening hours alone do not establish an upstream field's freshness.
@@ -147,32 +157,32 @@ export function dashboardDesignMetrics(options = false) {
       const rect = el.getBoundingClientRect();
       return rect.top + window.scrollY >= 0 && rect.top + Math.min(rect.height, 64) <= window.innerHeight;
     };
-    if (!conclusion) problems.push('因子观察台缺少主结论节点：声明 data-qb-conclusion 并放在首屏，不能把结论垫到页尾');
-    else if (!inFirstScreen(conclusion)) problems.push('主结论不在首屏：结论前置是因子观察台的结构合同，压缩导语或上移结论');
+    if (!conclusion) demote('FACTOR_CONCLUSION_MISSING', '因子观察台缺少主结论节点：声明 data-qb-conclusion 并放在首屏，不能把结论垫到页尾');
+    else if (!inFirstScreen(conclusion)) demote('FACTOR_CONCLUSION_NOT_FIRST_SCREEN', '主结论不在首屏：结论前置是因子观察台的结构合同，压缩导语或上移结论');
     else if (conclusion.textContent.trim().length < 30 || /…$|—$/.test(conclusion.textContent.trim()))
-      problems.push('主结论仍是占位文本：等待数据到达后由绑定生成完整判断，或显式标注取数失败');
+      demote('FACTOR_CONCLUSION_PLACEHOLDER', '主结论仍是占位文本：等待数据到达后由绑定生成完整判断，或显式标注取数失败');
     const factorCards = [...root.querySelectorAll('[data-qb-factor-card]')];
     if (factorCards.length && factorCards.length !== N)
       problems.push(`因子卡数量（${factorCards.length}）与页面宣称的 ${N} 因子不一致：先归并指标再成卡，不要用指标数冒充因子数`);
     const navLinks = [...root.querySelectorAll('[data-qb-factor-nav] a, .ev-nav a')].filter(inFirstScreen);
     const cardsFirstScreen = factorCards.filter(inFirstScreen);
     if (navLinks.length < N - 1 && cardsFirstScreen.length < Math.min(2, N - 1))
-      problems.push(`首屏看不出 ${N} 组因子：六因子导航（①..${N}）须整体进入首屏，移动端换行不要横向截断`);
+      demote('FACTOR_NAV_NOT_FIRST_SCREEN', `首屏看不出 ${N} 组因子：六因子导航（①..${N}）须整体进入首屏，移动端换行不要横向截断`);
     const dateRe = /20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}/;
     for (const el of root.querySelectorAll('[data-qb-metric]')) {
       if (!visible(el)) continue;
       const text = el.textContent || '';
       if (/\d/.test(text) && !dateRe.test(text) && !/取数失败|未返回|无产出/.test(text))
-        problems.push(`实时指标缺少自身数据日期：${label0(el)}；每个指标按数据返回日期展示，不从系统时间反推`);
+        demote('METRIC_DATE_MISSING', `实时指标缺少自身数据日期：${label0(el)}；每个指标按数据返回日期展示，不从系统时间反推`);
     }
     if (!root.querySelector('[data-qb-fresh-cell], [data-cadence], .local-review-cell'))
-      problems.push('缺少数据节奏分层声明：用 data-qb-fresh-cell 按 daily/weekly/snapshot 声明各数据层节奏，实时与研究快照不得混用');
+      demote('FACTOR_CADENCE_MISSING', '缺少数据节奏分层声明：用 data-qb-fresh-cell 按 daily/weekly/snapshot 声明各数据层节奏，实时与研究快照不得混用');
   }
   // full-width 图表纵堆上限（全页通用）：非折叠的主宽图超过 3 张必须分组、页签或折叠
   const fullCharts = [...root.querySelectorAll('[data-qb-chart][data-chart-span="full"], .card.span-full .body.line, .card.span-full .body.bar')]
     .filter(el => visible(el) && !el.closest('details'));
   if (fullCharts.length > 3)
-    problems.push(`非折叠 full-width 图表 ${fullCharts.length} 张纵向堆叠：超过 3 张必须双列分组、页签或折叠（研究长图可留 1 张主图全宽）`);
+    demote('FULL_WIDTH_CHART_STACK', `非折叠 full-width 图表 ${fullCharts.length} 张纵向堆叠：超过 3 张必须双列分组、页签或折叠（研究长图可留 1 张主图全宽）`);
   const methodology = root.dataset.qbDeliveryKind === 'methodology';
   const methodologySummary = methodology && [...root.querySelectorAll('.text-panel')].some(el => {
     const rect = el.getBoundingClientRect();
@@ -184,9 +194,9 @@ export function dashboardDesignMetrics(options = false) {
   const label = el => (el.textContent || '').trim().slice(0, 36);
   if (![...root.querySelectorAll('h1')].some(visible)) problems.push('缺少可见主标题');
   if (!root.querySelector('.card, [data-qb-prose], [data-qb-metric], table, canvas, svg')) problems.push('缺少正文或核心证据');
-  const checkSize = (selector, min, name) => {
+  const checkSize = (selector, min, name, code) => {
     for (const el of root.querySelectorAll(selector)) {
-      if (visible(el) && parseFloat(getComputedStyle(el).fontSize) < min - 0.1) problems.push(`${name}小于 ${min}px：${label(el)}`);
+      if (visible(el) && parseFloat(getComputedStyle(el).fontSize) < min - 0.1) demote(code, `${name}小于 ${min}px：${label(el)}`);
     }
   };
   // Soft gate: table body font size is a readability convention (TABLE_FONT_TOO_SMALL);
@@ -201,15 +211,15 @@ export function dashboardDesignMetrics(options = false) {
   const narrow = window.innerWidth <= 680;
   const titleMin = compact ? Math.min(24, Math.max(17, window.innerWidth * .02))
     : report ? Math.min(36, Math.max(26, window.innerWidth * .04)) : narrow ? 28 : 36;
-  checkSize('h1', titleMin, '主标题');
-  checkSize('.card:not(.card-number) .card-head :is(h2,h3), [data-qb-module-title]', compact ? 12 : 18, '模块标题');
-  checkSize('.text-panel, [data-qb-prose]', compact ? 12 : report ? 16 : 18, '正文');
+  checkSize('h1', titleMin, '主标题', 'TITLE_FONT_TOO_SMALL');
+  checkSize('.card:not(.card-number) .card-head :is(h2,h3), [data-qb-module-title]', compact ? 12 : 18, '模块标题', 'MODULE_TITLE_FONT_TOO_SMALL');
+  checkSize('.text-panel, [data-qb-prose]', compact ? 12 : report ? 16 : 18, '正文', 'BODY_FONT_TOO_SMALL');
   softSize('th, td', compact ? 12 : 14, '表格文字');
   for (const el of root.querySelectorAll('.text-panel, [data-qb-prose]')) {
     if (!visible(el)) continue;
     const style = getComputedStyle(el);
     if (el.scrollHeight > el.clientHeight + 3 && /(auto|scroll|hidden|clip)/.test(style.overflowY)) problems.push(`正文被裁切或嵌套滚动：${label(el)}`);
-    if (el.dataset.qbTextFormat !== 'plain' && /\*\*[^*\n]+\*\*|\|\s*:?-{3,}/.test(el.textContent)) problems.push(`正文残留 Markdown 格式符：${label(el)}`);
+    if (el.dataset.qbTextFormat !== 'plain' && /\*\*[^*\n]+\*\*|\|\s*:?-{3,}/.test(el.textContent)) demote('MARKDOWN_RESIDUE', `正文残留 Markdown 格式符：${label(el)}`);
   }
   for (const el of root.querySelectorAll('.card-head, .big, h1, [data-qb-module-title], [data-qb-metric]')) {
     if (visible(el) && el.scrollWidth > el.clientWidth + 3) problems.push(`标题或指标横向溢出：${label(el)}`);

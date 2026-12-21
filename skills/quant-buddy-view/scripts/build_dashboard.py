@@ -184,6 +184,22 @@ def _resolve_grant_panels(panels, task_id=None):
     return grants, None
 
 
+def _local_stamp(iso_text):
+    """Beijing-time presentation of an ISO timestamp; never raw UTC on the page.
+
+    Date-only or non-timestamp text passes through unchanged (it is a data
+    date, not a moment that needs shifting)."""
+    text = str(iso_text or "").strip()
+    if not re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", text):
+        return text
+    try:
+        moment = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        moment = moment + datetime.timedelta(hours=8)
+        return moment.strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return text
+
+
 def _resolve_snapshot_panels(panels, task_id):
     import verified_snapshot as VS
     outputs = {}
@@ -219,7 +235,7 @@ def _resolve_snapshot_panels(panels, task_id):
         panel["outputs"] = names
         panel["output_labels"] = {key: name for key, name in zip(names, requested)}
         panel["snapshot_captured_at"] = snapshot["captured_at"]
-        panel["description"] = str(panel.get("description") or "") + " 数据快照；快照生成时间 " + snapshot["captured_at"] + "，不会自动更新。"
+        panel["description"] = str(panel.get("description") or "") + " 数据快照；快照生成时间 " + _local_stamp(snapshot["captured_at"]) + "（北京时间），不会自动更新。"
         bindings[str(Path(panel["snapshot_receipt_file"]).resolve())] = snapshot["receipt_sha256"]
     return outputs, bindings, None
 
@@ -597,6 +613,8 @@ function renderTable(el, tab, panel, coverage) {
       if (c === 'call_put') return v === 'call' ? '看涨' : v === 'put' ? '看跌' : fmt(v);
       if (['changed','is_baseline'].includes(c) && typeof v === 'boolean') return v ? '是' : '否';
     }
+    if (f?.style === 'abs' && typeof v === 'number' && Number.isFinite(v))
+      return fmt(Math.abs(v)) + (f.suffix || '');
     if (f?.style === 'percent' && typeof v === 'number' && Number.isFinite(v))
       return (v*f.scale).toFixed(f.decimals ?? 2)+'%';
     return fmt(c === '指标' ? label(v) : v);
@@ -728,6 +746,12 @@ function proseMarkdown(text) {
 function renderText(el, panel) {
   if (el.dataset) el.dataset.qbProseAsof = panel.as_of_mode || (panel.date_binding ? 'dynamic' : 'fixed');
   const text = panel.text || panel.content || panel.description || '';
+  // Empty prose would leave a heading plus a bare empty mount in the delivered
+  // page (残缺区块); show an explicit pending note instead of blank space.
+  if (!String(text).trim()) {
+    el.innerHTML = '<div class="text-panel empty" data-qb-text-format="plain">本段内容本轮未取得核验结果，挂载点保留待补；不作为已交付结论。</div>';
+    return;
+  }
   el.innerHTML = '<div class="text-panel" data-qb-text-format="' + (panel.text_format === 'plain' ? 'plain' : 'markdown') + '">' + (panel.text_format === 'plain' ? esc(text).replace(/\n/g, '<br>') : proseMarkdown(text)) + '</div>';
   if (['asc','desc'].includes(panel.rank_order) && panel.rank_by) {
     const wanted=(panel.output_labels || {})[panel.rank_by] || panel.rank_by;
@@ -1684,7 +1708,15 @@ def _render_html(spec, *, title, subtitle, panels, endpoint, package_id, signatu
     """组装 HTML。骨架自包含（样式/内核内联），数据走运行时实时取数：页面内联 endpoint+凭证 + 取数 JS。
     grants：panel 里引用 grant_id 的数据授权列表 [{grant_id,signature}]，与公式包 panel 同页并存。"""
     panels = _evidence_first_panels(spec, panels)
-    panels, hero_conclusion_html = _apply_hero_conclusion(spec, panels, generated_at)
+    # Authored bespoke layouts own their first screen (own hero, own h1): the
+    # generated std-hero shell and hero-conclusion retargeting would duplicate
+    # or collide with them, so both are skipped and an honest delivery note is
+    # kept as a small footer-level label instead.
+    bespoke_presentation = isinstance(spec.get("presentation"), dict) and spec.get("presentation", {}).get("mode") == "bespoke"
+    if bespoke_presentation:
+        hero_conclusion_html = ""
+    else:
+        panels, hero_conclusion_html = _apply_hero_conclusion(spec, panels, generated_at)
     panels = _pair_chart_panels(spec, panels)
     share = _share_config(spec)
     page_mode = "live" if package_id or grants else "static"
@@ -1785,6 +1817,30 @@ def _render_html(spec, *, title, subtitle, panels, endpoint, package_id, signatu
         mode_note = "数据：部分实时、部分静态数据" if page_mode == "live" else "数据：已验证静态数据，不会自动更新"
         mode_label = "部分实时 / 静态" if page_mode == "live" else "已验证静态"
     mode_label_esc = html_escape(mode_label)
+    # Bespoke (authored presentation) pages keep their own hero and h1; the
+    # generated std-hero shell is dropped entirely so no incomplete duplicate
+    # hero (eyebrow/subtitle pills without a heading) can pollute the first
+    # screen. An honest partial-research note survives as a small footer label.
+    if bespoke_presentation:
+        hero_section = ""
+        bespoke_note = (f'<p class="qb-authored-note" style="margin:16px 0 0;color:#6b7280;font-size:12px;">'
+                        f'{html_escape(delivery_note)}</p>' if delivery_note else "")
+    else:
+        _expected_rows = next((int(p['expected_rows']) for p in panels
+                               if (p.get('type') or 'table') == 'table'
+                               and isinstance(p.get('expected_rows'), int) and p['expected_rows'] > 0), 20)
+        hero_section = f"""<section class="std-hero">
+    <div class="eyebrow">{page_type_esc}</div>
+    <h1 data-qb-page-title>{title_esc}</h1>
+    {f"<p class='subtitle'>{html_escape(delivery_note)}</p>" if delivery_note else ""}
+    {f"<p class='subtitle'>{subtitle_esc}</p>" if subtitle else ""}
+    {hero_conclusion_html}
+    <div class="meta-row">
+      <span class="meta-pill">{mode_note}</span>
+      {f"<span class='meta-pill meta-pill-strong' data-qb-expected-rows='{_expected_rows}'>读取中…</span>" if any((p.get('type') or 'table') == 'table' and p.get('expected_rows') for p in panels) else ""}
+    </div>
+  </section>"""
+        bespoke_note = ""
     poster_target_attr = " data-qb-poster-target" if any(
         isinstance(panel, dict) and (panel.get("type") or "").lower() == "image"
         for panel in panels
@@ -1804,18 +1860,9 @@ def _render_html(spec, *, title, subtitle, panels, endpoint, package_id, signatu
 {shared_header}
 <main class="qb-dashboard" data-qb-page-design="research-v1" data-qb-delivery-kind="{html_escape(str(spec.get('delivery_kind', 'result')))}" data-qb-research-status="{html_escape(str(spec.get('research_status', 'unknown')))}"{poster_target_attr}>
   {card_runtime_artifacts}
-  <section class="std-hero">
-    <div class="eyebrow">{page_type_esc}</div>
-    {"" if isinstance(spec.get("presentation"), dict) and spec.get("presentation", {}).get("mode") == "bespoke" else f"<h1 data-qb-page-title>{title_esc}</h1>"}
-    {f"<p class='subtitle'>{html_escape(delivery_note)}</p>" if delivery_note else ""}
-    {f"<p class='subtitle'>{subtitle_esc}</p>" if subtitle else ""}
-    {hero_conclusion_html}
-    <div class="meta-row">
-      <span class="meta-pill">{mode_note}</span>
-      {f"<span class='meta-pill meta-pill-strong' data-qb-expected-rows='{next((int(p['expected_rows']) for p in panels if (p.get('type') or 'table') == 'table' and isinstance(p.get('expected_rows'), int) and p['expected_rows'] > 0), 20)}'>读取中…</span>" if any((p.get('type') or 'table') == 'table' and p.get('expected_rows') for p in panels) else ""}
-    </div>
-  </section>
+  {hero_section}
   <div id="grid"></div>
+  {bespoke_note}
   {info_markup}
 </main>
 {shared_footer}

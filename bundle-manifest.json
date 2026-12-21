@@ -6,10 +6,10 @@
       "version": "4.25.86"
     },
     "quant-buddy-view": {
-      "version": "0.8.47",
+      "version": "0.8.48",
       "source_repository": "pseudo-longinus/quant-buddy-view",
-      "source_tag": "v0.8.47",
-      "source_commit": "1ac967ae8cb5d6b24591b4e910e3e8b94f37e49d"
+      "source_tag": "v0.8.48",
+      "source_commit": "a2996260ebca3e90cd221575b3df79c7022159fa"
     }
   }
 }

@@ -53,6 +53,19 @@ def _marked(name, value):
     return f"<!-- QB_SHELL_{name}_START -->\n{value.strip()}\n<!-- QB_SHELL_{name}_END -->"
 
 
+# G3 L1: safe line-break fallback for bespoke pages. Long tokens wrap instead
+# of overflowing 320px/390px viewports; R3 red line: wrapping and column
+# shrink only — never a forced horizontal scrollbar on core content. The
+# marker keeps the injection idempotent: _ensure_share_shell re-runs _compile
+# on already-compiled pages and must not duplicate the block.
+BESPOKE_SAFE_WRAP_MARK = "<!-- QB_SAFE_WRAP_CSS_V1 -->"
+BESPOKE_SAFE_WRAP_CSS = (
+    BESPOKE_SAFE_WRAP_MARK
+    + "<style>main,body{min-width:0}main *,body *{overflow-wrap:anywhere}"
+    + "td,th{overflow-wrap:anywhere;hyphens:auto}</style>"
+)
+
+
 def _logo_data_uri():
     path = os.path.join(ASSETS_DIR, "logo.svg")
     raw = _read(path).strip()
@@ -100,6 +113,13 @@ def _compile(html, params):
     )
     html = _replace(html, "<!-- QB_SHARED_SHELL_HEADER -->", _section(shell, "HEADER"))
     html = _replace(html, "<!-- QB_SHARED_SHELL_FOOTER -->", _section(shell, "FOOTER"))
+    if "</head>" in html and BESPOKE_SAFE_WRAP_MARK not in html:
+        html = html.replace("</head>", BESPOKE_SAFE_WRAP_CSS + "\n</head>", 1)
+        try:
+            import soft_gates as SG
+            SG.collect('SAFE_WRAP_CSS_INJECTED', '已注入安全折行兜底 CSS（仅折行与列宽收缩，不加横向滚动条）')
+        except Exception:
+            pass
 
     warehouse = _section(shell, "RESEARCH_WAREHOUSE")
     if "<!-- QB_SHARED_SHELL_RESEARCH_WAREHOUSE -->" in html:

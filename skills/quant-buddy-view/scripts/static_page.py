@@ -4421,8 +4421,38 @@ def _validate_publish_data_evidence(params, *, source_credential_count=0, allow_
                 "来源页面包含 package/grant 实时凭证，不得声明为 static_content_only",
                 source_credential_count=source_credential_count,
             )
-        if not unmatched_exempt and (params.get("market_data_required") is not False or str(params.get("asset") or "").strip()):
-            return _evidence_error("STATIC_CONTENT_ONLY_FORBIDDEN", "资产分析、行情、估值、财务或计算指标页面不得使用 static_content_only")
+        asset_required = str(params.get("asset") or "").strip()
+        declared_non_market = params.get("market_data_required") is False
+        financial_scope = isinstance(plan, dict) and (plan.get("target_scope") or {}).get("kind") in (
+            "single_asset", "basket", "sector", "index", "market")
+        if not unmatched_exempt and (not declared_non_market or asset_required):
+            if asset_required or financial_scope:
+                # Real financial semantics keep the hard data-truth gate with no bypass.
+                return _evidence_error(
+                    "STATIC_CONTENT_ONLY_FORBIDDEN",
+                    "资产分析、行情、估值、财务或计算指标页面不得使用 static_content_only；"
+                    "先完成同任务 QBS 验证收据（或按授权走部分交付路径），不得改标静态逃避验证")
+            # Unspecified non-market public-research page (监管裁决/政策法规/事件梳理):
+            # the page itself is fine — only the missing explicit declaration is.
+            # Point back at publish_verified with market_data_required:false; never
+            # route this case into recover_delivery (which would bury the hand-written
+            # page under a degraded researched_static rebuild).
+            return _evidence_error(
+                "STATIC_CONTENT_ONLY_FORBIDDEN",
+                "发布 static_content_only 必须显式声明页面不含行情/估值/财务/计算指标："
+                "确认本页为纯公开信息研究页（如监管裁决、政策法规、事件梳理，无任何行情/估值/财务/计算指标）后，"
+                "在 publish_verified 参数中显式传 market_data_required:false 并保持不传 asset 重发；"
+                "页面涉及任何金融行情/估值/财务/个股数据时不得用该参数逃避验证",
+                recoverable=True, terminal=False,
+                next_action={"command": "publish_verified",
+                             "params": {**{k: v for k, v in params.items()
+                                           if k in ("task_id", "page_id", "plan_hash", "html_file", "title", "description", "turn_id")
+                                           and v not in (None, "")},
+                                        "live_data_mode": "static_content_only",
+                                        "market_data_required": False},
+                             "instruction": "先逐项核对页面确实不含任何行情/估值/财务/计算指标（含隐藏 data-kernel 数值与图表数据）；"
+                                            "确认后按 next_action 参数补 market_data_required:false 原样重发 publish_verified；"
+                                            "这是参数补齐，不是页面失败，不执行 recover_delivery、不覆盖已手写页面。"})
         if params.get("route_receipt_file") or _receipt_files(params.get("validation_receipt_files")) or _receipt_files(params.get("grant_validation_receipt_files")) or _receipt_files(params.get("handoff_validation_receipt_files")):
             return _evidence_error("STATIC_CONTENT_ONLY_EVIDENCE_CONFLICT", "纯静态模式不得混入实时路由或实时验证收据")
         return None
@@ -12412,6 +12442,122 @@ def cmd_repair_reply_contract(params):
     return repair_reply_contract.repair(params)
 
 
+_RECEIPT_ASSEMBLY_MAX_BYTES = 256 * 1024
+
+
+def _receipt_matches_run(path, task_id, turn_id=None):
+    """A receipt joins the automatic assembly only when it belongs to this run."""
+    try:
+        p = Path(path)
+        if not p.is_file() or p.stat().st_size > _RECEIPT_ASSEMBLY_MAX_BYTES:
+            return False
+        rec = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    if not isinstance(rec, dict):
+        return False
+    if task_id and str(rec.get("task_id") or "") != str(task_id):
+        return False
+    # R3: receipts are isolated per (task_id, turn_id). Older receipts without
+    # a turn_id stay usable for this task only when the caller did not pin one.
+    if rec.get("turn_id") not in (None, ""):
+        if turn_id and str(rec.get("turn_id")) != str(turn_id):
+            return False
+    elif turn_id:
+        return False
+    return True
+
+
+def auto_assemble_receipts(params):
+    """G4: assemble validation receipt paths from the current execution plan
+    when the caller did not pass them, so publishers no longer hand-align the
+    receipt path groups against fingerprints.
+
+    Additive-only: explicit params always win; every assembled receipt is
+    verified to belong to this (task_id, turn_id) run; downstream fingerprint
+    validation is unchanged."""
+    from pathlib import Path as _Path
+    context = C.current_trace_context()
+    task = str(params.get("task_id") or "").strip() or str(context.get("task_id") or "").strip()
+    turn = str(params.get("turn_id") or "").strip() or str(context.get("turn_id") or "").strip()
+    if not task:
+        return params, []
+    plan = EP.load(task)
+    roles = (plan or {}).get("runtime_roles") if isinstance(plan, dict) else None
+    assembled = []
+
+    def _group(key, role_kind):
+        existing = params.get(key)
+        if existing:
+            return
+        paths = []
+        for role in roles or []:
+            if not isinstance(role, dict) or role.get("kind") != role_kind:
+                continue
+            path = role.get("validation_receipt_file")
+            if path and _receipt_matches_run(_Path(path), task, turn):
+                paths.append(str(path))
+        if paths:
+            params[key] = paths
+            assembled.append({"group": key, "count": len(paths)})
+
+    _group("validation_receipt_files", "package")
+    _group("grant_validation_receipt_files", "grant")
+    if assembled:
+        import soft_gates as SG
+        SG.collect("RECEIPTS_AUTO_ASSEMBLED", "已按当前计划与本轮收据自动装配核验收据路径", groups=assembled)
+    return params, assembled
+
+
+def cmd_publish(params):
+    """G4 unified publish facade: route by the current (task_id, turn_id) state
+    to the same implementations as the legacy subcommands.
+
+    Routing: file-source intent goes to file hosting; an existing routed page
+    updates in place (同页原位更新优先); otherwise a new page is uploaded.
+    Review fix 2: an active execution_plan routes to publish_verified so a
+    planned run never falls into update/upload and bounces off
+    PLANNED_PUBLISH_REQUIRED; the verified publisher keeps all of its internal
+    gates and the multi-credential workflow intact. First-time file hosting
+    keeps the file_prepare route. Legacy subcommands stay fully available and
+    unchanged; live-required multi-credential deliveries can still call
+    publish_verified explicitly.
+    """
+    from delivery_requirements import restore_boundary
+    boundary = restore_boundary(params)
+    if boundary:
+        return boundary
+    # Review fix 2 (boundary): a corrupt plan must surface as the structured
+    # PlanError dict, not as an uncaught exception from receipt auto-assembly.
+    try:
+        params, _assembled = auto_assemble_receipts(params)
+    except EP.PlanError as exc:
+        return exc.as_dict()
+    task = str(params.get("task_id") or "").strip() or str(C.current_trace_context().get("task_id") or "").strip()
+    if not task:
+        return {"code": 1, "error": "TASK_ID_REQUIRED", "message": "统一发布入口需要 task_id。"}
+    credential, _, error = _read_routing_credential(task)
+    if error:
+        return error
+    has_page = bool((credential or {}).get("page_id"))
+    file_intent = bool(params.get("file_publish_dir")) or bool(C.existing_file_intent(params))
+    # Review fix 2: an active execution_plan owns the publication workflow, so
+    # route to the verified publisher; its internal gates (planned publish
+    # checks, receipt fingerprint validation, multi-credential flow) stay fully
+    # intact. Only first-time file hosting keeps the file_prepare route.
+    try:
+        plan = EP.load(task)
+    except EP.PlanError as exc:
+        return exc.as_dict()
+    if plan and not (file_intent and not has_page):
+        return cmd_publish_verified(params)
+    if file_intent and not has_page:
+        return cmd_file_prepare(params)
+    if has_page:
+        return cmd_update(params)
+    return cmd_upload(params)
+
+
 _COMMANDS = {
     "repair_reply_contract": cmd_repair_reply_contract,
     'resource_transfer': cmd_resource_transfer,
@@ -12465,6 +12611,7 @@ _COMMANDS = {
     "fork_validate": cmd_fork_validate,
     "retrofit_card_runtime": cmd_retrofit_card_runtime,
     "verify_card_runtime": cmd_verify_card_runtime,
+    "publish": cmd_publish,
 }
 
 _TRACE_REQUIRED_COMMANDS = {
@@ -12474,6 +12621,7 @@ _TRACE_REQUIRED_COMMANDS = {
     "reconcile_delivery",
     "clone", "new_asset_page", "new_page", "update_progress", "publish_final", "publish_verified", "upload", "update", "direct_deliver", "direct_finalize", "fork_validate", "image_upload",
     "templates", "intent_profile", "research_templates", "fork_prepare", "fork_compose", "fork_review_update", "execution_plan", "compose_page", "materialize_snapshot", "recover_snapshot",
+    "publish",
 }
 
 

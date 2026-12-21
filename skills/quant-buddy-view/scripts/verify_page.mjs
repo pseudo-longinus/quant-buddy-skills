@@ -500,6 +500,9 @@ async function artifactHydrateChecks(template, style, runtimeScript, outputs, op
 
 async function cardRuntimeChecks(html, options = {}) {
   const problems = [];
+  // G3 (gate governance): card visual-contract style findings travel as
+  // warnings unless the profile requires the strict visual contract.
+  const warnings = [];
   const template = firstTaggedBlock(html, 'template', 'data-qb-card-template');
   const style = firstTaggedBlock(html, 'style', 'data-qb-card-style');
   const manifestText = firstTaggedBlock(html, 'script', 'data-qb-card-manifest');
@@ -603,7 +606,9 @@ async function cardRuntimeChecks(html, options = {}) {
         problems.push(`card manifest required_outputs 存在被后端截断的 last_column_full 输出: ${truncated.slice(0, 12).join(', ')}（请省略或调大 max_rows 并核查 allow_zero_values）`);
       }
     }
-    problems.push(...cardVisualContractProblems(template, manifest, { strict: options.requireVisualContract }));
+    const cardContractFindings = cardVisualContractProblems(template, manifest);
+    if (options.requireVisualContract === true || process.env.STRICT_QUALITY_GATE === '1') problems.push(...cardContractFindings);
+    else warnings.push(...cardContractFindings.map(finding => `卡片视觉提示：${finding}`));
   }
 
   if (!options.structureOnly && template && style && runtimeScript && sampledOutputs) {
@@ -614,6 +619,7 @@ async function cardRuntimeChecks(html, options = {}) {
   return {
     ok: problems.length === 0,
     problems,
+    warnings,
     artifact_hydrate: artifactHydrate,
     manifest: manifest ? {
       version: manifest.version || '',
@@ -2143,6 +2149,7 @@ try {
     }) : { ok: true, problems: [] };
     const summary = summarize(staticResult, browserResult, { requireBrowser, checkLayout: verificationProfile.checkLayout, ...browserOptions });
     if (cardRuntimeResult.problems.length) { summary.ok = false; summary.problems.push(...cardRuntimeResult.problems); }
+    if (cardRuntimeResult.warnings?.length) summary.warnings.push(...cardRuntimeResult.warnings);
     summary.warnings.push(`Node fetch 未能读取公开页面，静态检查改用浏览器文档: ${resolved.fetchError.message}`);
     const result = {
       code: summary.ok ? 0 : 1, target, verification_profile: verificationProfile.name,
@@ -2242,6 +2249,7 @@ try {
     summary.ok = false;
     summary.problems.push(...cardRuntimeResult.problems);
   }
+  if (cardRuntimeResult.warnings?.length) summary.warnings.push(...cardRuntimeResult.warnings);
   const result = {
     code: summary.ok ? 0 : 1,
     target,

@@ -9,5 +9,7 @@ export function dashboardDesignOptions(required) {
     const css = readFileSync(asset, 'utf8').replace(/\r\n/g, '\n').trimEnd();
     return { style, revision, text: `\n${css}\n` };
   });
-  return { required, styleSheets };
+  // G3 (gate governance): offline strict runs (CI, regression sets) re-raise
+  // every demoted style rule as a hard gate; online runs stay on warnings.
+  return { required, styleSheets, strictQualityGate: process.env.STRICT_QUALITY_GATE === '1' };
 }

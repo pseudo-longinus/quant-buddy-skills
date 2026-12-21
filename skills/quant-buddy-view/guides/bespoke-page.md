@@ -52,6 +52,8 @@ bespoke 页面不得直接引用本地路径、HTTP 图片或其他 page_id 的�
 > 所以单独抽了一份同口径的 **取数内核** `assets/data-kernel.js` 给手搓页用——**别再自己抄 `fetch`/解包逻辑**。
 > 手搓只负责主体内容。公共 shell 不是页面模板；不要复制 demo 样式或另起一套页头、页尾、二维码、刷新按钮。
 
+> **纯公开信息研究页（无任何行情/估值/财务/计算指标）**：监管裁决、政策法规、事件梳理等非行情主题的手搓页，发布时传 `live_data_mode:"static_content_only"` + `market_data_required:false`（不传 `asset`）。若漏传 `market_data_required:false` 收到 `STATIC_CONTENT_ONLY_FORBIDDEN`，按返回的 `next_action` 补参数原样重发 `publish_verified` 即可，**不要走 `recover_delivery`**——那会把已手写好的页面埋进降级重建。页面只要涉及行情/估值/财务/个股数据，就必须走正常 QBS 验证路径，不得用该参数逃避验证。
+
 ## 例外路线：用户已经提供本地 HTML，只把数据链活页化
 
 当输入是用户自己的完整 HTML，且页面已经有确定的 DOM、CSS、SVG、表格、响应式布局和刷新交互，只是数据来自用户自己的非 QBS 接口时，**不要重新套在线模板、不要重做 bespoke 版式，也不要求 QBS Handoff**。此时来源 HTML 就是展示合同：

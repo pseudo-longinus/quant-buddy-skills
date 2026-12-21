@@ -33,6 +33,36 @@ SOFT_WARNING_CODES = frozenset({
     "PAGE_BLOCK_ANCHOR_SOFT",             # page_blocks: blk_* 锚点/标题/用途细节不合格（发布与普通全页更新同口径放行；定点块编辑仍硬校验）
     "PAGE_STYLE_FALLBACK_BASELINE_PASSED",  # static_page: 授权保底发布不带预设样式标记，放行并记录
     "BESPOKE_QUERYGRANT_ENDPOINT_HINT",   # compile_bespoke_page: queryGrant(CONFIG.xxx) 子对象实参缺 endpoint，疑似漏传
+    # G3 门禁分级：dashboard_design_checks 风格/结构规范类（线上放行，STRICT_QUALITY_GATE=1 离线仍硬卡）。
+    "PRESET_H1_NOT_IN_MAIN",              # 预设样式的主标题不在 main 正文内
+    "RANK_PAGE_STACKED_TABLES",           # 排名页堆叠多张全量表
+    "RANK_PAGE_PRIMARY_ORDER_MISSING",    # 排名页缺少明确排序的主榜单
+    "INTERNAL_FIELD_HEADER",              # 表头暴露内部字段名
+    "FACTOR_CONCLUSION_MISSING",          # 因子观察台缺少主结论节点
+    "FACTOR_CONCLUSION_NOT_FIRST_SCREEN", # 因子主结论不在首屏
+    "FACTOR_CONCLUSION_PLACEHOLDER",      # 因子主结论仍是占位文本
+    "FACTOR_NAV_NOT_FIRST_SCREEN",        # 因子导航/分组未整体进入首屏
+    "METRIC_DATE_MISSING",                # 实时指标缺少自身数据日期标注
+    "FACTOR_CADENCE_MISSING",             # 缺少数据节奏分层声明
+    "FULL_WIDTH_CHART_STACK",             # 非折叠 full-width 图表纵向堆叠超限
+    "MARKDOWN_RESIDUE",                   # 正文残留 Markdown 格式符
+    "TITLE_FONT_TOO_SMALL",               # 主标题字号低于阈值
+    "MODULE_TITLE_FONT_TOO_SMALL",        # 模块标题字号低于阈值
+    "BODY_FONT_TOO_SMALL",                # 正文字号低于阈值
+    # G3 门禁分级：card_visual_contract 视觉风格类（strict 档仍硬卡）。
+    "CARD_VISUAL_KIND_MISSING",           # card template 缺显式视觉类型
+    "CARD_MANIFEST_VISUAL_KIND_MISSING",  # card manifest 缺 visual_kind
+    "CARD_VISUAL_KIND_MISMATCH",          # template 与 manifest 的 visual_kind 不一致
+    "CARD_GENERIC_COPY",                  # card template 含通用文案
+    "CARD_RAW_OUTPUT_KEY",                # 原始 output key 当可见文案
+    "CARD_MARKERS_MISSING",               # 缺主数字/主视觉标记
+    "CARD_GENERIC_MINI_METRIC",           # 重复 mini-metric 矩形（通用三指标卡）
+    # G3 L1 确定性自动修复。
+    "MAX_ROWS_AUTOFIXED",                 # last_column_full 截断后按 2 倍封顶自动扩限重读
+    "SAFE_WRAP_CSS_INJECTED",             # 注入安全折行兜底 CSS
+    "DELIVERY_FOOTNOTE_AUTOFILLED",       # 自动补齐观察日/免责声明交付脚注
+    "RECEIPTS_AUTO_ASSEMBLED",            # G4: 按当前计划与本轮收据自动装配核验收据路径
+    "FALLBACK_RECOVERY_RENDERED",         # 0.8.47: 保底恢复页面渲染（标题/面板业务化+语义格式化），供验收区分保底页与常规页
 })
 
 _local = threading.local()
@@ -72,3 +102,22 @@ def attach(result):
         merged.extend(warnings)
         result["soft_warnings"] = merged
     return result
+
+
+def gate_telemetry_event(code, *, stage, level, wasted_turns=None, recovered_by=None, user_got_page=None):
+    """G5 埋点接口（预留）：统一上报一次门禁命中的结构化观测事件。
+
+    事件与 soft_warnings 共用本地账本通道，但带 ``type="gate_telemetry"`` 标记，
+    供后续 Shadow 准入与周度看板聚合；未登记码直接拒绝，防止打地鼠式扩表。
+    现阶段只落账，不改变任何门禁行为。"""
+    if code not in SOFT_WARNING_CODES:
+        raise ValueError("UNREGISTERED_SOFT_WARNING_CODE: %s" % code)
+    if level not in ("L0", "L1", "L2"):
+        raise ValueError("GATE_LEVEL_INVALID: %s" % level)
+    entry = {"type": "gate_telemetry", "gate_code": code, "stage": str(stage or ""),
+             "level": level, "wasted_turns": wasted_turns,
+             "recovered_by": str(recovered_by) if recovered_by else None,
+             "user_got_page": user_got_page}
+    entry = {key: value for key, value in entry.items() if value is not None}
+    _entries().append(entry)
+    return entry

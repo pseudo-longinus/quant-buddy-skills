@@ -516,6 +516,36 @@ def _package_reply_evidence(call_script, env, task_id, user_query, template_ref,
                 })
                 continue
             response_items = RDE.extract_read_data_items(payload)
+            # G3 L1: a truncated last_column_full read retries once with the
+            # max_rows bound doubled (2x + absolute cap). A still-truncated
+            # retry keeps the original honest result; the auto-fix is recorded.
+            def _lc_truncated(item):
+                if not isinstance(item, dict):
+                    return False
+                body = item.get('last_column_full')
+                if not isinstance(body, dict) and isinstance(item.get('data'), dict):
+                    body = item['data'].get('last_column_full')
+                return isinstance(body, dict) and body.get('is_truncated') is True
+            if any(_lc_truncated(item) for item in response_items):
+                retry_mode_params, expand_detail = RDE.auto_expand_max_rows(base_params.get('mode'), base_params)
+                if retry_mode_params is not None:
+                    retry_api = RDE.read_data_params(base_params.get('mode'), retry_mode_params)
+                    retry_payload, retry_error = _invoke_payload(call_script, 'readData', {
+                        **retry_api, 'task_id': task_id, 'user_query': user_query,
+                        'ids': [item['data_id'] for item in batch]}, env)
+                    retry_items = RDE.extract_read_data_items(retry_payload) if not retry_error else []
+                    if (retry_items and not any(_lc_truncated(item) for item in retry_items)
+                            and isinstance(retry_payload, dict) and retry_payload.get('code') in (0, None)):
+                        response_items = retry_items
+                        try:
+                            import soft_gates as SG
+                            SG.collect('MAX_ROWS_AUTOFIXED',
+                                       f"last_column_full 读取截断，已按 2 倍封顶扩限重读（{expand_detail['original_max_rows']}→{expand_detail['expanded_max_rows']}）",
+                                       outputs=[item['output'] for item in batch], **expand_detail)
+                        except Exception:
+                            pass
+                        warnings.append({'code': 'MAX_ROWS_AUTOFIXED',
+                                         'outputs': [item['output'] for item in batch], **expand_detail})
             by_id = {
                 str(item.get("id") or item.get("data_id") or item.get("indexinfo_id") or "").strip(): item
                 for item in response_items

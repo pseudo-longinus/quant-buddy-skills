@@ -81,6 +81,32 @@ def read_data_params(read_mode, mode_params=None, *, today=None):
     return params
 
 
+# G3 L1 (deterministic auto-fix): an explicit, small max_rows on a
+# last_column_full read is the most common silent-truncation cause. When a read
+# reports is_truncated, the caller retries ONCE with the bound doubled — capped
+# at 2x the original and an absolute ceiling (R3: no unbounded growth, no
+# upstream overload). Display limits (rank TopN contracts) are separate fields,
+# so widening the fetch bound never changes presentation intent; a still
+# truncated read keeps the honest validation gate.
+MAX_ROWS_AUTO_EXPAND_CAP = 200
+
+
+def auto_expand_max_rows(read_mode, mode_params=None):
+    """Return ``(retry_mode_params, detail)`` for one bounded retry, or
+    ``(None, None)`` when no deterministic expansion applies."""
+    if str(read_mode or "").strip() != "last_column_full":
+        return None, None
+    raw = (mode_params or {}).get("max_rows")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+        return None, None
+    expanded = min(raw * 2, MAX_ROWS_AUTO_EXPAND_CAP)
+    if expanded <= raw:
+        return None, None
+    params = dict(mode_params or {})
+    params["max_rows"] = expanded
+    return params, {"original_max_rows": raw, "expanded_max_rows": expanded, "cap": MAX_ROWS_AUTO_EXPAND_CAP}
+
+
 def extract_read_data_items(payload):
     if not isinstance(payload, dict):
         return []

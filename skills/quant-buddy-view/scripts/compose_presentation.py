@@ -24,7 +24,7 @@ DESIGN = "compose-bespoke-v1"
 MAX_PRESENTATION_BYTES = 1024 * 1024
 ALLOWED_TAGS = {
     "main", "section", "article", "div", "header", "h1", "h2", "h3", "p", "span",
-    "strong", "em", "b", "i", "a", "ul", "ol", "li", "figure", "figcaption", "details", "summary",
+    "strong", "em", "b", "i", "small", "a", "ul", "ol", "li", "figure", "figcaption", "details", "summary",
     "table", "thead", "tbody", "tr", "th", "td", "style", "h4", "br",
 }
 # <b>/<i> are preserved verbatim so authored CSS like `.cmp-metric b` keeps
@@ -32,13 +32,16 @@ ALLOWED_TAGS = {
 TAG_ALIASES = {}
 # <br> is the only void element; it is emitted self-closed and never pushed on the stack.
 VOID_TAGS = {"br"}
-ALLOWED_ATTRS = {"class", "id", "open", "style", "aria-label", "aria-labelledby", "role"}
-# role is limited to harmless landmark/structure values; anything else is rejected.
+ALLOWED_ATTRS = {"class", "id", "open", "style", "aria-label", "aria-labelledby", "role", "target", "rel"}
+# target/rel exist only for the citation links inside a data-qb-sources section and
+# accept exactly one safe value each; any other placement or value is rejected.
 ALLOWED_ROLES = {"img", "list", "listitem", "region", "group", "figure", "table", "row", "cell", "columnheader", "rowheader", "note", "status", "presentation", "none"}
 ALLOWED_DATA_ATTRS = {
     "data-block-purpose", "data-qb-panel", "data-qb-summary", "data-qb-metric", "data-qb-page-design",
     "data-qb-page-title", "data-qb-sources", "data-qb-bar-list", "data-qb-bar-row",
     "data-qb-delivery-kind", "data-qb-research-status",
+    # self-build-quality.md requires these prose markers on authored modules.
+    "data-qb-prose", "data-qb-module-title",
 }
 ALLOWED_CSS_PROPERTIES = {
     "align-items", "background", "background-color", "border", "border-collapse",
@@ -84,14 +87,17 @@ _MEDIA_CONDITION_RE = re.compile(r"[A-Za-z0-9\s(),.:_%-]+")
 def _safe_css_rule(selector_text: str, body: str) -> str:
     selectors = [item.strip() for item in selector_text.split(",") if item.strip()]
     # Token-wise validation avoids nested-quantifier backtracking.
-    compound = r"(?:[.#]?[A-Za-z_][A-Za-z0-9_.:-]*|\*)"
+    # Standalone pseudo-class/element tokens (`:hover`, `::before`) are allowed;
+    # parameterized forms like `:nth-child(2)` stay rejected (parentheses are not token-safe).
+    compound = r"(?:\*|[.#]?[A-Za-z_][A-Za-z0-9_.:-]*|::?[A-Za-z_][A-Za-z0-9-]*)"
     def selector_ok(item: str) -> bool:
         tokens = [t for t in re.split(r"\s*([>+~])\s*|\s+", item) if t]
         if not tokens or tokens[0] in ">+~" or tokens[-1] in ">+~":
             return False
         return all(t in (">", "+", "~") or re.fullmatch(compound, t) for t in tokens)
     if not selectors or any(not selector_ok(item) for item in selectors):
-        raise _error("PRESENTATION_CSS_SELECTOR_INVALID", "Presentation CSS 选择器必须使用简单 class/id/tag/伪类选择器")
+        raise _error("PRESENTATION_CSS_SELECTOR_INVALID",
+                     "Presentation CSS 选择器必须使用简单 class/id/tag/伪类/伪元素及它们的后代/兄弟组合（如 .lede strong、a:hover）")
     if ">" in body:
         raise _error("PRESENTATION_CSS_FORBIDDEN", "Presentation CSS 声明中禁止 > 字符")
     declarations = []
@@ -216,6 +222,11 @@ class _SafePresentationParser(HTMLParser):
         self.mount_metric_count = 0
         self.main_design: str | None = None
         self.known_mounts = known_mounts
+        # Citation links: inside a data-qb-sources section an <a href> may point
+        # to an https:// public source; anywhere else only in-page #id is allowed.
+        self.sources_depth = 0
+        self._sources_stack: list[bool] = []
+        self.external_links: list[str] = []
         # Skip-subtree mode: inline <svg> (and any unknown data-qb-panel mount)
         # is dropped from the emitted output instead of rejecting the page.
         self.skip_tag: str | None = None
@@ -224,19 +235,35 @@ class _SafePresentationParser(HTMLParser):
     def _attr(self, attrs: list[tuple[str, str | None]], tag: str) -> str:
         allowed = ALLOWED_ATTRS | ALLOWED_DATA_ATTRS
         pieces = []
+        external_href = False
+        has_target = has_rel = False
         for raw_key, raw_value in attrs:
             key = str(raw_key or "").strip()
             value = str(raw_value or "")
             if key == "href" and tag == "a" and self.main_depth:
-                if not value.startswith("#") or not ID_PATTERN.fullmatch(value[1:]):
-                    raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", "Presentation 链接只允许页内 #id")
-                self.link_targets.add(value[1:])
+                if value.startswith("#"):
+                    if not ID_PATTERN.fullmatch(value[1:]):
+                        raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", "Presentation 链接只允许页内 #id 或 data-qb-sources 区内的 https 引用链接")
+                    self.link_targets.add(value[1:])
+                elif self.sources_depth and value.lower().startswith("https://"):
+                    external_href = True
+                else:
+                    raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN",
+                                 "Presentation 链接只允许页内 #id；https 公开来源引用链接仅允许在 data-qb-sources 来源区内（严禁 javascript:/data:/http 明文）")
             elif key.startswith("on") or key.lower() in {"href", "src", "srcset", "action", "formaction", "xlink:href"}:
                 raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", f"Presentation 禁止属性 {key}")
             if key == "style":
                 value = _safe_style_attribute(value)
             if key == "role" and value.strip().lower() not in ALLOWED_ROLES:
                 raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", f"role 不支持取值 {value}")
+            if key == "target":
+                if tag != "a" or value != "_blank":
+                    raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", "target 只允许在引用链接 <a> 上取 _blank")
+                has_target = True
+            if key == "rel":
+                if tag != "a" or set(value.lower().split()) != {"noopener", "noreferrer"}:
+                    raise _error("PRESENTATION_ATTRIBUTE_FORBIDDEN", "rel 只允许在引用链接 <a> 上取 noopener noreferrer")
+                has_rel = True
             # a 的页内 #id 链接在上方已单独校验；其余 href/src 类属性一律禁止。
             if key not in allowed and not (key.startswith("data-qb-") and key in ALLOWED_DATA_ATTRS) \
                     and not (key == "href" and tag == "a"):
@@ -258,6 +285,11 @@ class _SafePresentationParser(HTMLParser):
             if key == "data-qb-metric":
                 self.metric_count += 1
                 if any(raw_key == "data-qb-panel" for raw_key, _ in attrs): self.mount_metric_count += 1
+        # Citation external links must always open safely in a new tab.
+        if external_href:
+            if not has_target: pieces.append('target="_blank"')
+            if not has_rel: pieces.append('rel="noopener noreferrer"')
+            self.external_links.append("external")
         return (" " + " ".join(pieces)) if pieces else ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -286,6 +318,7 @@ class _SafePresentationParser(HTMLParser):
             return
         self.counts[tag] = self.counts.get(tag, 0) + 1
         attr_text = self._attr(attrs, tag)
+        carries_sources = any(str(raw_key or "").strip() == "data-qb-sources" for raw_key, _ in attrs)
         if tag == "h1" and not any(key == "data-qb-page-title" for key, _ in attrs):
             attr_text += ' data-qb-page-title=""'
         if tag == "style":
@@ -293,6 +326,7 @@ class _SafePresentationParser(HTMLParser):
                 raise _error("PRESENTATION_STYLE_LOCATION_INVALID", "style 必须位于 main 顶层")
             self.current_style = True
             self.stack.append(tag)
+            self._sources_stack.append(carries_sources)
             return
         if tag == "h1" and any(key == "data-qb-panel" for key, _ in attrs):
             self.mount_h1_count += 1
@@ -307,6 +341,7 @@ class _SafePresentationParser(HTMLParser):
             # The outer research-v1 main already exists in the generated page.
             self.main_parts.append('<div class="qb-compose-presentation">')
             self.stack.append(tag)
+            self._sources_stack.append(carries_sources)
             return
         if tag in VOID_TAGS:
             if self.main_depth:
@@ -315,6 +350,9 @@ class _SafePresentationParser(HTMLParser):
         if self.main_depth:
             self.main_parts.append(f"<{tag}{attr_text}>")
         self.stack.append(tag)
+        self._sources_stack.append(carries_sources)
+        if carries_sources:
+            self.sources_depth += 1
         if tag == "details":
             self.details_depth += 1
 
@@ -337,6 +375,9 @@ class _SafePresentationParser(HTMLParser):
             raise _error("PRESENTATION_HTML_INVALID", f"Presentation 标签未正确闭合: <{tag}>")
         while self.stack:
             current = self.stack.pop()
+            if self._sources_stack:
+                if self._sources_stack.pop():
+                    self.sources_depth = max(0, self.sources_depth - 1)
             if current == "details":
                 self.details_depth = max(0, self.details_depth - 1)
             if current == "main":
