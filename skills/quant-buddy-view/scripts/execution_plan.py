@@ -141,7 +141,15 @@ def bind(routing, *, target_scope=None, runtime_roles=None, borrow_modules=None,
         try:
             research.update(metadata(research, task))
         except ValueError as exc:
-            raise PlanError('RESEARCH_CONTRACT_INVALID', str(exc)) from exc
+            # A4 Error-as-Documentation: one-step fix guidance with a minimal example.
+            raise PlanError('RESEARCH_CONTRACT_INVALID', str(exc),
+                            fix_hint='research_contract 需要可冻结的研究合同：schema_version="research_contract_v1" + task_id + '
+                                     'user_messages（用户原话数组）+ conditions（每项含 id/description/spec；阈值条件还须 source_quote 与用户原话一致）。',
+                            example_json={'schema_version': 'research_contract_v1', 'task_id': '<当前task_id>',
+                                          'user_messages': ['<用户对研究条件的原话>'],
+                                          'conditions': [{'id': 'c1', 'description': '<条件描述>',
+                                                          'spec': {'field': '<数据字段>', 'operator': 'gte', 'value': 1},
+                                                          'source_quote': '<用户原话中的阈值表述>'}]}) from exc
         if (previous or {}).get('research_contract') and previous['research_contract'] != research['research_contract'] and revision_reason != 'user_research_revision':
             raise PlanError('RESEARCH_CONTRACT_CHANGED', '技术修复不能替换已确认的研究条件')
         mode = decision.get('mode')

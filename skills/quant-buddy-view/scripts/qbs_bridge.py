@@ -391,6 +391,99 @@ def _read_completed_formula_receipt(path, task_id):
     return receipt
 
 
+# M7：同任务子批次收据 0-RU 免重算。QBS runMultiFormulaBatchStream 的合法子收据
+# 携带指纹锁定的 runtime_contract（formulas/begin_date/use_minute_data/force_reusable_array），
+# 全部一致且 outputs digest 可复算时，直接离线封装聚合包收据——0 网络请求、0 重复 RU。
+_FORMULA_RUNTIME_SCHEMA = "qbs_formula_runtime_contract_v1"
+
+
+def _runtime_contract_digest_valid(contract):
+    fingerprint = str(contract.get("contract_fingerprint") or "")
+    unsigned = {key: value for key, value in contract.items() if key != "contract_fingerprint"}
+    source = json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return fingerprint == "sha256:" + hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def _find_reusable_batch_receipt(task_id, item, batch, extra_roots=()):
+    """Return (receipt_path, outputs) of an already-validated same-contract child
+    receipt for this task, or None. Matching is strict: same task, completed,
+    success, identical formulas/begin_date/use_minute_data/force_reusable_array,
+    fingerprint-locked runtime contract and a recomputable outputs digest."""
+    if not task_id:
+        return None
+    roots = [Path(C.task_temp_path(task_id, "formula_validation_receipts"))]
+    roots.extend(Path(root) for root in extra_roots)
+    turn = str(item.get("turn_id") or "")
+    wanted_formulas = [str(f) for f in batch["formulas"]]
+    wanted_reusable = [str(x) for x in (batch.get("force_reusable_array") or [])]
+    wanted_minute = bool(item.get("use_minute_data"))
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in sorted(root.glob("*.json")):
+            try:
+                receipt = json.loads(path.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError, UnicodeDecodeError):
+                continue
+            if not isinstance(receipt, dict) or receipt.get("tool_name") != "runMultiFormulaBatchStream":
+                continue
+            try:
+                _read_completed_formula_receipt(path, task_id)
+            except (ValueError, OSError):
+                continue
+            if turn and str(receipt.get("turn_id") or "") not in ("", turn):
+                continue
+            contract = receipt.get("runtime_contract")
+            if not isinstance(contract, dict) or contract.get("schema_version") != _FORMULA_RUNTIME_SCHEMA:
+                continue
+            if not _runtime_contract_digest_valid(contract):
+                continue
+            if [str(f) for f in contract.get("formulas") or []] != wanted_formulas:
+                continue
+            if [str(x) for x in (contract.get("force_reusable_array") or [])] != wanted_reusable:
+                continue
+            if bool(contract.get("use_minute_data")) is not wanted_minute:
+                continue
+            execution = receipt.get("execution_contract")
+            if isinstance(execution, dict) and bool(execution.get("use_minute_data")) is not wanted_minute:
+                continue
+            begin = contract.get("begin_date")
+            try:
+                if begin is None or int(begin) != int(item["begin_date"]):
+                    continue
+            except (TypeError, ValueError):
+                continue
+            outputs = [entry for entry in receipt.get("outputs") or [] if isinstance(entry, dict)]
+            if len(outputs) != len(wanted_formulas):
+                continue
+            digest_source = json.dumps(outputs, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            if hashlib.sha256(digest_source.encode("utf-8")).hexdigest() != receipt.get("outputs_sha256"):
+                continue
+            import soft_gates as SG
+            SG.collect("QBS_SUBRECEIPT_REUSED_OFFLINE",
+                       "本任务已有同合同合法公式验证子收据，离线复用封装聚合包收据（0 网络请求、0 重复 RU）",
+                       receipt_file=str(path))
+            return path, outputs
+    return None
+
+
+def _reused_batch_payload(receipt_path, outputs):
+    """Rebuild the runMultiFormulaBatchStream summary payload from a child receipt."""
+    results = []
+    for output in outputs:
+        results.append({**output,
+                        "leftName": str(output.get("index_title") or output.get("expression_id") or ""),
+                        "status": "success"})
+    return {
+        "code": 0,
+        "success": True,
+        "status": "completed",
+        "validation_receipt_file": str(receipt_path),
+        "data": {"results": results, "summary": {}},
+        "reused_offline_receipt": True,
+    }
+
+
 def _write_package_validation_receipt(task_id, item, child_receipt_files, validation_outputs=None):
     contract = PC.normalize(item)
     fingerprint = FRC.contract_fingerprint(contract)
@@ -640,6 +733,10 @@ def _validate_package_set(call_script, params, env):
         trace_ids = []
         job_ids = []
         batches = _formula_validation_batches(item["formulas"], item["force_reusable_array"])
+        try:
+            qbs_receipt_root = Path(str(call_script)).resolve().parents[1] / "output" / "validation_receipts"
+        except (OSError, ValueError, IndexError):
+            qbs_receipt_root = Path(".")
         for batch_index, batch in enumerate(batches):
             total_batch_count += 1
             batch_params = {
@@ -652,7 +749,14 @@ def _validate_package_set(call_script, params, env):
             }
             if batch["force_reusable_array"]:
                 batch_params["force_reusable_array"] = batch["force_reusable_array"]
-            payload, error = _invoke_payload(call_script, "runMultiFormulaBatchStream", batch_params, env)
+            reused = _find_reusable_batch_receipt(task_id, item, batch, extra_roots=(qbs_receipt_root,))
+            error = None
+            if reused is not None:
+                # M7：同任务同合同合法子收据 → 0 网络请求、0 重复 RU，直接离线封装。
+                reused_path, reused_outputs = reused
+                payload = _reused_batch_payload(reused_path, reused_outputs)
+            else:
+                payload, error = _invoke_payload(call_script, "runMultiFormulaBatchStream", batch_params, env)
             if error:
                 return {
                     **error,

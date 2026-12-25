@@ -44,3 +44,7 @@
 保留实际行情日期、有效样本和缺口。self-IV 原始小数0.25显示为25%；价格、持仓量、成交额按本轮元数据说明单位，不猜单位。E1/E2不等于期货主力/次主力，拼接价变化不等于持有同一合约的收益。
 
 画图、监控或明确建页时沿 `answer-first.md` 先答后交接 QBV。槽位行情使用经过 QBS 验证的公式合同登记 Formula Package；`option_contracts` Grant 只用于已开放的合约映射。标的/字段缺值只说明本轮缺口，不扩写为该类期权全部不支持。
+
+## 数据覆盖边界
+
+`国内期货期权-*` 日频槽位行情同时覆盖部分商品、国内股指期权（`IF.CFE`/`IH.CFE`/`IM.CFE`）和部分 ETF 期权（`SH510500`/`SH588000`/`SZ159915`）。**32 个日频目录字段不保证每个标的、每槽、每日都有有效值**；标的/字段缺值只说明本轮缺口，不扩写为该类期权全部不支持。槽位 1 分钟行情与自算 `self_iv`/`self_delta` 走 `fast_query_option_minute`（8 槽位连续视角）；完整期权链走 `query_option_chain` / `fast_query_option_chain_minute`。美股及国内商品期权的槽位合约、空槽与换约映射走 `query_option_contracts`（`asset + query_type`：snapshot/window）；COMEX 铜 8＋6 日报用其 `query_type:"daily_report"`，最新省略 `trade_date`，指定交易日传 ISO 日期，`live_page_url` 提供正式监控链接。

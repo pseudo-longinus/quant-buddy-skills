@@ -101,3 +101,26 @@ export function parseExtraViewport(value, index = 1) {
     mobile: width <= 680,
   };
 }
+
+// R4-M1 (V2)：本地多视口单页热切换规划（QBV_R4_FAST_VIEWPORT，默认 1）。
+// 纯函数：输入视口列表，输出每个视口的加载方式。
+// - 首个视口（桌面）始终冷加载；
+// - 后续视口默认热切换（同一 page setViewportSize + resize 事件）；
+// - 第一个 ≤340px 窄屏视口保留一次独立冷加载（防漏检移动端首屏媒体查询
+//   初始态或 ECharts 初始 0 宽问题）；
+// - 公网 URL / 开关关闭 / 单视口 → 全部冷加载（行为与历史完全一致）。
+export function planViewportLoads(viewports, { isLocal = false, enabled = true } = {}) {
+  const list = Array.isArray(viewports) ? viewports : [];
+  if (!enabled || !isLocal || list.length <= 1) {
+    return list.map(viewport => ({ name: viewport.name, mode: 'cold' }));
+  }
+  let sawColdNarrow = false;
+  return list.map((viewport, index) => {
+    if (index === 0) return { name: viewport.name, mode: 'cold' };
+    if (Number(viewport.width) <= 340 && !sawColdNarrow) {
+      sawColdNarrow = true;
+      return { name: viewport.name, mode: 'cold' };
+    }
+    return { name: viewport.name, mode: 'hot' };
+  });
+}

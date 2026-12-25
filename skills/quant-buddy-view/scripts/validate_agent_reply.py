@@ -59,6 +59,27 @@ _INTERNAL_PHRASE_RE = re.compile(
 _INTERNAL_ASSIGNMENT_RE = re.compile(
     r"(?<![A-Za-z0-9_])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\s*=\s*([A-Za-z0-9_.-]+)\b"
 )
+# R4-M1 (H2)：冒号形态内部状态泄露（snake_case: true|false|healthy|...）。
+# 纯数字值不会命中（值限定为状态词），金融术语键由 allowed 白名单豁免。
+_COLON_STATUS_VALUES = (
+    r"true|false|healthy|partial|complete|live|snapshot|static|fallback|ok|failed"
+)
+_INTERNAL_COLON_STATUS_RE = re.compile(
+    r"(?<![A-Za-z0-9_])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\s*[:：]\s*"
+    r"(?:" + _COLON_STATUS_VALUES + r")\b",
+    re.IGNORECASE,
+)
+# 单词内部键（无下划线）的冒号状态对，例如 `verified: true|false`。
+_INTERNAL_SINGLE_KEY_COLON_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(verified|published|written|reachable|is_live|degraded|live|mode|state|status)\s*[:：]\s*"
+    r"(?:" + _COLON_STATUS_VALUES + r")\b",
+    re.IGNORECASE,
+)
+# SHA256[:=] <hex>：纯数字串不误伤（十六进制串必须含至少一个 a-f 字母）。
+_SHA256_COLON_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:sha[-_]?256)\s*[:：=]\s*([0-9a-fA-F]{8,64})\b",
+    re.IGNORECASE,
+)
 _BACKTICK_SNAKE_RE = re.compile(
     r"(?<!`)`([a-zA-Z][a-zA-Z0-9]*(?:_[a-zA-Z0-9]+)+)`(?!`)"
 )
@@ -86,6 +107,15 @@ def _internal_implementation_leakage(draft, contract=None):
         key = m.group(1)
         if len(key) >= 4 and key.lower() not in allowed_ident:
             findings.append(m.group(0))
+    for m in _INTERNAL_COLON_STATUS_RE.finditer(masked):
+        key = m.group(1)
+        if len(key) >= 4 and key.lower() not in allowed_ident:
+            findings.append(m.group(0))
+    for m in _INTERNAL_SINGLE_KEY_COLON_RE.finditer(masked):
+        findings.append(m.group(0))
+    for m in _SHA256_COLON_RE.finditer(masked):
+        if any(ch in "abcdefABCDEF" for ch in m.group(1)):  # 纯数字串不误伤
+            findings.append(m.group(0))
     for m in _BACKTICK_SNAKE_RE.finditer(masked):
         ident = m.group(1)
         if len(ident) >= 4 and ident.lower() not in allowed_ident:
@@ -100,6 +130,33 @@ _FENCED_MARKDOWN_RE = re.compile(r"```markdown\s*(.*?)```", re.IGNORECASE | re.D
 _UNRESOLVED_FIELD_RE = re.compile(r"\{[^{}\r\n]+\}")
 _TABLE_SEPARATOR_CELL_RE = re.compile(r"^:?-{3,}:?$")
 _LIVE_PAGE_UPGRADE_HINT = "若效果不满意，页面可进一步升级"
+# R5-v19 缺陷 3：最终回复禁止以校验/发布元话术开头（模型常在 valid=true 后
+# 复述"校验通过 / valid=true / validated_markdown / 以下是最终交付"等工程说明）。
+# 只检查首个非空行，避免误伤正文中对数据状态的正常业务描述。
+_META_PREAMBLE_RE = re.compile(
+    r"校验通过|已?通过(?:回复)?校验|回复校验|已通过(?:公网)?验收|已通过验收并(?:成功)?发布|"
+    r"页面已发布并|活页已发布并|valid\s*=\s*(?:true|True|真)|validated_markdown|"
+    r"以下[是为]\s*最终交付",
+    re.IGNORECASE,
+)
+_FINAL_REPLY_INSTRUCTION = (
+    "最终回复直接以 validated_markdown 的原文开头：第一行必须是页面业务标题或正文首句；"
+    "严禁在开头或任何位置添加“校验通过 / valid=true / validated_markdown / 页面已通过验收 / "
+    "以下是最终交付”等工程元说明，也不复述工具返回的字段值。"
+)
+
+
+def _meta_preamble_errors(draft):
+    lines = [line.strip() for line in str(draft or "").splitlines() if line.strip()]
+    if lines and _META_PREAMBLE_RE.search(lines[0]):
+        return [{
+            "code": "META_PREAMBLE_FORBIDDEN",
+            "message": "最终回复第一行是校验/发布元话术。删除全部“校验通过 / valid=true / "
+                       "validated_markdown / 以下是最终交付”等元说明，直接以 validated_markdown "
+                       "的业务标题或正文开头输出。",
+            "first_line": lines[0][:120],
+        }]
+    return []
 _MISSING_VALUES = {"", "--", "—", "本轮未返回", "不适用", "n/a", "na"}
 _SENSITIVE_PATTERNS = [
     ("windows_local_path", re.compile(r"(?i)(?:^|[\s(])(?:[a-z]:\\|file:///)")),
@@ -198,6 +255,111 @@ def _placeholder_only(body):
     text = re.sub(r"[`*_>#\-+\[\]()]", " ", str(body or ""))
     text = re.sub(r"\s+", " ", text).strip()
     return _is_missing_value(text)
+
+
+# ── R4-M1 (1.3)：页面—回复关键数字一致性软校验（QBV_R4_NUMERIC_CONSISTENCY，默认 1）──
+_NUMERIC_CONSISTENCY_METRICS = (
+    # (metric key, 中文/常用正文关键词, 数值提取时的正负号语境)
+    ("close", r"收盘价|收盘|价格|现价|报\s*价?|股价"),
+    ("pct_chg", r"涨跌幅|涨跌|涨幅|跌幅|涨|跌"),
+    ("pe_ttm", r"PE(?:\s*_?TTM)?|市盈率"),
+    ("pe", r"PE(?:\s*_?TTM)?|市盈率"),
+)
+_NUMERIC_TOKEN_RE = re.compile(r"[-+]?\d+(?:\.\d+)?")
+# 明显偏差阈值：正文数值与快照相对偏差超过该值视为矛盾（合理四舍五入不受影响）。
+_NUMERIC_MISMATCH_REL_TOL = 0.15
+# 数量级保护：只在正文数值与快照处于可比量级（|ratio| ≤ 12）时才判定为同一指标，
+# 避免把"PE 22.5" 与 "价格 1520" 之类不同指标互相误伤；约一个数量级以内的错
+# （如漏写一位数字的 152 vs 1520）仍视为同一指标的数量级偏差。
+_NUMERIC_ORDER_SCALE = 12.0
+
+
+def numeric_consistency_enabled():
+    """软校验开关；默认开启，设 QBV_R4_NUMERIC_CONSISTENCY=0/false/off/no 关闭。"""
+    return str(os.environ.get("QBV_R4_NUMERIC_CONSISTENCY", "1")).strip().lower() not in (
+        "0", "false", "off", "no")
+
+
+def _extract_numbers(line):
+    """Extract numeric tokens, stripping thousands separators (1,520.00 → 1520.00)."""
+    cleaned = re.sub(r"(?<=\d),(?=\d)", "", line)
+    return [float(tok) for tok in _NUMERIC_TOKEN_RE.findall(cleaned)]
+
+
+def _normalize_pct_candidates(line, candidates):
+    """Normalize percent writing: 1.2% / 0.012 both compare against a -1.2-style snapshot.
+
+    跌/下降 direction words apply a negative sign to unsigned candidates.
+    """
+    if not candidates:
+        return candidates
+    normalized = []
+    for value in candidates:
+        normalized.append(value / 100.0 if abs(value) > 1.5 else value)
+    if re.search(r"跌|下降|回落", line) and all(v > 0 for v in normalized):
+        normalized = [-v for v in normalized]
+    return normalized
+
+
+def numeric_consistency_warnings(draft, snapshot):
+    """Compare explicit reply numbers against a verified snapshot summary.
+
+    ``snapshot`` 形如 ``{"贵州茅台": {"close": 1520.0, "pct_chg": -1.2, "pe_ttm": 21.3}}``
+    （或单资产时省略资产层）。仅当同一句/同一行中同时出现资产名、指标关键词和
+    与快照同量级的数值时才检查；合理四舍五入与百分比写法（-1.2% / -0.012）均不
+    误报。返回结构化告警项列表（软告警，不作为 validate_reply 失败依据）。
+    """
+    text = str(draft or "")
+    if not text or not isinstance(snapshot, dict):
+        return []
+    snapshot_assets = {
+        name: metrics for name, metrics in snapshot.items()
+        if isinstance(metrics, dict)
+    } if all(not isinstance(v, (int, float)) for v in snapshot.values()) else {
+        "": {k: v for k, v in snapshot.items() if isinstance(v, (int, float))}
+    }
+    warnings = []
+    seen = set()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("http"):
+            continue
+        for asset, metrics in snapshot_assets.items():
+            if asset and asset not in stripped:
+                continue
+            for metric_key, keyword_re in _NUMERIC_CONSISTENCY_METRICS:
+                if metric_key not in metrics:
+                    continue
+                if metric_key == "pe" and "pe_ttm" in metrics:
+                    continue
+                if not re.search(keyword_re, stripped, re.IGNORECASE):
+                    continue
+                snapshot_value = float(metrics[metric_key])
+                reply_candidates = _extract_numbers(stripped)
+                if metric_key == "pct_chg":
+                    reply_candidates = _normalize_pct_candidates(stripped, reply_candidates)
+                for reply_value in reply_candidates:
+                    if snapshot_value == 0:
+                        continue
+                    ratio = abs(reply_value / snapshot_value) if snapshot_value else 0
+                    if ratio > _NUMERIC_ORDER_SCALE or ratio < 1.0 / _NUMERIC_ORDER_SCALE:
+                        continue  # 不同量级：大概率是别的指标，不判定
+                    deviation = abs(reply_value - snapshot_value) / max(abs(snapshot_value), 1e-9)
+                    if deviation <= _NUMERIC_MISMATCH_REL_TOL:
+                        continue
+                    item = {
+                        "code": "NUMERIC_CONSISTENCY_MISMATCH",
+                        "metric": metric_key,
+                        "snapshot_value": snapshot_value,
+                        "reply_value": reply_value,
+                        "asset": asset or None,
+                        "line": stripped[:120],
+                    }
+                    fingerprint = (asset, metric_key, reply_value)
+                    if fingerprint not in seen:
+                        seen.add(fingerprint)
+                        warnings.append(item)
+    return warnings
 
 
 def _ranking_position_errors(draft):
@@ -622,6 +784,7 @@ def validate_reply(contract_payload, draft):
             "message": "最终回复仍有模板字段未替换；结构性不存在的字段应删除，偶发缺值才可写 --",
             "fields": unresolved[:20],
         })
+    errors.extend(_meta_preamble_errors(draft))
     for name, pattern in _SENSITIVE_PATTERNS:
         if pattern.search(submitted_draft):
             errors.append({"code": "SENSITIVE_CONTENT", "message": f"最终回复包含禁止内容：{name}"})
@@ -631,6 +794,10 @@ def validate_reply(contract_payload, draft):
             'message': '活页交付回复不要暴露内部错误码、配置键或工程流程；请改用自然的业务语言说明结果与边界。',
             'details': leakage[:12]})
 
+    numeric_warnings = []
+    if numeric_consistency_enabled() and isinstance(contract.get("verified_snapshot_summary"), dict):
+        numeric_warnings = numeric_consistency_warnings(draft, contract["verified_snapshot_summary"])
+
     result = {
         "code": 0 if not errors else 1,
         "valid": not errors,
@@ -638,6 +805,9 @@ def validate_reply(contract_payload, draft):
         "required_sections": required,
         "errors": errors,
     }
+    if numeric_warnings:
+        # 软校验：页面—回复数字矛盾以告警暴露，供模型修复，不阻断交付。
+        result["numeric_consistency_warnings"] = numeric_warnings
     if render_policy is not None:
         result.update({
             "reply_render_policy": render_policy,
@@ -654,6 +824,8 @@ def validate_reply(contract_payload, draft):
     if result["valid"]:
         result["validated_markdown"] = submitted_draft
         result["validated_markdown_sha256"] = hashlib.sha256(submitted_draft.encode("utf-8")).hexdigest()
+        # R5-v19 缺陷 3：显式输出指令，防止模型在最终回复首行复述校验状态元话术。
+        result["final_reply_instruction"] = _FINAL_REPLY_INSTRUCTION
         if host_metadata:
             result['host_metadata_kind'] = 'codex_memory_citation_v1'
     return result

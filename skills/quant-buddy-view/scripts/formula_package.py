@@ -80,6 +80,13 @@ _QUERY_TIMEOUT = 1800
 _DEFAULT_TIMEOUT = 600
 _ALLOWED_READ_MODES = {"last_day_stats", "last_column_full", "last_valid_per_asset", "range_data"}
 _ASSIGN_RE = re.compile(r"(?<![<>=!])=(?!=)")
+# Read-mode preflight hints (advisory only): a timeline/backtest formula bound
+# to last_column_full sees only the latest day, while a full-market
+# cross-section formula bound to range_data needlessly streams day-by-day rows.
+_TIMELINE_BODY_RE = re.compile(r"累计|净值|回撤|(?:平均|昨天|收盘价)\s*\(")
+_TIMELINE_NAME_RE = re.compile(r"曲线|序列|走势|净值|回撤|(?:^|[^A-Za-z])ma(?:[^A-Za-z]|$)", re.I)
+_CROSS_SECTION_RE = re.compile(r"排名|筛选|选股|TOPN|截面")
+_STRING_ALIAS_RE = re.compile(r'["\']([^"\']+)["\']')
 
 
 def _config(require_key):
@@ -117,6 +124,7 @@ def _preflight_register_params(params):
     formulas = params.get("formulas")
     reads = params.get("reads")
     left_values = []
+    right_by_left = {}
     seen = {}
 
     if not isinstance(formulas, list) or not formulas:
@@ -147,6 +155,7 @@ def _preflight_register_params(params):
                 else:
                     seen[left] = i
                     left_values.append(left)
+                right_by_left.setdefault(left, right)
                 if left.lower().endswith("_pctile"):
                     alias = re.fullmatch(r'["\']([^"\']+)["\']', right)
                     if alias and not alias.group(1).lower().endswith("_pctile"):
@@ -179,6 +188,25 @@ def _preflight_register_params(params):
                     f"reads[{i}].read_mode `{mode}` 不支持；只允许 "
                     f"{', '.join(sorted(_ALLOWED_READ_MODES))}"
                 )
+            if isinstance(output, str) and output.strip() in right_by_left:
+                right = str(right_by_left[output.strip()] or "").strip()
+                # A pure string literal right-hand side is a display alias, not
+                # a computable timeline or cross-section formula.
+                if right and not _STRING_ALIAS_RE.fullmatch(right):
+                    cross_section = bool(_CROSS_SECTION_RE.search(right))
+                    timeline = bool(_TIMELINE_BODY_RE.search(right)) or bool(_TIMELINE_NAME_RE.search(output.strip()))
+                    if cross_section:
+                        if mode == "range_data":
+                            warnings.append(
+                                f"reads[{i}].read_mode 提示：`{output}` 的公式含全市场横截面筛选/排名算子，"
+                                "range_data 会按日展开序列；如只需最新一日全市场截面，优先改用 last_column_full"
+                            )
+                    elif timeline and mode == "last_column_full":
+                        warnings.append(
+                            f"reads[{i}].read_mode 提示：`{output}` 的公式疑似单标的/指数时序或回测净值"
+                            "（含累计/净值/回撤/平均(/昨天(/收盘价，或变量名含曲线/序列/走势/MA），"
+                            "last_column_full 只返回最新一日截面；若需要逐日序列或净值曲线，请改用 range_data 并设置回看窗口"
+                        )
 
     return {
         "ok": not errors,

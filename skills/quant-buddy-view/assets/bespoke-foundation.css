@@ -1,0 +1,19 @@
+.qb-bespoke-main{background:#FAF9F6;color:#18181B;font-size:16px;line-height:1.65;padding:16px clamp(12px,3vw,32px) 40px;min-width:0}
+.qb-bespoke-main h1{font-size:36px;line-height:1.25;margin:8px 0 16px;font-weight:700}
+.qb-bespoke-main :is(h2,h3){font-size:18px;line-height:1.35;margin:20px 0 10px;color:#1E3A5F;font-weight:600}
+.qb-bespoke-main :is(.text-panel,[data-qb-prose]){font-size:18px;line-height:1.7}
+.qb-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px;min-width:0}
+.qb-grid>*{min-width:0}
+.qb-card{background:#FFF;border:1px solid #E7E2D9;border-radius:10px;padding:14px 16px;min-width:0}
+.qb-badge-live,.qb-badge-snapshot{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:2px 10px;line-height:1.6}
+.qb-badge-live{background:#FFF3EA;color:#EA580C;border:1px solid #FDBA8C}
+.qb-badge-snapshot{background:#EEF2F6;color:#1E3A5F;border:1px solid #C9D6E2}
+.qb-table-scroll{overflow-x:auto;max-width:100%}
+.qb-bespoke-main table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.qb-bespoke-main :is(th,td){font-size:14px;padding:7px 10px;border-bottom:1px solid #E7E2D9;text-align:left;word-break:break-word;overflow-wrap:anywhere}
+.qb-bespoke-main th{color:#1E3A5F;font-weight:600;background:#F4F1EA}
+.qb-bespoke-main th[data-qb-rank-order]::after{content:" ↓";color:#EA580C}
+[data-qb-summary]{font-size:18px;background:#FFF;border-left:4px solid #EA580C;border-radius:0 8px 8px 0;padding:12px 16px;margin:0 0 16px}
+@media(max-width:680px){.qb-bespoke-main h1{font-size:28px}.qb-grid{grid-template-columns:minmax(0,1fr)}.qb-bespoke-main{padding:12px 12px 32px}}
+@media(max-width:640px){.qb-bespoke-main{padding-top:8px}.qb-bespoke-main h1{margin:2px 0 10px}.qb-badge-live,.qb-badge-snapshot{margin:0 0 8px;padding:1px 8px}[data-qb-summary]{font-size:14px;padding:10px 12px;margin:0 0 10px}}
+@media(max-width:640px) and (max-height:667px){.qb-bespoke-main{padding-top:6px}.qb-bespoke-main h1{margin:0 0 8px}[data-qb-summary]{padding:8px 10px;margin:0 0 8px}}

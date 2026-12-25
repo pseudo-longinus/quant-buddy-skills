@@ -1,4 +1,34 @@
 // Serialized into the browser by both verification engines; keep self-contained.
+// A4 (Error-as-Documentation): fix hints for high-frequency soft-gate codes.
+// Runs in the Node verifier only (never serialized into the browser) — keep
+// it outside dashboardDesignMetrics. Keep in sync with
+// scripts/bespoke_workflow.py VERIFY_FIX_HINTS.
+export const DESIGN_FIX_HINTS = {
+  DESIGN_ROOT_MISSING: '给正文容器加 data-qb-page-design="<设计名>" 根节点（自建页设计合同入口），例如 data-qb-page-design="research-report"。',
+  TABLE_FONT_TOO_SMALL: '调大 th/td 的 font-size（非 compact 样式 ≥14px，financial_terminal ≥12px）；不要用缩小字号塞下更多列，改成折叠或精简列。',
+  TITLE_FONT_TOO_SMALL: '放大主标题 h1 字号：普通页桌面 ≥36px / 移动端 ≥28px，research_report ≥26px。',
+  MODULE_TITLE_FONT_TOO_SMALL: '放大模块标题（.card-head h2/h3 或 [data-qb-module-title]）：普通页 ≥18px，financial_terminal ≥12px。',
+  BODY_FONT_TOO_SMALL: '放大正文（.text-panel/[data-qb-prose]）字号：普通页 ≥18px、research_report ≥16px、financial_terminal ≥12px。',
+  RANK_PAGE_PRIMARY_ORDER_MISSING: '给主榜单表加 data-qb-rank-order="desc|asc" 与每行 data-qb-rank-value="<数值>"；或改用 .body.bar 强弱柱图承担主榜。',
+  RANK_PAGE_STACKED_TABLES: '排名页只保留一张展开主表，先呈现强弱柱图，其余全量表放进 <details> 折叠。',
+  RANK_BY_FIELD_MISSING: 'data-qb-rank-by 指向的列名不存在：按实际表头列名或 output_labels 修正该属性。',
+  RANK_VALUE_MISSING: '每个排名行补 data-qb-rank-value="<可核验数值>"，与单元格显示值保持一致。',
+  INTERNAL_FIELD_HEADER: '表头不要用内部字段名（asset/value/close 等）：改成业务列名（名称、代码、观察日）或用 output_labels 映射。',
+  PRESET_H1_NOT_IN_MAIN: '预设活页的主标题 h1 要放在 <main> 正文内，预设样式才会生效。',
+  FIRST_SCREEN_SUMMARY_MISSING: '首屏放一个可见的 <div data-qb-summary>（≥20 字真实结论），不要垫到页尾。',
+  LONG_TABLE_FIRST_SCREEN: '首屏不要被 >12 行的长表占据：主表移出首屏或折叠，首屏留给结论、主图与 TopN。',
+  LONG_TABLE_NOT_COLLAPSED: '>50 行的表格包进 <details> 默认收起，展开保留全量数据。',
+  INTERACTIVITY_REQUIREMENT_LOST: '页面声明 data-qb-interactivity-required="true" 却没有可交互图表：补 QBCharts.render 图表或删除该声明。',
+  METRIC_DATE_MISSING: '每个 [data-qb-metric] 文本附上数据自身日期（如 2026-12-19），不从系统时间反推。',
+  FACTOR_CADENCE_MISSING: '用 data-qb-fresh-cell="daily|weekly|snapshot" 声明各数据层节奏，实时与研究快照不得混用。',
+  FACTOR_CONCLUSION_MISSING: '因子观察台需要 data-qb-conclusion 主结论节点（≥30 字完整判断），放在首屏。',
+  FACTOR_CONCLUSION_NOT_FIRST_SCREEN: '主结论必须在首屏：压缩导语、上移结论节点。',
+  FACTOR_CONCLUSION_PLACEHOLDER: '主结论仍是占位文本：等数据绑定生成完整判断，或显式标注取数失败。',
+  FACTOR_NAV_NOT_FIRST_SCREEN: '因子导航（①..N）须整体进入首屏：调整移动端换行，避免横向截断。',
+  FULL_WIDTH_CHART_STACK: '非折叠 full-width 图表超过 3 张：改双列分组、页签或 <details> 折叠（研究长图最多 1 张全宽主图）。',
+  MARKDOWN_RESIDUE: '正文残留 **加粗** 或 Markdown 表格符号：正文节点加 data-qb-text-format="plain"，或改写为真实 HTML。',
+};
+
 export function dashboardDesignMetrics(options = false) {
   const required = options === true || options?.required === true;
   // G3 (gate governance): STRICT_QUALITY_GATE=1 keeps every demoted style rule

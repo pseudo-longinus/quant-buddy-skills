@@ -855,7 +855,7 @@ function renderChart(el, tab, panel, recorder) {
     const onRight = dualAxis && rightSet.has(c);
     const label = (panel.output_labels || {})[c] ||
       (yCols.length === 1 && ['value', 'values', 'y', 'c1'].includes(c) && panel.title ? panel.title : c);
-    return {name: label, type: panel.type === 'bar' ? 'bar' : 'line', smooth: panel.type !== 'bar',
+    return {name: label, type: panel.type === 'bar' ? 'bar' : 'line', smooth: false,
             showSymbol: false, connectNulls: true, data: tab.rows.map(r => typeof r[i] === 'number' ? r[i] * (panel.value_scale ?? 1) : r[i]),
             yAxisIndex: onRight ? 1 : 0,
             label: horizontal ? {show:true, position:'right', color:'#24394e', fontSize:12,

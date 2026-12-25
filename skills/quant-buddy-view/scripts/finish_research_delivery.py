@@ -59,7 +59,7 @@ def reply_validation_action(task,turn,plan,state):
     if inputs is None: return None
     return {'command':'validate_agent_reply','script':'scripts/validate_agent_reply.py',
             'params_file':str(C.task_temp_path(task,'reply-validate.json')),
-            'instruction':'页面已验收，尚待回复校验。读取封存合同及其template_file，按实际数据填写draft_file，再执行python scripts/validate_agent_reply.py @params_file；valid=true后原样发送validated_markdown。缺少数据证据时按原取数合同补证，不手工编造、不清空或改用较弱合同；不能靠重复verify_published/recover_delivery完成回复，也不要重新发布或覆盖原页。'}
+            'instruction':'页面已验收，尚待回复校验。读取封存合同及其template_file，按实际数据填写draft_file，再执行python scripts/validate_agent_reply.py @params_file；valid=true后把validated_markdown原文作为最终回复发送，第一行必须是业务标题或正文，不得在开头添加校验状态、发布状态或“以下是最终交付”等元话术。缺少数据证据时按原取数合同补证，不手工编造、不清空或改用较弱合同；不能靠重复verify_published/recover_delivery完成回复，也不要重新发布或覆盖原页。'}
 
 
 def _finish_verified_reply(task,turn,plan,state,reply_text=None):

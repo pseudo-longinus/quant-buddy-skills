@@ -245,8 +245,17 @@ def host_managed_lifecycle():
     }
 
 
+# 「图（片）→ 页面」转换意图。注意：
+# - 泛化通道必须带「片」（图片/圖片），否则「净值曲线图，做成页面」「K线图做成活页」
+#   等研究图表绘制需求会把「图，做成」误判成图片转页面（M07 事故回归）；
+# - 「这张图/该图/本图」等指示性裸「图」需要紧跟转换动词才算上传图转页
+#   （「分析这张图里的数据」不是上传）。
 _EXISTING_FILE_INTENT_RE = re.compile(
-    r"如[图幅]|上图|下图|本图|原图|截图|截圖|附件|上传.{0,12}[图圖]片?|[图圖]片?.{0,12}(?:转|轉|做|生成|发布|發布|活化)|\battachment\b|screenshot\b|uploaded\s+(?:image|file)|user\s+image|\b(?:jpe?g|png|pdf|html)\s*(?:文件|格式)?\s*(?:转|轉|做|生成|发布|發布|活化)",
+    r"如[图幅]|上图|下图|本图|原图|截图|截圖|附件|上传.{0,12}[图圖]片?"
+    r"|[这此本那][张幅个]?.{0,4}[图圖].{0,12}(?:转|轉|做|生成|制作|发布|發布|活化|复刻)"
+    r"|[图圖]片.{0,12}(?:转|轉|做|生成|发布|發布|活化)"
+    r"|\battachment\b|screenshot\b|uploaded\s+(?:image|file)|user\s+image"
+    r"|\b(?:jpe?g|png|pdf|html)\s*(?:文件|格式)?\s*(?:转|轉|做|生成|发布|發布|活化)",
     re.I,
 )
 # Pattern A: Image/file TO page (conversion intent)
@@ -1200,8 +1209,22 @@ def read_params(argv, env_var="VIEW_PARAMS"):
     raw = os.environ.get(env_var, "").strip()
     if not raw and len(argv) >= 1:
         if argv[0].startswith("@"):
-            with open(argv[0][1:], "r", encoding="utf-8-sig") as f:
-                raw = f.read()
+            # M6：显式传了 @file 就绝不回退 stdin——文件缺失/空白立即报错退出，
+            # 避免无人值守进程在 stdin 上挂死数分钟。
+            params_path = argv[0][1:]
+            try:
+                with open(params_path, "r", encoding="utf-8-sig") as f:
+                    raw = f.read()
+            except OSError as exc:
+                emit({"code": 1, "error": "PARAMS_FILE_NOT_FOUND",
+                      "message": f"参数文件不存在或不可读: {params_path}（{exc}）",
+                      "hint": "确认 @file 路径正确；不要再传入空参数时回退等待 stdin。"})
+                sys.exit(1)
+            if not raw.strip():
+                emit({"code": 1, "error": "EMPTY_PARAMS_FILE",
+                      "message": f"参数文件为空: {params_path}；请写入 JSON 参数后重试。",
+                      "hint": "@file 已显式指定，不会回退读取 stdin；空文件视为调用错误。"})
+                sys.exit(1)
         else:
             raw = " ".join(argv)
             from_argv = True

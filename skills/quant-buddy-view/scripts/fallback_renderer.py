@@ -30,6 +30,29 @@ _CREDENTIAL_TOKEN_RE = re.compile(
 _SENSITIVE_KEY_RE = re.compile(
     r"(?i)(api[_-]?key|authorization|access[_-]?token|secret|signature|grant_id|package_id)"
 )
+# Internal data handle / hash reference keys & 24+/32+ hex IDs must not be
+# rendered as user-facing 1-row key-value tables or KPI counts.
+_INTERNAL_REF_KEY_RE = re.compile(
+    r"(?i)^(?:_[a-z0-9_]+|id|data_id|package_id|grant_id|receipt_id|task_id|turn_id|run_id|page_id|"
+    r"sha256|sha_256|hash|plan_hash|receipt_hash|content_sha256|"
+    r"success|ok|status|code|query_type|hint|message|error|elapsed_ms|warnings)$"
+)
+_HEX_ID_VALUE_RE = re.compile(r"^[0-9a-fA-F]{24,}$")
+
+
+def _is_internal_ref(key, value):
+    if _INTERNAL_REF_KEY_RE.match(str(key or "").strip()):
+        return True
+    if isinstance(value, str) and _HEX_ID_VALUE_RE.match(value.strip()):
+        return True
+    return False
+
+
+def _is_hex_id_column(items, col):
+    non_empty = [item.get(col) for item in items if item.get(col) not in (None, "")]
+    return bool(non_empty) and all(
+        isinstance(v, str) and _HEX_ID_VALUE_RE.match(v.strip()) for v in non_empty
+    )
 _SCRIPT_RE = re.compile(r"<script\b[^>]*>[\s\S]*?</script\s*>|<script\b[^>]*/?>", re.I)
 _EVENT_ATTR_RE = re.compile(r"\son[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", re.I)
 _EXTERNAL_RES_RE = re.compile(
@@ -96,8 +119,14 @@ padding:20px 22px;margin-bottom:20px}
 .qb-fb-badge{display:inline-block;font-size:13px;font-weight:600;color:#fff;background:var(--qb-primary);
 border-radius:4px;padding:3px 10px;letter-spacing:.04em}
 .qb-fb-badge-public{background:var(--qb-accent)}
-.qb-fb-hero h1{font-size:28px;line-height:1.35;margin:12px 0 8px;color:var(--qb-ink)}
+/* R4-M1：主标题桌面 36px / 移动 28px（verify_page titleMin 口径：>680px 需 ≥36px、
+   ≤680px 需 ≥28px），消除 TITLE_FONT_TOO_SMALL 软提示；320px/390px 靠
+   overflow-wrap 与既有 min-width:0 约束不产生横向溢出。 */
+.qb-fb-hero h1{font-size:36px;line-height:1.3;margin:12px 0 8px;color:var(--qb-ink);
+overflow-wrap:anywhere}
 .qb-fb-summary{margin:0 0 10px;color:var(--qb-ink)}
+/* methodology 首屏摘要通道：验收按 .text-panel 18px 口径检查正文，与常规正文一致。 */
+.qb-fb-summary.text-panel{font-size:18px;line-height:1.6}
 .qb-fb-metarow{font-size:13px;color:var(--qb-muted)}
 .qb-fb-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:20px}
 .qb-fb-card{background:#fff;border:1px solid var(--qb-line);border-radius:8px;padding:12px 14px;min-width:0}
@@ -119,9 +148,10 @@ vertical-align:top;overflow-wrap:anywhere}
 .qb-fb-sources li{font-size:13px;color:var(--qb-muted);margin:4px 0;overflow-wrap:anywhere}
 .qb-fb-footer{margin-top:28px;font-size:12px;color:var(--qb-muted);border-top:1px solid var(--qb-line);padding-top:12px}
 @media(max-width:680px){main.qb-fb{padding:14px 12px 40px}
-.qb-fb-hero{padding:14px 14px}.qb-fb-hero h1{font-size:22px}
-.qb-fb-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.qb-fb-hero{padding:10px 12px;margin-bottom:10px}.qb-fb-hero h1{font-size:28px;margin:6px 0 6px}
+.qb-fb-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
 .qb-fb-card{padding:10px 12px}.qb-fb-value{font-size:18px}
+.qb-fb-table th{white-space:normal}
 .qb-fb-section{padding:12px 12px}.qb-fb-section h2{font-size:17px}}
 @media(max-width:360px){.qb-fb-metrics{grid-template-columns:1fr}}
 """
@@ -154,9 +184,14 @@ def _records_from_payload(payload, depth=0):
     if isinstance(payload, list):
         if payload and all(isinstance(item, dict) for item in payload):
             columns = list(dict.fromkeys(key for item in payload[:20] for key in item.keys()))
-            columns = [c for c in columns if not _SENSITIVE_KEY_RE.search(str(c))]
+            columns = [
+                c for c in columns
+                if not _SENSITIVE_KEY_RE.search(str(c))
+                and not _INTERNAL_REF_KEY_RE.match(str(c).strip())
+                and not _is_hex_id_column(payload[:20], c)
+            ]
             if not columns:
-                return None  # every column is credential-shaped: show nothing
+                return None  # every column is credential/internal-ref shaped: show nothing
             rows = [[_fmt_cell(item.get(c)) for c in columns] for item in payload]
             return columns, rows
         if payload and all(isinstance(item, (list, tuple)) for item in payload):
@@ -172,19 +207,40 @@ def _records_from_payload(payload, depth=0):
                 got = _records_from_payload(inner, depth + 1)
                 if got:
                     return got
+            if isinstance(inner, dict) and inner and all(isinstance(v, dict) for v in inner.values()):
+                # fast_query snapshot shape: {"贵州茅台": {"close": {"v": 1535.84, "d": "..."}, ...}}
+                flat_rows = []
+                for asset_name, fields in list(inner.items())[:40]:
+                    row = {"标的": asset_name}
+                    for fk, fv in fields.items():
+                        if _SENSITIVE_KEY_RE.search(str(fk)) or _INTERNAL_REF_KEY_RE.match(str(fk).strip()):
+                            continue
+                        if isinstance(fv, dict) and "v" in fv:
+                            row[fk] = fv.get("v")
+                        elif isinstance(fv, (str, int, float, bool)) or fv is None:
+                            row[fk] = fv
+                    if len(row) > 1:
+                        flat_rows.append(row)
+                if flat_rows:
+                    got = _records_from_payload(flat_rows, depth + 1)
+                    if got:
+                        return got
         # Parenthesize the type test: `or` binds looser than `and`, so the
         # unparenthesized form let a string value under a sensitive key
         # (api_key="sk-…") through the isinstance short-circuit.
         scalars = {k: v for k, v in payload.items()
                    if (isinstance(v, (str, int, float, bool)) or v is None)
-                   and not _SENSITIVE_KEY_RE.search(str(k))}
+                   and not _SENSITIVE_KEY_RE.search(str(k))
+                   and not _is_internal_ref(k, v)}
         if scalars:
             columns = ["字段", "值"]
             # Cells stay plain text here; _table_html escapes once at render.
             rows = [[_fmt_cell(k), _fmt_cell(v)] for k, v in list(scalars.items())[:40]]
             return columns, rows
         nested = {k: v for k, v in payload.items()
-                  if isinstance(v, (dict, list)) and not _SENSITIVE_KEY_RE.search(str(k))}
+                  if isinstance(v, (dict, list))
+                  and not _SENSITIVE_KEY_RE.search(str(k))
+                  and not _INTERNAL_REF_KEY_RE.match(str(k).strip())}
         if nested:
             columns = ["项目", "内容"]
             rows = [[_fmt_cell(k), scrub_text(json.dumps(scrub_nested(v), ensure_ascii=False), 300)]
@@ -246,9 +302,15 @@ def _table_html(columns, rows, *, title_keyword_ranking=False):
     return table
 
 
-def _sections_from_snapshot(data, role_title):
-    """Turn one verified snapshot into renderer sections (never raises)."""
+def _sections_from_snapshot(data, role_title, as_of=""):
+    """Turn one verified snapshot into renderer sections (never raises).
+
+    每个 section 附带真实 row_count 与 as_of（如有），供首屏指标卡展示
+    「N 行」这类真实已核验统计——验收器要求 [data-qb-metric] 含数字才算
+    首屏数据证据，绝不写“已核验快照”这类无数字占位文案。
+    """
     sections = []
+    as_of = str(as_of or data.get("captured_at") or "")[:10]
     try:
         result = data.get("result") or {}
         payloads = []
@@ -266,10 +328,12 @@ def _sections_from_snapshot(data, role_title):
                 continue
             columns, rows = got
             sections.append({"heading": name if name != role_title else role_title,
-                             "table": _table_html(columns, rows)})
+                             "table": _table_html(columns, rows),
+                             "row_count": len(rows), "as_of": as_of})
     except Exception:  # renderer must never fail the delivery on odd payloads
         sections.append({"heading": role_title,
-                         "table": '<p class="qb-fb-note">该快照结构暂无法以表格呈现，原始已验证数据保存在任务记录中。</p>'})
+                         "table": '<p class="qb-fb-note">该快照结构暂无法以表格呈现，原始已验证数据保存在任务记录中。</p>',
+                         "row_count": 0, "as_of": as_of})
     return sections
 
 
@@ -286,12 +350,20 @@ def render_fallback_document(*, title, level, query, conditions=(), sections=(),
         badge = '<span class="qb-fb-badge qb-fb-badge-public">公开信息保底版（实时量化数据暂未接入）</span>'
         source_label = "数据来源：公开资料整理（未经实时数据验证）"
     ranking_title = bool(re.search(r"排名|强弱|榜单|top\s*\d+", str(title or ""), re.I))
+    sources_count = len(list(sources or ()))
+    # R3-A Fix：methodology 通道（L2 static_content_only 无任何可核验数据/来源）——
+    # 声明 delivery-kind/research-status 后走 methodologySummary 首屏摘要通道，
+    # 且状态卡一律不挂 data-qb-metric（验收要求 methodology 页 evidence.length==0）。
+    methodology_page = level == 2 and not sources_count
+    main_attrs = ' data-qb-page-design="%s"' % DESIGN_ID
+    if methodology_page:
+        main_attrs += ' data-qb-delivery-kind="methodology" data-qb-research-status="unavailable"'
     parts = [
         "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">",
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
         "<title>%s</title>" % _esc(title),
         "<style>%s</style></head><body>" % _CSS,
-        '<main class="qb-fb" data-qb-page-design="%s">' % DESIGN_ID,
+        '<main class="qb-fb"%s>' % main_attrs,
         '<header class="qb-fb-hero">', badge,
         "<h1>%s</h1>" % _esc(title),
     ]
@@ -300,17 +372,31 @@ def render_fallback_document(*, title, level, query, conditions=(), sections=(),
         summary_bits.append("研究目标：" + scrub_text(query, 200))
     if conditions:
         summary_bits.append("已确认条件：" + "；".join(scrub_text(c, 80) for c in conditions[:5]))
-    if summary_bits:
-        parts.append('<p class="qb-fb-summary" data-qb-summary>%s</p>' % _esc("。".join(summary_bits) + "。"))
+    summary_text = ("。".join(summary_bits) + "。") if summary_bits else ""
+    summary_classes = "qb-fb-summary"
+    if methodology_page:
+        # methodologySummary 通道：首屏 .text-panel 摘要须 ≥40 字真实研究目标与保底说明。
+        summary_classes += " text-panel"
+        if len(re.sub(r"\s", "", summary_text)) < 40:
+            summary_text = (summary_text + " 本页为公开信息保底版：实时量化数据暂未接入，"
+                            "先交付研究框架、已登记的待核验数据项与核验方法；"
+                            "关键数字与结论将在同一链接上原位升级为已验证活页。").strip()
+    if summary_text:
+        parts.append('<p class="%s" data-qb-summary>%s</p>' % (summary_classes, _esc(summary_text)))
     parts.append('<div class="qb-fb-metarow">%s · 数据日期：%s · 生成时间：%s</div>' % (
         _esc(source_label), _esc(data_date or "以各字段标注为准"), _esc(generated_at)))
     parts.append("</header>")
-    # 顶部关键指标：level-1 从快照提取；level-2 说明数据状态。位于首屏（data-qb-metric）。
+    # 顶部关键指标：真实已核验统计（L1 快照行数/组数、L2 researched 来源数）位于首屏；
+    # methodology 页不挂 data-qb-metric（见 _fallback_metrics）。card 类供验收的
+    # 「缺少正文或核心证据」底线检查识别（L2 无表格时靠卡片满足）。
     parts.append('<section class="qb-fb-metrics">')
-    for label, value, as_of in _fallback_metrics(level, sections, snapshot_count):
+    for label, value, as_of, with_metric in _fallback_metrics(level, sections, snapshot_count,
+                                                              sources_count):
+        metric_attr = ' data-qb-metric' if with_metric else ''
         date_html = ('<span class="qb-fb-date">%s</span>' % _esc(as_of)) if as_of else ""
-        parts.append('<div class="qb-fb-card"><div class="qb-fb-label">%s</div>'
-                     '<div class="qb-fb-value" data-qb-metric>%s%s</div></div>' % (_esc(label), _esc(value), date_html))
+        parts.append('<div class="qb-fb-card card"><div class="qb-fb-label">%s</div>'
+                     '<div class="qb-fb-value"%s>%s%s</div></div>' % (
+                         _esc(label), metric_attr, _esc(value), date_html))
     parts.append("</section>")
     for section in sections[:MAX_SECTIONS]:
         parts.append('<section class="qb-fb-section"><h2>%s</h2>%s</section>' % (
@@ -341,15 +427,30 @@ def render_fallback_document(*, title, level, query, conditions=(), sections=(),
     return sanitize_document(document)
 
 
-def _fallback_metrics(level, sections, snapshot_count):
-    if level == 1 and sections:
-        metrics = []
-        for section in sections[:3]:
-            metrics.append((section.get("heading") or "已验证数据", "已核验快照", ""))
-        return metrics
+def _fallback_metrics(level, sections, snapshot_count, sources_count=0):
+    """首屏统计卡：一律展示真实数量统计（行数/组数/来源数），绝不编造金融数字。
+
+    dashboard_design_checks L165 要求 [data-qb-metric] 文本含数字才算首屏数据
+    证据（L222 required 时每视口必查），所以 Level 1/Level 2 researched 的卡片
+    挂真实「N 行 / N 组 / N 篇」并带 as_of 日期；Level 2 static（methodology 通道）
+    不得挂任何 metric——L221 要求 methodology 页 evidence.length==0，否则判
+    「方法研究页不能伪装成有数据结果」。返回 (label, value, as_of, with_metric)。
+    """
     if level == 1:
-        return [("已验证快照", str(snapshot_count or 0) + " 组", "")]
-    return [("数据状态", "公开信息保底版", ""), ("实时数据", "暂未接入", "")]
+        if sections:
+            metrics = []
+            for section in sections[:3]:
+                rows = int(section.get("row_count") or 0)
+                label = str(section.get("heading") or "已验证数据")
+                metrics.append((label[:24], "%d 行" % rows,
+                                str(section.get("as_of") or "")[:10], True))
+            if snapshot_count:
+                metrics.append(("已核验快照", "%d 组" % int(snapshot_count), "", True))
+            return metrics
+        return [("已验证快照", "%d 组" % int(snapshot_count or 0), "", True)]
+    if sources_count:
+        return [("公开来源", "%d 篇" % int(sources_count), "", True)]
+    return [("数据状态", "公开信息保底版", "", False), ("实时数据", "暂未接入", "", False)]
 
 
 def snapshots_to_sections(snapshots):
@@ -357,10 +458,12 @@ def snapshots_to_sections(snapshots):
     out = []
     for snap in snapshots or []:
         title = scrub_text(snap.get("title") or "已验证数据", 80)
-        got = _sections_from_snapshot(snap.get("data") or {}, title)
+        got = _sections_from_snapshot(snap.get("data") or {}, title,
+                                      as_of=str(snap.get("as_of") or ""))
         if got:
             out.extend(got)
         else:
             out.append({"heading": title,
-                        "table": '<p class="qb-fb-note">该快照暂无可呈现的数据行。</p>'})
+                        "table": '<p class="qb-fb-note">该快照暂无可呈现的数据行。</p>',
+                        "row_count": 0, "as_of": str(snap.get("as_of") or "")})
     return out

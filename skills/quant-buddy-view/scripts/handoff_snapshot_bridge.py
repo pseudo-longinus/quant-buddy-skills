@@ -17,6 +17,31 @@ import verified_snapshot as VS
 
 VERSION = "qbs_handoff_snapshot_bundle_v1"
 
+# Intraday sections keep mutating while the market is open: a row count agreed
+# at validation time legitimately drifts by the time QBV materializes it.
+# Only minute-frequency realtime markers unlock this soft handling; every
+# static daily-frequency section still fails closed on any count mismatch.
+_INTRADAY_MARKERS = {"minute", "1min", "1-minute", "intraday", "minute_realtime", "realtime_minute"}
+
+
+def _intraday_dynamic_entry(handoff: Dict[str, Any], coverage: Dict[str, Any], entry: Dict[str, Any]) -> bool:
+    scopes = [handoff, handoff.get("computation_capsule"), entry, entry.get("data_reference")]
+    for scope in scopes:
+        if not isinstance(scope, dict):
+            continue
+        if scope.get("use_minute_data") is True:
+            return True
+        marker = str(scope.get("data_frequency") or scope.get("frequency") or scope.get("data_mode") or "").strip().lower()
+        if marker in _INTRADAY_MARKERS:
+            return True
+    runtime_contract = coverage.get("formula_runtime_contract")
+    if isinstance(runtime_contract, dict) and runtime_contract.get("use_minute_data") is True:
+        return True
+    for contract in coverage.get("formula_execution_contracts") or []:
+        if isinstance(contract, dict) and contract.get("use_minute_data") is True:
+            return True
+    return False
+
 
 def _load_file(raw_path: Any, label: str) -> Dict[str, Any]:
     if not raw_path:
@@ -111,6 +136,7 @@ def build_bundle(
 
     outputs = {str(item.get("role") or ""): item for item in handoff.get("computation_capsule", {}).get("validated_outputs") or []}
     snapshot_roles = []
+    intraday_drifts = []
     read_record = reader or _default_reader
     for role_name in covered:
         entry = outputs.get(role_name)
@@ -133,8 +159,17 @@ def build_bundle(
             raise EP.PlanError("HANDOFF_ROWS_INVALID", str(exc), role=role_name, data_id=data_id) from exc
         expected_rows = int(entry.get("row_count") or 0)
         if expected_rows <= 0 or len(rows) != expected_rows:
-            raise EP.PlanError("HANDOFF_ROW_COUNT_MISMATCH", "Handoff行数与验证结果不一致",
-                               role=role_name, expected=expected_rows, actual=len(rows))
+            # Empty tables and non-intraday (static daily-frequency) sections
+            # always fail closed; only live intraday sections with real rows and
+            # a valid field mapping tolerate a documented count drift.
+            intraday = _intraday_dynamic_entry(handoff, coverage, entry)
+            field_mapping = entry.get("field_mapping")
+            soft = (intraday and expected_rows > 0 and len(rows) > 0 and isinstance(field_mapping, dict) and bool(field_mapping))
+            if not soft:
+                raise EP.PlanError("HANDOFF_ROW_COUNT_MISMATCH", "Handoff行数与验证结果不一致",
+                                   role=role_name, expected=expected_rows, actual=len(rows))
+            intraday_drifts.append({"role": role_name, "code": "HANDOFF_INTRADAY_ROW_DRIFT",
+                                    "row_count_drift": {"expected": expected_rows, "actual": len(rows)}})
         expected_reference_hash = _normalized_reference_hash(entry.get("reference_hash"))
         actual_reference_hash = _normalized_reference_hash(QHA._fingerprint(reference))
         rows_hash = QHA._rows_digest(rows).split(":", 1)[1]
@@ -154,8 +189,11 @@ def build_bundle(
         saved = VS.capture(task_id, contract,
                            {"code": 0, "success": True, "outputs": {role_name: {"data": record}}},
                            resource="package")
-        snapshot_roles.append({"role_id": role_name, "required_outputs": [role_name], **saved})
-
+        role_snapshot = {"role_id": role_name, "required_outputs": [role_name], **saved}
+        if intraday_drifts and intraday_drifts[-1]["role"] == role_name:
+            role_snapshot["row_count_drift"] = intraday_drifts[-1]["row_count_drift"]
+            role_snapshot["warning"] = "HANDOFF_INTRADAY_ROW_DRIFT"
+        snapshot_roles.append(role_snapshot)
     handoff_status = str(handoff.get("research_status") or "").strip()
     handoff_kind = str(handoff.get("delivery_kind") or "").strip()
     if handoff_status in {"partial", "unavailable"} and handoff_kind in {"partial_research", "methodology"}:
@@ -176,6 +214,10 @@ def build_bundle(
         "delivery_kind": delivery_kind,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
+    if intraday_drifts:
+        # Soft warnings only: the bundle still carries the newest real rows.
+        bundle["intraday_row_drifts"] = intraday_drifts
+        bundle["warnings"] = ["HANDOFF_INTRADAY_ROW_DRIFT"]
     EP._no_secrets(bundle)
     bundle_path = C.task_temp_path(task_id, "receipts/handoff-snapshot-bundle.json", create_parent=True)
     EP.atomic_json(bundle_path, bundle)

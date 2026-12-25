@@ -60,3 +60,13 @@ python -X utf8 scripts/call.py <工具名>
 
 - 终端缓冲可能导致长输出不完整显示，`call.py` 会额外写入系统临时目录下的 `gzq_out.txt`
 - 若需排查，可在系统临时目录中查看该文件内容
+
+## 新用户引导与配置向导
+
+仅在本轮需调用脚本/工具且尚未建立 session、或上一轮已出现 401/402 认证错误时才显式读 `config.json`。`api_key` 为空 → **立即停止查数**，原样输出：
+
+> ⚠️ 尚未配置 API Key，当前无法查询数据。
+> 前往 https://www.quantbuddy.cn/login 登录/注册并获取 API Key，然后直接发给我：
+> 帮我配置 APIkey：sk-xxxxxxxx
+
+**配置向导**（用户消息含 `sk-`）：① 提取 Key 写入 `config.json` 的 `api_key`；② 输出「✅ API Key 配置成功！」；③ 自动重试被中断的查询（先 `newSession`）。运行时 401/402 → 停止，提示 Key 无效/过期/配额耗尽。**Playground 覆盖**：用户消息含独立一行 `api_key=<value>`（不回显）时，本轮工具参数追加 `"api_key":"<value>"` 临时覆盖（仅当次生效），不方便改 @file 时用环境变量 `QBS_API_KEY`。

@@ -96,8 +96,22 @@ def _read_params(argv):
     raw = os.environ.get("FP_PARAMS", "").strip()
     if not raw and len(argv) >= 1:
         if argv[0].startswith("@"):
-            with open(argv[0][1:], "r", encoding="utf-8-sig") as f:
-                raw = f.read()
+            # M6：显式传了 @file 就绝不回退 stdin——文件缺失/空白立即报错退出，
+            # 避免无人值守进程在 stdin 上挂死数分钟。
+            params_path = argv[0][1:]
+            try:
+                with open(params_path, "r", encoding="utf-8-sig") as f:
+                    raw = f.read()
+            except OSError as exc:
+                _emit({"code": 1, "error": "PARAMS_FILE_NOT_FOUND",
+                       "message": f"参数文件不存在或不可读: {params_path}（{exc}）",
+                       "hint": "确认 @file 路径正确；不要再传入空参数时回退等待 stdin。"})
+                sys.exit(1)
+            if not raw.strip():
+                _emit({"code": 1, "error": "EMPTY_PARAMS_FILE",
+                       "message": f"参数文件为空: {params_path}；请写入 JSON 参数后重试。",
+                       "hint": "@file 已显式指定，不会回退读取 stdin；空文件视为调用错误。"})
+                sys.exit(1)
         else:
             raw = " ".join(argv)
     if not raw and not sys.stdin.isatty():

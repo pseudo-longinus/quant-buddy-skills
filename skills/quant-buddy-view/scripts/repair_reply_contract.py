@@ -101,8 +101,14 @@ def repair(params):
                 _fail('REPLY_REPAIR_NOT_ELIGIBLE', '仅纠正无单股证据且由发布元数据自动误配的单股深度合同')
             metadata = {k:remote.get(k) for k in ('title','description')}
             metadata['user_query'] = query
-            if not SP._is_screening_publish({'user_query': query}):
-                _fail('REPLY_REPAIR_NOT_SCREENING', '没有明确的筛选研究依据，不自动降低合同要求')
+            # 筛选研究之外，市场级/指数级/行业/策略回测/多标的/宏观日历/复盘等非单股研究
+            # 被自动误配 single_stock_deep_dive_v1 时同样允许安全降级回通用交付合同。
+            if SP._is_screening_publish(metadata):
+                reason = 'automatic_single_stock_contract_for_screening'
+            elif SP._is_non_single_stock_publish(metadata):
+                reason = 'automatic_single_stock_contract_for_non_single_stock_research'
+            else:
+                _fail('REPLY_REPAIR_NOT_NON_SINGLE_STOCK', '没有明确的筛选或市场级/行业/策略/多标的/复盘等非单股研究依据，不自动降低合同要求')
             metadata['agent_reply_template'] = dict(SP._GENERIC_LIVE_PAGE_REPLY_TEMPLATE)
             metadata['page_context'] = SP._infer_page_context_from_publish_params(metadata,template_ref='generic_live_page_delivery_v1')
             fixed_record = {**remote,**metadata,'url':contract['public_url']}
@@ -120,7 +126,7 @@ def repair(params):
             report = {'code':0,'dry_run':not params.get('execute',False),'page_id':page,
                       'old_sha256':current_hash,'new_sha256':new_hash,
                       'old_template_ref':template,'new_template_ref':repaired['template_ref'],
-                      'reason':'automatic_single_stock_contract_for_screening','publication':identity}
+                      'reason':reason,'publication':identity}
             if not params.get('execute'): return report
             if state.get('execution_status') == 'succeeded':
                 _fail('REPLY_REPAIR_ALREADY_FINISHED', '已完成的历史回复不在维护纠错范围')

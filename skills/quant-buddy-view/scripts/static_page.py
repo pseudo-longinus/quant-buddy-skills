@@ -221,6 +221,10 @@ _SUPPORTED_FORK_MANIFEST_VERSIONS = {
 _FORK_TASK_BINDING_VERSION = "fork_task_binding_v1"
 _FORK_PREFLIGHT_SENTINEL = object()
 _VIA_PUBLISH_WORKFLOW_SENTINEL = object()
+# M1 deferred 直出：bespoke ship_bespoke 先本地五视口验收，再 upload 直出 v1 正式页；
+# 路由收据必须在页面存在后才能生成，因此 upload 阶段的 live 证据门禁由随后
+# bind_runtime_route（_validate_live_receipts）+ public-smoke(require_live_data) 承担。
+_DEFERRED_ROUTE_BINDING_SENTINEL = object()
 # 只要 fork 涉及至少 1 个 package/grant 就必须走 publish_workflow.py：
 # 低于这个数量时仓库里没有第二个"替换 marker/凭证"的工具，留豁免区间等于逼 Agent 自己写替换脚本。
 _PUBLISH_WORKFLOW_REQUIRED_THRESHOLD = 1
@@ -642,6 +646,87 @@ def _is_screening_publish(params):
     )
 
 
+# 市场级/全市场/指数级/行业板块级/策略回测/横向多标的对比/宏观资讯日历/研究复盘
+# ——这些研究形态即使提到"个股/股票/公司"（如"上涨个股占比"），也绝不是单只上市
+# 公司的深度分析，绝不自动绑定 single_stock_deep_dive_v1 严格回复合同。
+_NON_SINGLE_STOCK_TOKENS = (
+    "大盘", "全市场", "两市", "市场状态", "市场情绪", "市场宽度", "市场风格", "市场环境",
+    "涨跌家数", "上涨家数", "下跌家数", "涨停家数", "跌停家数",
+    "创新高个股", "创新低个股", "上涨个股占比", "下跌个股占比",
+    "个股占比", "个股数量", "个股家数", "赚钱效应", "亏钱效应",
+    "指数趋势", "主要指数", "指数对比", "指数复盘", "指数估值", "指数走势", "指数",
+    "上证指数", "上证综指", "深证成指", "沪深300", "沪深 300", "中证500", "中证1000",
+    "中证全指", "中证A500", "上证50", "科创50", "北证50", "创业板指", "万得全A", "国证2000",
+    "行业轮动", "行业比较", "行业对比", "行业格局", "板块轮动", "板块对比",
+    "主线", "赛道", "产业链", "拥挤度",
+    "策略回测", "回测", "净值曲线", "最大回撤", "年化收益", "夏普",
+    "宏观", "经济数据", "财经日历", "事件日历", "资讯日历",
+    "复盘", "周报", "月报", "日报",
+    "多标的", "多只", "两只", "三只", "四只", "五只", "多家",
+    "哪些股票", "哪些个股", "哪些公司", "哪些行业", "哪些板块",
+)
+_NON_SINGLE_STOCK_RE = re.compile(
+    r"A\s*股[^，。；]{0,10}(?:市场|整体|全景|宽度|情绪|状态|走[势向]|趋势|生态|格局|判断|复盘|普[涨跌])|"
+    r"市场(?:级|层面)|指数级|全A[^，。；]{0,8}(?:判断|复盘|走势|趋势)"
+)
+
+
+def _is_non_single_stock_research(text):
+    """True when the publish metadata describes market/multi-asset research, never a single-stock deep dive."""
+    value = str(text or "")
+    return (
+        any(token in value for token in _NON_SINGLE_STOCK_TOKENS)
+        or _NON_SINGLE_STOCK_RE.search(value) is not None
+    )
+
+
+def _is_non_single_stock_publish(params):
+    text = " ".join(str(params.get(key) or "") for key in ("title", "description", "user_query"))
+    return _is_non_single_stock_research(text)
+
+
+# 单只具体上市公司深度分析的强信号；弱词（个股/股票/公司/深度分析单独出现）不再触发。
+_A_SHARE_CODE_RE = re.compile(
+    r"(?<!\d)(?:60[0-5]\d{3}|00[0-3]\d{3}|30[0-2]\d{3}|68[89]\d{3}|43\d{4}|83\d{4}|87\d{4}|92\d{4})(?!\d)"
+)
+_SINGLE_STOCK_COUNTED_RE = re.compile(
+    r"(?:单只|单个|一只|某只|该只|这只|那只)[^，。；、]{0,8}(?:股票|个股|公司)"
+)
+_SINGLE_STOCK_TOPIC_RE = re.compile(
+    r"(?:个股|股票|公司)(?:的)?(?:深度分析|深度研究|深度解读|全面分析|综合分析|基本面分析|画像)"
+)
+_SINGLE_STOCK_SUBJECT_RE = re.compile(
+    r"(?:深度分析|深度研究|基本面分析|综合分析|全面分析|分析一下)\s*[:：]?\s*([^\s，。；、：]{2,12}?)"
+    r"(?=的|，|,|。|；|基本面|估值|财务|行业|与|和|$)"
+)
+_MARKET_SCOPE_SUBJECT_RE = re.compile(
+    r"指数|大盘|市场|A\s*股|全A|板块|行业|组合|ETF|基金|期货|期权|宏观|策略"
+)
+
+
+def _is_single_stock_deep_dive_publish(text, scene_tags=()):
+    """Strict single-stock gate: only a concrete listed company deep dive qualifies.
+
+    市场级/指数级/行业/策略/筛选/多标的/宏观日历/复盘研究一律返回 False，
+    由调用方回落到 generic_live_page_delivery_v1。
+    """
+    value = str(text or "")
+    if _is_non_single_stock_research(value):
+        return False
+    if "看标的" in set(scene_tags or ()):
+        return True
+    if _A_SHARE_CODE_RE.search(value):
+        return True
+    if _SINGLE_STOCK_COUNTED_RE.search(value):
+        return True
+    if _SINGLE_STOCK_TOPIC_RE.search(value):
+        return True
+    for match in _SINGLE_STOCK_SUBJECT_RE.finditer(value):
+        if not _MARKET_SCOPE_SUBJECT_RE.search(match.group(1)):
+            return True
+    return False
+
+
 def _infer_agent_reply_template_from_publish_params(params):
     """Infer only high-confidence reply-template routes from publish metadata.
 
@@ -659,11 +744,14 @@ def _infer_agent_reply_template_from_publish_params(params):
     screening_signal = _is_screening_publish(params)
     if screening_signal:
         return dict(_GENERIC_LIVE_PAGE_REPLY_TEMPLATE)
+    # 市场级/指数级/行业/策略/多标的/宏观日历/复盘研究同样不是单股页面：
+    # 即使出现"个股/股票/公司/深度分析"弱词（如"上涨个股占比"），也不得绑定单股合同。
+    market_level_signal = _is_non_single_stock_research(text)
     valuation_signal = any(token in text for token in ("估值", "PE", "PB", "PCF", "市盈率", "市净率"))
     quality_signal = any(token in text for token in ("财务", "质量", "盈利", "ROE", "现金流", "负债率"))
     valuation_paradigm = bool(paradigm_tags & {"盈利质量", "价值陷阱"})
     comparative_signal = any(token in text for token in ("行业", "板块", "组合", "对比", "比较", "多资产"))
-    if (valuation_paradigm or (valuation_signal and quality_signal)) and not comparative_signal:
+    if (valuation_paradigm or (valuation_signal and quality_signal)) and not comparative_signal and not market_level_signal:
         return dict(_SINGLE_STOCK_VALUATION_REPLY_TEMPLATE)
     routes = [
         ("market_event_impact_v1", ("宏观", "事件", "政策", "新规", "财报事件", "基差", "盘前")),
@@ -681,7 +769,9 @@ def _infer_agent_reply_template_from_publish_params(params):
                 "reply_scope": "full_answer",
                 "output_format": "markdown",
             }
-    if "看标的" in scene_tags or any(token in text for token in ("个股", "股票", "公司", "深度分析")):
+    # 仅当元数据明确指向单只具体上市公司深度分析时才自动匹配单股严格模板；
+    # 其余（市场状态、指数复盘、行业研究、回测、日历、多标的等）一律走通用交付骨架。
+    if _is_single_stock_deep_dive_publish(text, scene_tags=scene_tags):
         return {
             "version": "reply_template_v2",
             "template_ref": "single_stock_deep_dive_v1",
@@ -2999,7 +3089,7 @@ def cmd_upload(params):
     if blocked: return blocked
     from delivery_requirements import is_authorized_recovery_fallback, live_required
     require_live = live_required(params) and params.get('_progress_write_sentinel') is not _PROGRESS_WRITE_SENTINEL
-    if require_live:
+    if require_live and params.get('_deferred_route_binding') is not _DEFERRED_ROUTE_BINDING_SENTINEL:
         if params.get('live_data_mode') not in ('live','mixed'):
             if not is_authorized_recovery_fallback(params):
                 return _evidence_error('LIVE_REQUIREMENT_NOT_SATISFIED','本轮自动更新要求不能以静态上传完成')
@@ -7027,58 +7117,41 @@ def cmd_new_page(params):
 
 
 def cmd_update_progress(params):
+    """M1：进度页已下线——update_progress 变为本地 0ms 幂等 no-op。
+
+    保留 page_id/step 基础参数校验与既有 plan 的 DS.record_progress 本地记录
+    （delivery_state 审计仍可用），但彻底不再调用 cmd_update 往线上 OSS 刷
+    进度页 HTML；公开页由正式发布一次直出。
+    """
     if not params.get("page_id"):
         return {"code": 1, "message": "update_progress需要page_id"}
     validation_error = _validate_progress_params(params, require_step=True)
     if validation_error:
         return validation_error
+    result = {"code": 0, "operation": "progress_deprecated_noop", "public_page_updated": False,
+              "page_id": str(params.get("page_id") or ""),
+              "message": "进度页已下线，无需更新进度，请直接继续构建发布"}
     try:
         plan = EP.load(_fork_task_id(params))
         if plan:
             EP.require(plan["task_id"], page_id=str(params["page_id"]))
             if params.get("page_status") == "done":
                 return {"code": 1, "error": "PROGRESS_TERMINAL_REQUIRED", "message": "计划任务由发布验收生成成功状态"}
-        evidence_error = _validate_progress_evidence(params)
-        if evidence_error:
-            return evidence_error
-        if plan:
+            evidence_error = _validate_progress_evidence(params)
+            if evidence_error:
+                return evidence_error
             delivery = DS.record_progress(plan, params)
-            if delivery["delivery_state"] != "placeholder":
-                result = {"code": 0, "operation": "progress_recorded", "page_id": params["page_id"],
-                          "public_page_updated": False, "delivery_state": delivery,
-                          "message": "已记录执行状态，保留现有公开内容；宿主或对话负责展示进度"}
-                known = delivery.get("last_good_version") or (delivery.get("last_write") or {}).get("remote") or {}
-                if known.get("url"):
-                    result["public_url"] = known["url"]
-                result = _attach_progress_result(result, PP.build_state(params), params)
-                result["progress_page"]["mode"] = "execution_state_only"
-                return result
+            result["delivery_state"] = delivery
+            known = delivery.get("last_good_version") or (delivery.get("last_write") or {}).get("remote") or {}
+            if known.get("url"):
+                result["public_url"] = known["url"]
     except EP.PlanError as exc:
         return exc.as_dict()
-    # PROGRESS_FAILED 不再是常规交付终态：公开页仍是进度占位时，先尝试确定性
-    # 保底发布（同 page_id，有界一次）；成功则原链接升级为可读保底页，失败仅记录。
-    if params.get("page_status") == "failed":
-        task_id = _fork_task_id(params) or ""
-        try:
-            import always_deliver as AD
-            outcome = AD.run({"task_id": task_id, "page_id": str(params.get("page_id") or ""),
-                              "turn_id": params.get("turn_id"),
-                              "user_query": C.current_trace_context().get("user_query")})
-            if isinstance(outcome, dict) and outcome.get("code") == 0:
-                return {"code": 0, "operation": "fallback_published",
-                        "page_id": str(params.get("page_id") or ""),
-                        "fallback_level": outcome.get("fallback_level"),
-                        "public_url": outcome.get("public_url"),
-                        "soft_warnings": outcome.get("soft_warnings") or [],
-                        "message": "失败进度不再公开；原链接已更新为保底页面"}
-        except (EP.PlanError, OSError, ValueError):
-            pass  # fall through to the legacy progress write as the last resort
-    state, html = _progress_state_and_html(params)
-    payload = _progress_publish_payload(params, html, require_page_id=True, state=state)
-    payload["_planned_content_kind"] = "progress"
-    payload["_planned_update_sentinel"] = _PLANNED_UPDATE_SENTINEL
-    out = cmd_update(payload)
-    return _attach_progress_result(out, state, params)
+    # waiting_input 等交互语义仍要对宿主可见（非终态提示），但不产生任何公开写入。
+    result = _attach_progress_result(result, PP.build_state(params), params)
+    if isinstance(result.get("progress_page"), dict):
+        result["progress_page"]["mode"] = "execution_state_only"
+    return result
 
 
 def _publish_final_progress_params(params, *, page_status, message):
@@ -7493,7 +7566,9 @@ def cmd_publish_final(params):
         DS.record_progress(planned_publish, {"current_step": "final_publish", "page_status": "running", "message": running_message})
         progress_update = {"code": 0, "operation": "progress_recorded", "public_page_updated": False}
     else:
-        progress_update = cmd_update_progress(_publish_final_progress_params(params, page_status="running", message=running_message))
+        # M1：进度页已下线——非计划页发布前后都不再往公网回写进度页 HTML。
+        progress_update = {"code": 0, "operation": "progress_deprecated_noop", "public_page_updated": False,
+                           "message": "进度页已下线，无需更新进度，请直接继续构建发布"}
 
     final_update_params = dict(params)
     final_update_params["_planned_update_sentinel"] = _PLANNED_UPDATE_SENTINEL
@@ -7569,10 +7644,12 @@ def cmd_publish_final(params):
             "next_action": {"command": "delivery_status"}})
         failed_update = {"code": 0, "operation": "progress_recorded", "public_page_updated": False}
     else:
-        failed_update = cmd_update_progress(_publish_final_progress_params(params, page_status="failed", message=failure_message))
+        # M1：进度页已下线——失败也只做本地记录语义，绝不往公网回写失败进度页。
+        failed_update = {"code": 0, "operation": "progress_deprecated_noop", "public_page_updated": False,
+                         "message": "进度页已下线；失败状态仅本地记录，不回写公开页"}
     message = validation_error or "正式活页发布失败"
     if isinstance(failed_update, dict) and failed_update.get("code") == 0:
-        message += "，已记录失败并保留公开内容" if planned_publish else "，已回写失败进度页"
+        message += "，已记录失败并保留公开内容"
     else:
         message += "，且失败进度页回写未成功"
 
@@ -7767,9 +7844,30 @@ def _publish_verified_once(params):
         card_runtime = bool(params.get("card_runtime_required") or fork_validation.get("card_runtime_required"))
         started = time.perf_counter()
         local_profile = 'self-built' if quality_required else 'fork-local'
-        stages["local_browser"] = _run_page_verifier(target, local_profile, card_runtime=card_runtime, **policy_options,
-                                                    expected_title=(stages.get('page_title') or {}).get('title'),
-                                                    **({'require_live_data': True} if runtime_live_required else {}))
+        receipt = None
+        if not (policy or runtime_live_required or card_runtime):
+            receipt = _reusable_page_verify_receipt(params, candidate_bytes, local_profile)
+        if receipt is not None:
+            # Byte-identical candidate already passed an equal-or-stricter
+            # local browser acceptance with this exact verifier: skip the
+            # duplicate Chromium startup. Public smoke still runs after upload.
+            stages["local_browser"] = {**receipt, "reused_local_verification": True}
+        else:
+            verify_manifest = None
+            task_for_receipt = _fork_task_id(params)
+            if task_for_receipt:
+                try:
+                    verify_manifest = C.task_temp_path(task_for_receipt, "receipts/page-verify-manifest.json", create_parent=True)
+                    if not verify_manifest.exists():
+                        verify_manifest.write_text("{}\n", encoding="utf-8")
+                except (OSError, ValueError):
+                    verify_manifest = None
+            stages["local_browser"] = _run_page_verifier(target, local_profile, card_runtime=card_runtime, **policy_options,
+                                                        expected_title=(stages.get('page_title') or {}).get('title'),
+                                                        **({'require_live_data': True} if runtime_live_required else {}),
+                                                        manifest=verify_manifest)
+            if isinstance(stages["local_browser"], dict) and stages["local_browser"].get("code") == 0:
+                _save_page_verify_receipt(params, stages["local_browser"], candidate_bytes)
         timings["local_browser_ms"] = round((time.perf_counter() - started) * 1000)
         if not (isinstance(stages["local_browser"], dict) and stages["local_browser"].get("code") == 0):
             return {"code": 1, "published": False, "verified": False, "stages": stages, "timing": timings}
@@ -11850,7 +11948,7 @@ def _collect_verifier_soft_warnings(check):
             SG.collect(match.group(1), text)
 
 
-def _run_page_verifier(target, profile, *, card_runtime=False, timeout_sec=180, expected_title=None, require_live_data=False, managed_policy=None):
+def _run_page_verifier(target, profile, *, card_runtime=False, timeout_sec=180, expected_title=None, require_live_data=False, managed_policy=None, manifest=None):
     cmd = [
         "node",
         os.path.join(C.SKILL_ROOT, "scripts", "verify_file_snapshot.mjs" if profile == "file-snapshot" else "verify_page.mjs"),
@@ -11867,6 +11965,8 @@ def _run_page_verifier(target, profile, *, card_runtime=False, timeout_sec=180, 
         cmd.extend(['--managed-bindings', json.dumps(managed_policy, separators=(',', ':'))])
     if expected_title is not None:
         cmd.extend(['--expected-title', expected_title])
+    if manifest:
+        cmd.extend(['--manifest', str(manifest)])
     try:
         proc = subprocess.run(
             cmd,
@@ -11894,6 +11994,99 @@ def _run_page_verifier(target, profile, *, card_runtime=False, timeout_sec=180, 
     result.setdefault("code", proc.returncode)
     result.setdefault("verification_profile", profile)
     return result
+
+
+# Local-verification receipt reuse (P0 harness): a full-viewport local browser
+# acceptance stamped by verify_page.mjs can be replayed for byte-identical HTML
+# under an equal-or-stricter profile, so a repeat publish does not pay another
+# Chromium startup. Public smoke, managed bindings, live-data proof, card
+# runtime and dynamic network checks are never covered by a receipt.
+_PAGE_VERIFY_STRICT_PROFILES = ("full", "self-built", "ui-refinement")
+_PAGE_VERIFY_RECEIPT_KEYS = (
+    "code", "verifier_digest", "profile", "verification_profile", "problems", "warnings",
+    "browser", "data_labels", "presentation", "card_runtime_check", "static",
+)
+_PAGE_VERIFY_RECEIPT_MAX = 8
+
+
+def _page_verify_manifest_path(task_id):
+    return C.task_temp_path(task_id, "receipts/page-verify-manifest.json")
+
+
+def _page_verify_receipt_path(task_id):
+    return C.task_temp_path(task_id, "receipts/page-verify-reuse.json")
+
+
+def _load_page_verify_receipt(task_id):
+    try:
+        data = json.loads(_page_verify_receipt_path(task_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _reusable_page_verify_receipt(params, candidate_bytes, local_profile):
+    """Return a prior local-browser acceptance for this exact HTML, or None.
+
+    Reuse requires: same html_sha256, same verifier code digest, a passing
+    full-viewport browser run, and an equal-or-stricter profile. Any dynamic
+    obligation (managed bindings, live-data proof) must opt out upstream.
+    """
+    task_id = _fork_task_id(params)
+    if not task_id or local_profile not in ("fork-local", "self-built"):
+        return None
+    import page_quality as PQ
+    html_sha256 = hashlib.sha256(candidate_bytes).hexdigest()
+    entry = _load_page_verify_receipt(task_id).get(html_sha256)
+    if not isinstance(entry, dict) or entry.get("code") != 0:
+        return None
+    if entry.get("verifier_digest") != PQ.validator_digest():
+        return None
+    if entry.get("profile") not in _PAGE_VERIFY_STRICT_PROFILES:
+        return None
+    browser = entry.get("browser") if isinstance(entry.get("browser"), dict) else {}
+    if browser.get("checked") is not True or not browser.get("viewports"):
+        return None
+    return entry
+
+
+def _save_page_verify_receipt(params, verifier_result, candidate_bytes):
+    """Stamp a passing local acceptance into the task receipt for later reuse."""
+    task_id = _fork_task_id(params)
+    if not task_id or not isinstance(verifier_result, dict) or verifier_result.get("code") != 0:
+        return None
+    try:
+        import page_quality as PQ
+        stored = json.loads(_page_verify_manifest_path(task_id).read_text(encoding="utf-8"))
+        page_verify = (stored.get("verification") or {}).get("page_verify")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(page_verify, dict) or page_verify.get("code") != 0:
+        return None
+    html_sha256 = page_verify.get("html_sha256")
+    digest = page_verify.get("verifier_digest")
+    if not html_sha256 or not digest or html_sha256 != hashlib.sha256(candidate_bytes).hexdigest():
+        return None
+    if digest != PQ.validator_digest():
+        return None
+    receipt = {key: page_verify.get(key) for key in _PAGE_VERIFY_RECEIPT_KEYS if key in page_verify}
+    receipt["saved_at"] = datetime.now(timezone.utc).isoformat()
+    data = _load_page_verify_receipt(task_id)
+    data[html_sha256] = receipt
+    while len(data) > _PAGE_VERIFY_RECEIPT_MAX:
+        oldest = min((key for key in data if key != html_sha256),
+                     key=lambda key: str(data[key].get("saved_at") or ""), default=None)
+        if oldest is None:
+            break
+        data.pop(oldest)
+    try:
+        _atomic_write_bytes(
+            _page_verify_receipt_path(task_id),
+            (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        )
+    except OSError:
+        return None
+    return receipt
 
 
 def _verify_card_runtime_html(html, *, require_browser=True, timeout_sec=180):
@@ -12509,6 +12702,32 @@ def auto_assemble_receipts(params):
     return params, assembled
 
 
+def cmd_prepare_bespoke(params):
+    """A1 two-step bespoke pipeline, step 1: receipts reuse → credentials → plan
+    freeze → route binding → bespoke-build-context.json. Additive facade over
+    bespoke_workflow; guarded by QBV_BESPOKE_PIPELINE_ENABLED (default on)."""
+    import bespoke_workflow
+    try:
+        return bespoke_workflow.prepare(params)
+    except EP.PlanError as exc:
+        return _plan_conflict_next_action(exc.as_dict(), params)
+    except (OSError, ValueError) as exc:
+        return {"code": 1, "error": "BESPOKE_PREPARE_FAILED", "message": str(exc)}
+
+
+def cmd_ship_bespoke(params):
+    """A1 two-step bespoke pipeline, step 2: compile (placeholder self-heal) →
+    local five-viewport verify (warnings aggregation) → in-process
+    publish_verified (local receipt reuse) → reply draft. Additive facade."""
+    import bespoke_workflow
+    try:
+        return bespoke_workflow.ship(params)
+    except EP.PlanError as exc:
+        return _plan_conflict_next_action(exc.as_dict(), params)
+    except (OSError, ValueError) as exc:
+        return {"code": 1, "error": "BESPOKE_SHIP_FAILED", "message": str(exc)}
+
+
 def cmd_publish(params):
     """G4 unified publish facade: route by the current (task_id, turn_id) state
     to the same implementations as the legacy subcommands.
@@ -12609,6 +12828,8 @@ _COMMANDS = {
     "compose_page": cmd_compose_page,
     "fork_review_update": cmd_fork_review_update,
     "fork_validate": cmd_fork_validate,
+    "prepare_bespoke": cmd_prepare_bespoke,
+    "ship_bespoke": cmd_ship_bespoke,
     "retrofit_card_runtime": cmd_retrofit_card_runtime,
     "verify_card_runtime": cmd_verify_card_runtime,
     "publish": cmd_publish,
@@ -12621,6 +12842,7 @@ _TRACE_REQUIRED_COMMANDS = {
     "reconcile_delivery",
     "clone", "new_asset_page", "new_page", "update_progress", "publish_final", "publish_verified", "upload", "update", "direct_deliver", "direct_finalize", "fork_validate", "image_upload",
     "templates", "intent_profile", "research_templates", "fork_prepare", "fork_compose", "fork_review_update", "execution_plan", "compose_page", "materialize_snapshot", "recover_snapshot",
+    "prepare_bespoke", "ship_bespoke",
     "publish",
 }
 
@@ -12629,7 +12851,7 @@ _EXISTING_FILE_FIRST_COMMANDS = {
     "new_asset_page", "new_page", "publish_final", "publish_verified", "upload", "update",
     "direct_deliver", "direct_finalize", "templates", "intent_profile", "research_templates",
     "fork_prepare", "fork_compose", "execution_plan", "compose_page", "recover_delivery",
-    "always_deliver",
+    "always_deliver", "prepare_bespoke", "ship_bespoke",
 }
 
 

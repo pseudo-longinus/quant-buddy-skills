@@ -20,13 +20,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { findBrowser, playwrightLaunchAttempts, playwrightSearchRoots } from './browser_dependencies.mjs';
-import { parseExtraViewport, resolveVerificationProfile, CORE_ERROR_RE, TRACKER_NOISE_RE, isCoreConsoleError } from './verification_profiles.mjs';
+import { parseExtraViewport, resolveVerificationProfile, planViewportLoads, CORE_ERROR_RE, TRACKER_NOISE_RE, isCoreConsoleError } from './verification_profiles.mjs';
 import { publicPreviewContextProblems, shareShellHeaderProblems } from './public_preview_context.mjs';
 import { staticImageProblems } from './image_verification.mjs';
 import { cardVisualContractProblems } from './card_visual_contract.mjs';
-import { dashboardDesignMetrics } from './dashboard_design_checks.mjs';
+import { dashboardDesignMetrics, DESIGN_FIX_HINTS } from './dashboard_design_checks.mjs';
 import { dashboardDesignOptions } from './page_style_verification.mjs';
 import { pageTitleMetrics, pageTitleProblems } from './page_title_checks.mjs';
 import { liveAction, liveResponse, liveRequestProblems, bindingPolicy, requestBinding, bindingProblems, truncatedFullColumn } from './live_request_verification.mjs';
@@ -77,6 +77,11 @@ const cardScreenshotIdx = args.indexOf('--card-screenshot');
 const cardScreenshotPath = cardScreenshotIdx >= 0 ? args[cardScreenshotIdx + 1] : '';
 const manifestIdx = args.indexOf('--manifest');
 const manifestPath = manifestIdx >= 0 ? args[manifestIdx + 1] : '';
+const reportFileIdx = args.indexOf('--report-file');
+const reportFile = reportFileIdx >= 0 ? args[reportFileIdx + 1] : '';
+const verbose = args.includes('--verbose');
+const compactMode = args.includes('--compact') || !verbose;
+const noLiveCache = args.includes('--no-live-cache');
 const extraViewports = [];
 try {
   for (let i = 0; i < args.length; i += 1) {
@@ -92,7 +97,7 @@ if (policyIndex>=0) {
   try { managedPolicy=bindingPolicy(JSON.parse(args[policyIndex+1])); }
   catch {fs.writeSync(1,JSON.stringify({code:1,error:'INVALID_MANAGED_BINDINGS'})+'\n');process.exit(1);}
 }
-const valueFlags = new Set(['--managed-bindings','--manifest', '--profile', '--card-screenshot', '--extra-viewport', '--min-visible-font-px', '--expected-title']);
+const valueFlags = new Set(['--managed-bindings','--manifest', '--profile', '--card-screenshot', '--extra-viewport', '--min-visible-font-px', '--expected-title', '--report-file']);
 const positionals = [];
 for (let i = 0; i < args.length; i += 1) {
   const arg = args[i];
@@ -133,6 +138,14 @@ if (!target) {
 
 function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// R4-M1 (V2)：本地多视口单页热切换（QBV_R4_FAST_VIEWPORT，默认 1）。
+// 桌面视口冷加载后，其余视口复用同一 page 热切换（setViewportSize + resize
+// 事件 + 布局稳定等待），仅第一个 ≤340px 窄屏保留一次独立冷加载；
+// 公网 URL 验收全程保持完整冷加载不变。设 QBV_R4_FAST_VIEWPORT=0 回退。
+function fastViewportSwitchEnabled() {
+  return !/^(0|false|off|no)$/i.test(String(process.env.QBV_R4_FAST_VIEWPORT ?? '1').trim());
 }
 
 function isUrl(v) {
@@ -830,7 +843,7 @@ async function shareModalChecksExpression() {
   };
 }
 
-async function shareShellHeaderChecksExpression() {
+async function shareShellHeaderChecksExpression(fastMode = false) {
   const inspect = () => {
     const host = document.querySelector('[data-qb-live-page-header-host]');
     const frame = document.getElementById('qbLivePageHeaderFrame');
@@ -879,13 +892,23 @@ async function shareShellHeaderChecksExpression() {
       },
     };
   };
-  const deadline = Date.now() + 6000;
+  // A local file:// target never has a public embed iframe to wait for; skip
+  // the up-to-6s polling window unless the profile explicitly requires the
+  // full share-shell header contract.
+  const deadline = Date.now() + (fastMode ? 0 : 6000);
   let result = inspect();
   while (Date.now() < deadline && !result.fallback.visible && result.iframe.ready !== true) {
     await new Promise(resolve => setTimeout(resolve, 100));
     result = inspect();
   }
   return inspect();
+}
+
+// Cross-viewport replay cache for live data requests (Playwright path only).
+// Key: (method, url, postData). Only a first-viewport HTTP 200 response whose
+// parsed business_ok === true is cached; failures are never replayed.
+function liveCacheKey(req) {
+  return `${req.method()}\n${req.url()}\n${req.postData() ?? ''}`;
 }
 
 async function playwrightBrowserChecks(pw, url, options = {}) {
@@ -897,67 +920,125 @@ async function playwrightBrowserChecks(pw, url, options = {}) {
   const headerResponses = [];
   const viewports = VIEWPORTS;
   const settleMs = 1200;
+  const liveCache = options.liveCache === true ? new Map() : null;
+  const fastShareShell = !/^https?:/i.test(url) && options.checkShareShellHeader !== true;
+  const localTarget = !isUrl(url);
+  const loadPlan = planViewportLoads(viewports, { isLocal: localTarget, enabled: fastViewportSwitchEnabled() });
   let documentHtml = null;
+  // 每视口会话状态。热切换复用同一 page 时，事件处理器在触发时刻读取当前
+  // session，保证 console/网络证据仍然按视口归属。
+  let session = { liveRequests: [], liveReads: [], viewport: viewports[0] };
+  let page = null;
+  const viewportName = () => session.viewport.name;
   try {
-    for (const viewport of viewports) {
-      const page = await browser.newPage({ ...(managedPolicy ? {serviceWorkers:"block"} : {}), viewport: { width: viewport.width, height: viewport.height } });
-      const liveRequests=[], liveReads=[];
-      if (managedPolicy) await page.context().route('**/*', async route=>{
-        const req=route.request(), check=requestBinding(managedPolicy,req.url(),req.method(),req.postData());
-        if(check?.denied){liveRequests.push(check);return route.abort('blockedbyclient');}
-        return route.continue();
-      });
-      page.on('pageerror',error=>consoleErrors.push({viewport:viewport.name,type:'error',text:sanitizeBrowserText(error.message)}));
-      page.on('console', msg => {
-        if (!['error', 'warning'].includes(msg.type())) return;
-        const text = msg.text();
-        if (!CORE_ERROR_RE.test(text)) return;
-        const entry = { viewport: viewport.name, type: msg.type(), text: sanitizeBrowserText(text) };
-        if (TRACKER_NOISE_RE.test(text)) nonCoreWarnings.push(entry);
-        else consoleErrors.push(entry);
-      });
-      page.on('requestfailed', request => {
-        if (request.resourceType() === 'image') {
-          imageNetworkErrors.push({ viewport: viewport.name, type: 'requestfailed', url: sanitizeBrowserText(request.url()), message: sanitizeBrowserText(request.failure()?.errorText || '') });
+    for (let index = 0; index < viewports.length; index += 1) {
+      const viewport = viewports[index];
+      const step = loadPlan[index] || { mode: 'cold' };
+      const hotSwitch = step.mode === 'hot' && page;
+      if (hotSwitch) {
+        // 热切换复用同一已加载 page，不会重新触发首屏 live 请求；继承同一 page
+        // 冷加载时已观测并校验的 liveRequests（保留成功与失败证据，绝不放水）。
+        const inheritedLiveRequests = (session.liveRequests || []).map(entry => ({
+          ...entry,
+          reused_from_viewport: entry.reused_from_viewport || session.viewport?.name || null,
+        }));
+        session = {
+          liveRequests: inheritedLiveRequests,
+          liveReads: [],
+          viewport,
+          documentSha256: session.documentSha256 ?? null,
+          documentStatus: session.documentStatus ?? null,
+        };
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        // 触发页面自身的响应式布局（媒体查询处理器 / ECharts resize）。
+        await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+        await page.waitForTimeout(settleMs);
+      } else {
+        if (page) { await page.close().catch(() => {}); }
+        session = { liveRequests: [], liveReads: [], viewport };
+        page = await browser.newPage({ ...(managedPolicy ? {serviceWorkers:"block"} : {}), viewport: { width: viewport.width, height: viewport.height } });
+        if (managedPolicy || liveCache) await page.context().route('**/*', async route=>{
+          const req=route.request(), check=requestBinding(managedPolicy,req.url(),req.method(),req.postData());
+          if(check?.denied){session.liveRequests.push(check);return route.abort('blockedbyclient');}
+          if (liveCache) {
+            const action=liveAction(req.url());
+            const cached=action?liveCache.get(liveCacheKey(req)):null;
+            if (cached) {
+              const entry={...(check||{}),action,http:200,business_ok:false,output_count:0,cached_from_viewport:cached.fromViewport};
+              session.liveRequests.push(entry);
+              session.liveReads.push(Promise.resolve().then(()=>Object.assign(entry,liveResponse(action,200,cached.body))).catch(()=>{}));
+              return route.fulfill({status:200, contentType:cached.contentType, body:cached.body});
+            }
+          }
+          return route.continue();
+        });
+        page.on('pageerror',error=>consoleErrors.push({viewport:viewportName(),type:'error',text:sanitizeBrowserText(error.message)}));
+        page.on('console', msg => {
+          if (!['error', 'warning'].includes(msg.type())) return;
+          const text = msg.text();
+          if (!CORE_ERROR_RE.test(text)) return;
+          const entry = { viewport: viewportName(), type: msg.type(), text: sanitizeBrowserText(text) };
+          if (TRACKER_NOISE_RE.test(text)) nonCoreWarnings.push(entry);
+          else consoleErrors.push(entry);
+        });
+        page.on('requestfailed', request => {
+          if (request.resourceType() === 'image') {
+            imageNetworkErrors.push({ viewport: viewportName(), type: 'requestfailed', url: sanitizeBrowserText(request.url()), message: sanitizeBrowserText(request.failure()?.errorText || '') });
+          }
+        });
+        page.on('response', response => {
+          if (/^https:\/\/(?:www|test)\.quantbuddy\.cn\/embed\/live-page-header\?/i.test(response.url())) {
+            headerResponses.push(response.status());
+          }
+          const action=liveAction(response.url());
+          if (action && response.request().method()!=='OPTIONS') {
+            const req=response.request();
+            const cacheKey=liveCache?liveCacheKey(req):null;
+            if (cacheKey && liveCache.has(cacheKey)) return; // replayed entry already recorded at route time
+            const binding=requestBinding(managedPolicy,response.url(),req.method(),req.postData());
+            const entry={...binding,action,http:response.status(),business_ok:false,output_count:0};
+            session.liveRequests.push(entry);
+            session.liveReads.push(response.text().then(body=>{
+              Object.assign(entry,liveResponse(action,response.status(),body));
+              // Cache only a genuine 200 with proven business success from the
+              // first viewport; failed responses must always hit the network again.
+              if (cacheKey && response.status()===200 && entry.business_ok===true && !liveCache.has(cacheKey)) {
+                liveCache.set(cacheKey,{body, contentType:response.headers()['content-type']||'application/json', fromViewport:viewportName()});
+              }
+            }).catch(()=>{}));
+          }
+          if (response.request().resourceType() === 'image' && !response.ok()) {
+            imageNetworkErrors.push({ viewport: viewportName(), type: `http_${response.status()}`, url: sanitizeBrowserText(response.url()) });
+          }
+        });
+        const navigation = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        let documentSha256 = null;
+        let documentStatus = null;
+        if (/^https?:/i.test(url) && navigation) {
+          documentStatus = navigation.status();
+          try { documentSha256 = crypto.createHash('sha256').update(await navigation.body()).digest('hex'); } catch (_) {}
         }
-      });
-      page.on('response', response => {
-        if (/^https:\/\/(?:www|test)\.quantbuddy\.cn\/embed\/live-page-header\?/i.test(response.url())) {
-          headerResponses.push(response.status());
+        session.documentSha256 = documentSha256;
+        session.documentStatus = documentStatus;
+        try {
+          await page.waitForFunction(
+            () => !window.QB_DATA_RUNTIME || Number(window.QB_DATA_RUNTIME.pending || 0) === 0,
+            null,
+            { timeout: 30000 },
+          );
+        } catch (error) {
+          consoleErrors.push({ viewport: viewportName(), type: 'error', text: 'QB_DATA_RUNTIME pending 等待超时（30s）' });
         }
-        const action=liveAction(response.url());
-        if (action && response.request().method()!=='OPTIONS') {
-          const req=response.request(), binding=requestBinding(managedPolicy,response.url(),req.method(),req.postData());
-          const entry={...binding,action,http:response.status(),business_ok:false,output_count:0};
-          liveRequests.push(entry);
-          liveReads.push(response.text().then(body=>Object.assign(entry,liveResponse(action,response.status(),body))).catch(()=>{}));
-        }
-        if (response.request().resourceType() === 'image' && !response.ok()) {
-          imageNetworkErrors.push({ viewport: viewport.name, type: `http_${response.status()}`, url: sanitizeBrowserText(response.url()) });
-        }
-      });
-      const navigation = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      let documentSha256 = null;
-      let documentStatus = null;
-      if (/^https?:/i.test(url) && navigation) {
-        documentStatus = navigation.status();
-        try { documentSha256 = crypto.createHash('sha256').update(await navigation.body()).digest('hex'); } catch (_) {}
+        const hasRuntime = await page.evaluate(() => !!window.QB_DATA_RUNTIME);
+        // pending=0 只表示取数内核当前没有请求，不代表其它宿主 runtime 已完成最后一次 DOM/ECharts 接管。
+        // 始终保留一个稳定窗口，防止“图先出现，宿主 Grant 后完成又清空图表”被瞬时采样放过。
+        await page.waitForTimeout(hasRuntime ? settleMs : Math.max(settleMs, 3000));
       }
-      try {
-        await page.waitForFunction(
-          () => !window.QB_DATA_RUNTIME || Number(window.QB_DATA_RUNTIME.pending || 0) === 0,
-          null,
-          { timeout: 30000 },
-        );
-      } catch (error) {
-        consoleErrors.push({ viewport: viewport.name, type: 'error', text: 'QB_DATA_RUNTIME pending 等待超时（30s）' });
-      }
-      const hasRuntime = await page.evaluate(() => !!window.QB_DATA_RUNTIME);
-      // pending=0 只表示取数内核当前没有请求，不代表其它宿主 runtime 已完成最后一次 DOM/ECharts 接管。
-      // 始终保留一个稳定窗口，防止“图先出现，宿主 Grant 后完成又清空图表”被瞬时采样放过。
-      await page.waitForTimeout(hasRuntime ? settleMs : Math.max(settleMs, 3000));
-      if (options.requireLiveData) await Promise.race([Promise.allSettled(liveReads),delay(3000)]);
-      const shareShellHeader = await page.evaluate(shareShellHeaderChecksExpression);
+      // Wait for the observed-request parsing before the next viewport, so the
+      // replay cache is populated deterministically and reports carry the real
+      // business_ok verdict instead of a pre-parse placeholder.
+      if (options.requireLiveData || liveCache) await Promise.race([Promise.allSettled(session.liveReads),delay(3000)]);
+      const shareShellHeader = await page.evaluate(shareShellHeaderChecksExpression, fastShareShell);
       const headerResponseStatus = headerResponses.find(status => status >= 200 && status < 400) || headerResponses.at(-1) || 0;
       shareShellHeader.iframe.httpStatus = headerResponseStatus;
       const presentation = await page.evaluate(inspectChartPresentation);
@@ -975,10 +1056,13 @@ async function playwrightBrowserChecks(pw, url, options = {}) {
       if (options.captureHtml && documentHtml === null) {
         try { documentHtml = await page.evaluate(() => document.documentElement.outerHTML); } catch (_) {}
       }
-      results.push({ ...viewportResult(viewport, metrics, options), liveRequests, document_sha256: documentSha256, document_status: documentStatus });
-      await page.close();
+      results.push({ ...viewportResult(viewport, metrics, options),
+                     liveRequests: session.liveRequests,
+                     document_sha256: session.documentSha256 ?? null,
+                     document_status: session.documentStatus ?? null });
     }
   } finally {
+    if (page) { await page.close().catch(() => {}); }
     await browser.close();
   }
   const out = { checked: true, engine: 'playwright', viewports: results, consoleErrors, nonCoreWarnings, imageNetworkErrors };
@@ -1327,6 +1411,30 @@ function pageMetricsExpression() {
     return { modules: roots.size, emptyValues };
   }
 
+  // hybrid-v1 空表硬拦截：主榜/透视表有 thead 表头但 tbody 无任何数据行时
+  // 记 problem（EMPTY_TABLE_BODY）。线上案例：RankedScreenerTable 只绑
+  // dataSource 未写 props.rows，SSR 与运行时双双渲染空 <tbody>，旧验收放行。
+  function emptyTableMetrics() {
+    const items = [];
+    const seen = new Set();
+    const scan = selector => {
+      for (const table of document.querySelectorAll(selector)) {
+        if (seen.has(table)) continue;
+        seen.add(table);
+        if (!isVisible(table)) continue;
+        const hasHead = !!table.querySelector('thead th');
+        const bodyRows = table.querySelectorAll('tbody tr').length;
+        if (hasHead && bodyRows === 0) {
+          items.push({ selector: elementLabel(table, ''), rows: 0 });
+        }
+      }
+    };
+    scan('.qbh-rank-table');
+    scan('.qbh-pivot-table');
+    scan('table[data-qb-primary-ranking="1"]');
+    return { scanned: true, items };
+  }
+
   // [hidden] 失效检测：作者类样式（如 .board-error{display:flex}）优先级高于
   // 浏览器默认的 [hidden]{display:none}，会让 hidden 属性失效（线上翻车案例：
   // 报错条 hidden 却常驻显示）。命中条件：元素带 hidden 属性、跳过非渲染标签、
@@ -1358,6 +1466,7 @@ function pageMetricsExpression() {
   const stockComparison = stockComparisonMetrics();
   return {
     hiddenAttr: hiddenAttrMetrics(),
+    emptyTables: emptyTableMetrics(),
     scrollWidth: doc.scrollWidth,
     clientWidth: doc.clientWidth,
     scrollHeight: doc.scrollHeight,
@@ -1431,6 +1540,7 @@ function viewportResult(viewport, metrics, options = {}) {
     failureTextHits: metrics.failureTextHits || [],
     loadingTextHits: metrics.loadingTextHits || [],
     hiddenAttr: metrics.hiddenAttr || { scanned: false, items: [] },
+    emptyTables: metrics.emptyTables || { scanned: false, items: [] },
     liveValues: metrics.liveValues || { modules: 0, emptyValues: [] },
     visibleFonts: metrics.visibleFonts || { minimumPx: null, smallest: [] },
     shareModal: metrics.shareModal || null,
@@ -1813,7 +1923,8 @@ async function cdpBrowserChecks(url, options = {}) {
       });
       // 与 Playwright 路径一致：即使 QB_DATA_RUNTIME 已 ready，也等待宿主异步渲染稳定。
       await delay(runtimePresent.result && runtimePresent.result.value ? settleMs : Math.max(settleMs, 3000));
-      const shareShellHeaderResult = await cdp.send('Runtime.evaluate', {expression: `(${shareShellHeaderChecksExpression.toString()})()`, returnByValue:true, awaitPromise:true});
+      const fastShareShellCdp = !/^https?:/i.test(url) && options.checkShareShellHeader !== true;
+      const shareShellHeaderResult = await cdp.send('Runtime.evaluate', {expression: `(${shareShellHeaderChecksExpression.toString()})(${JSON.stringify(fastShareShellCdp)})`, returnByValue:true, awaitPromise:true});
       if (shareShellHeaderResult.exceptionDetails) throw new Error('Share Shell header checks failed');
       const shareShellHeader = shareShellHeaderResult.result?.value || {checked:false};
       shareShellHeader.iframe = shareShellHeader.iframe || {};
@@ -1921,6 +2032,21 @@ async function browserChecks(v, options = {}) {
   };
 }
 
+// A4 (Error-as-Documentation): attach a short, actionable fix hint per gate
+// code so the model can correct the HTML in one step without reading docs.
+function fixHintsFor(entries) {
+  const hints = {};
+  for (const entry of entries || []) {
+    const codes = String(entry || '').match(/[A-Z][A-Z0-9_]{4,}/g) || [];
+    const code = codes.length ? codes[codes.length - 1] : '';
+    if (code && !hints[code]) {
+      const hint = DESIGN_FIX_HINTS[code];
+      if (hint) hints[code] = hint;
+    }
+  }
+  return hints;
+}
+
 function summarize(staticResult, browserResult, options) {
   const problems = [...staticResult.problems];
   const warnings = [];
@@ -1932,7 +2058,7 @@ function summarize(staticResult, browserResult, options) {
       if (options.requireLiveData) for (const problem of liveRequestProblems(r.liveRequests,r.runtime)) problems.push(`${r.viewport}: ${problem}`);
       for (const problem of chartPresentationProblems(r.presentation)) problems.push(`${r.viewport}: ${problem}`);
       if(r.presentation?.status==='degraded') warnings.push(`${r.viewport}: 图表资源不可用，已验证数据表替代`);
-      if(r.presentation?.source==='oss') warnings.push(`${r.viewport}: 主图表源不可用，已切换OSS`);
+      if(r.presentation?.source==='cdn') warnings.push(`${r.viewport}: 主图表源不可用，已切换备用图表源`);
       for (const problem of pageTitleProblems(r.pageTitle, expectedTitle)) problems.push(`${r.viewport}: ${problem}`);
       const headerProblems = options.checkShareShellHeader === true ? shareShellHeaderProblems(r.shareShellHeader) : [];
       for (const problem of headerProblems) problems.push(`${r.viewport}: ${problem}`);
@@ -1953,6 +2079,9 @@ function summarize(staticResult, browserResult, options) {
       if (r.failureTextHits.length) problems.push(`${r.viewport}: 页面显示失败状态 ${r.failureTextHits.join(', ')}`);
       for (const item of (r.hiddenAttr?.items || [])) {
         problems.push(`${r.viewport}: HIDDEN_ATTR_OVERRIDDEN ${item.selector} display=${item.display}${item.text ? ` "${item.text}"` : ''}`);
+      }
+      for (const item of (r.emptyTables?.items || [])) {
+        problems.push(`${r.viewport}: EMPTY_TABLE_BODY ${item.selector} 表头存在但 tbody 无任何数据行（把 rows 绑定到 dataSource 快照或直接写 props.rows）`);
       }
       if (r.loadingTextHits.length && r.runtime && r.runtime.pending === 0) {
         problems.push(`${r.viewport}: 数据完成后仍显示加载态 ${r.loadingTextHits.join(', ')}`);
@@ -2060,19 +2189,172 @@ function summarize(staticResult, browserResult, options) {
     ok: problems.length === 0,
     problems,
     warnings,
+    fix_hints: fixHintsFor([...problems, ...warnings]),
     presentation: browserResult.checked ? {status:(browserResult.viewports||[]).some(r=>r.presentation?.status==='failed')?'failed':(browserResult.viewports||[]).some(r=>r.presentation?.status==='degraded')?'degraded':'normal',viewports:(browserResult.viewports||[]).map(r=>({viewport:r.viewport,...(r.presentation||{})}))} : null,
     non_core_console_warnings: nonCoreWarnings,
     security_mode: options.relaxSecurity ? 'disabled-web-security' : 'default',
   };
 }
 
-function updateManifest(file, verification) {
+function verifierDigest() {
+  // Must match page_quality.py's validator digest: same four files, same order.
+  const root = path.dirname(fileURLToPath(import.meta.url));
+  const names = ['verify_page.mjs', 'verification_profiles.mjs', 'dashboard_design_checks.mjs', 'page_title_checks.mjs'];
+  return crypto.createHash('sha256').update(Buffer.concat(names.map(name => fs.readFileSync(path.join(root, name))))).digest('hex');
+}
+
+function localHtmlSha256(v) {
+  if (isUrl(v)) return null;
+  try {
+    const parts = splitLocalTarget(v);
+    const abs = path.isAbsolute(parts.file) ? parts.file : path.resolve(process.cwd(), parts.file);
+    return crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+function updateManifest(file, verification, target) {
   if (!file) return;
   const abs = path.isAbsolute(file) ? file : path.resolve(process.cwd(), file);
   if (!fs.existsSync(abs)) return;
   const data = JSON.parse(fs.readFileSync(abs, 'utf8'));
-  data.verification = Object.assign({}, data.verification || {}, { page_verify: verification });
+  const record = verification && typeof verification === 'object' && !Array.isArray(verification) ? { ...verification } : verification;
+  if (record && typeof record === 'object' && record.code === 0 && record.browser?.checked === true) {
+    // Local full-viewport acceptance receipt: lets the publisher skip a repeat
+    // Chromium run for byte-identical HTML under an equal-or-stricter profile.
+    const htmlSha256 = localHtmlSha256(target);
+    if (htmlSha256) {
+      Object.assign(record, { html_sha256: htmlSha256, verifier_digest: verifierDigest(), profile: record.verification_profile || null });
+    }
+  }
+  data.verification = Object.assign({}, data.verification || {}, { page_verify: record });
   fs.writeFileSync(abs, JSON.stringify(data, null, 2), 'utf8');
+}
+
+function viewportHasProblems(result, name) {
+  const prefix = `${name}: `;
+  return (result.problems || []).some(problem => String(problem).startsWith(prefix));
+}
+
+// A3 (warnings aggregation): a multi-table page can emit 300+ soft warnings per
+// run (e.g. TABLE_FONT_TOO_SMALL per cell), bloating compact stdout to 100KB+.
+// Group warnings by gate code: keep every distinct code visible (1 sample each,
+// second samples up to a total cap) plus counts; the full list always survives
+// on disk because aggregation marks the report as trimmed (see finish()).
+function warningCode(text) {
+  const s = String(text || '');
+  const codes = s.match(/[A-Z][A-Z0-9_]{4,}/g);
+  if (codes && codes.length) return codes[codes.length - 1];
+  const head = s.replace(/^\s*[^:：]{1,24}:\s*/, '').slice(0, 24).trim();
+  return head || 'UNCODED_WARNING';
+}
+
+function aggregateWarnings(warnings) {
+  const WARNING_SAMPLE_MAX_PER_CODE = 2;
+  const WARNING_KEPT_MAX = 20;
+  const list = (Array.isArray(warnings) ? warnings : []).map(item => String(item || ''));
+  const groups = new Map();
+  for (const text of list) {
+    const code = warningCode(text);
+    let group = groups.get(code);
+    if (!group) {
+      group = { code, count: 0, samples: [] };
+      groups.set(code, group);
+    }
+    group.count += 1;
+    if (group.samples.length < WARNING_SAMPLE_MAX_PER_CODE) group.samples.push(text);
+  }
+  const summary = [...groups.values()];
+  // Keep the first sample of EVERY code so no gate disappears from stdout
+  // (soft-gate collection and triage depend on seeing each code at least once),
+  // then top up with second samples inside the total cap.
+  const kept = summary.map(group => group.samples[0]).filter(Boolean);
+  for (const group of summary) {
+    if (kept.length >= WARNING_KEPT_MAX) break;
+    if (group.samples.length > 1) kept.push(group.samples[1]);
+  }
+  return { total: list.length, summary, kept, dropped: list.length - kept.length };
+}
+
+function slimWarnings(report, key) {
+  if (!Array.isArray(report[key])) return false;
+  const aggregated = aggregateWarnings(report[key]);
+  if (aggregated.dropped <= 0) return false;
+  report[key] = aggregated.kept;
+  report.warnings_total = aggregated.total;
+  report.warnings_summary = aggregated.summary;
+  return true;
+}
+
+function slimViewportWarnings(viewport) {
+  let trimmed = false;
+  if (Array.isArray(viewport.warnings)) {
+    const aggregated = aggregateWarnings(viewport.warnings);
+    if (aggregated.dropped > 0) {
+      viewport.warnings = aggregated.kept;
+      viewport.warnings_total = aggregated.total;
+      viewport.warnings_summary = aggregated.summary;
+      trimmed = true;
+    }
+  }
+  if (viewport.dashboardDesign && Array.isArray(viewport.dashboardDesign.warnings)) {
+    const aggregated = aggregateWarnings(viewport.dashboardDesign.warnings);
+    if (aggregated.dropped > 0) {
+      viewport.dashboardDesign = {
+        ...viewport.dashboardDesign,
+        warnings: aggregated.kept,
+        warnings_total: aggregated.total,
+        warnings_summary: aggregated.summary,
+      };
+      trimmed = true;
+    }
+  }
+  return trimmed;
+}
+
+// Default compact trimming keeps every status field intact while dropping the
+// bulky raw samples of passing viewports; failing viewports stay complete and
+// the full report is preserved on disk (see finish()).
+function compactReport(result) {
+  if (!compactMode) return { report: result, trimmed: false };
+  let trimmed = false;
+  const report = { ...result };
+  if (slimWarnings(report, 'warnings')) trimmed = true;
+  if (Array.isArray(report.browser?.viewports)) {
+    report.browser = { ...report.browser, viewports: report.browser.viewports.map(viewport => {
+      if (viewportHasProblems(result, viewport.viewport)) return viewport;
+      const slim = { ...viewport };
+      if (slimViewportWarnings(slim)) trimmed = true;
+      if (slim.visibleFonts && Array.isArray(slim.visibleFonts.smallest) && slim.visibleFonts.smallest.length) {
+        slim.visibleFonts = { ...slim.visibleFonts, smallest: [] };
+        trimmed = true;
+      }
+      if (slim.cover && slim.cover.rootFound !== true) {
+        slim.cover = { rootFound: false, visible: slim.cover.visible === true };
+        trimmed = true;
+      }
+      return slim;
+    }) };
+  }
+  return { report, trimmed };
+}
+
+async function finish(result, exitCode) {
+  updateManifest(manifestPath, result, target);
+  const { report, trimmed } = compactReport(result);
+  if (trimmed) {
+    const sink = reportFile
+      ? (path.isAbsolute(reportFile) ? reportFile : path.resolve(process.cwd(), reportFile))
+      : path.join(os.tmpdir(), `qbv-verify-report-${process.pid}-${Date.now()}.json`);
+    try {
+      fs.mkdirSync(path.dirname(sink), { recursive: true });
+      fs.writeFileSync(sink, JSON.stringify(result, null, 2), 'utf8');
+      report.report_file = sink;
+    } catch {}
+  }
+  await emit(report);
+  process.exit(exitCode);
 }
 
 function fontSizeProblem(label, info, min, max) {
@@ -2139,9 +2421,7 @@ try {
         html_source: null, fetch_error: fetchFailure, browser: browserResult,
         warnings: [], problems,
       };
-      updateManifest(manifestPath, result);
-      await emit(result);
-      process.exit(1);
+      await finish(result, 1);
     }
     const staticResult = staticChecks(browserHtml);
     const cardRuntimeResult = cardRuntime ? await cardRuntimeChecks(browserHtml, {
@@ -2161,10 +2441,9 @@ try {
       static: staticResult, card_runtime_check: cardRuntimeResult, browser: browserResult,
       data_labels: labelChecks.summarizeDataLabels(browserResult), security_mode: summary.security_mode, presentation: summary.presentation,
       non_core_console_warnings: summary.non_core_console_warnings, warnings: summary.warnings, problems: summary.problems,
+      fix_hints: summary.fix_hints,
     };
-    updateManifest(manifestPath, result);
-    await emit(result);
-    process.exit(summary.ok ? 0 : 1);
+    await finish(result, summary.ok ? 0 : 1);
   }
   const html = resolved.html;
   const urlTarget = isUrl(target);
@@ -2198,9 +2477,7 @@ try {
       warnings: [],
       problems,
     };
-    updateManifest(manifestPath, result);
-    await emit(result);
-    process.exit(problems.length ? 1 : 0);
+    await finish(result, problems.length ? 1 : 0);
   }
   if (cardRuntimeOnly) {
     const artifactHydrate = cardRuntimeResult.artifact_hydrate || {};
@@ -2224,9 +2501,7 @@ try {
       warnings: [],
       problems: cardRuntimeResult.problems,
     };
-    updateManifest(manifestPath, result);
-    await emit(result);
-    process.exit(cardRuntimeResult.ok ? 0 : 1);
+    await finish(result, cardRuntimeResult.ok ? 0 : 1);
   }
   const browserOptions = {
     requireLiveData,
@@ -2238,6 +2513,9 @@ try {
     // fork-local 在本地 file://(origin=null) 下放开同源策略，让真实取数能跑完渲染；
     // public-smoke 仍用浏览器默认安全策略，核心数据接口 CORS 仍严格拦截。
     relaxSecurity: !/^https?:/i.test(target) && ['fork-local', 'self-built'].includes(verificationProfile.name),
+    // 跨视口取数回放缓存：仅本地 file:// 且非 public-smoke 时启用；
+    // 公网目标保留真实请求，确保 CORS 与线上可用性逐视口实测。
+    liveCache: !noLiveCache && !isUrl(target) && verificationProfile.name !== 'public-smoke',
   };
   const browserResult = await browserChecks(target, browserOptions);
   const summary = summarize(staticResult, browserResult, {
@@ -2268,21 +2546,19 @@ try {
     non_core_console_warnings: summary.non_core_console_warnings,
     warnings: summary.warnings,
     problems: summary.problems,
+    fix_hints: summary.fix_hints,
   };
   if (urlTarget) {
     result.html_source = 'fetch';
     if (resolved.fetchAttempts && resolved.fetchAttempts.length) result.fetch_retries = resolved.fetchAttempts;
     if (!summary.ok) result.failure_kind = browserNetworkFailure(browserResult) ? 'network_unreachable' : 'content';
   }
-  updateManifest(manifestPath, result);
-  await emit(result);
-  process.exit(summary.ok ? 0 : 1);
+  await finish(result, summary.ok ? 0 : 1);
 } catch (err) {
   const out = { code: 1, target, message: err && err.message ? err.message : String(err) };
   if (err instanceof HtmlFetchError) {
     out.fetch_error = { message: err.message, attempts: err.attempts };
     out.failure_kind = err.network ? 'network_unreachable' : 'content';
   }
-  await emit(out);
-  process.exit(1);
+  await finish(out, 1);
 }

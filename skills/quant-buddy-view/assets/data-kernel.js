@@ -150,6 +150,7 @@ const QB = (function () {
     }
 
     const status = opts && opts.status;
+    const signal = opts && opts.signal;
     const expectedOutputs = (Array.isArray(cfg.outputs) ? cfg.outputs : (Array.isArray(opts && opts.outputs) ? opts.outputs : []))
       .filter(value => typeof value === 'string' && value.trim())
       .map(value => value.trim());
@@ -169,6 +170,7 @@ const QB = (function () {
         _hasSkillVer ? { 'x-skill-version': SKILL_VERSION, 'x-skill-name': SKILL_NAME } : {}
       ),
       body: JSON.stringify({ package_id, signature, outputs: expectedOutputs.length ? expectedOutputs : undefined }),
+      signal,
     });
     if (!resp.ok || !resp.body) throw new Error('HTTP ' + resp.status);
 
@@ -575,7 +577,7 @@ const QB = (function () {
   }
 
   async function _requestGrantBody(cfg) {
-    const { endpoint, grant_id, signature, asset } = cfg;
+    const { endpoint, grant_id, signature, asset, signal } = cfg;
     // 跨域取数改用表单 POST（CORS 安全列表内的 Content-Type）且不带自定义头，
     // 避免页面(pages.quantbuddy.cn)->接口(www.quantbuddy.cn)时触发 OPTIONS 预检被拦；
     // grant_id/signature 语义不变，服务端按表单字段解析，响应仍是 JSON。
@@ -585,6 +587,7 @@ const QB = (function () {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: formBody,
+      signal,
     });
     let body = null;
     try { body = await resp.json(); } catch (e) {}
@@ -597,9 +600,12 @@ const QB = (function () {
 
   /* 数据授权取数：免 key，凭 grant_id + signature；表单 POST 免跨域预检（不重算，永远反映当下数据）。
      成功/失败都走同一份 throw-on-error 约定；成功时返回的 out 直查表与 query() 同形状，
-     key 用 grant_id，series/lastValue/topValues/perAsset 等取值器直接复用。 */
-  async function queryGrant(cfg) {
+     key 用 grant_id，series/lastValue/topValues/perAsset 等取值器直接复用。
+     opts.signal（可选）：外部超时保护传入 AbortSignal，超时/中断时立即结束请求并收敛
+     QB_DATA_RUNTIME.pending，避免慢接口无限挂死拖垮页面渲染与验收等待。 */
+  async function queryGrant(cfg, opts) {
     const { endpoint, grant_id, signature } = cfg || {};
+    const signal = opts && opts.signal;
     if (!endpoint || !grant_id || !signature) {
       const missing = [!endpoint && 'endpoint', !grant_id && 'grant_id', !signature && 'signature']
         .filter(Boolean).join('、');
@@ -625,7 +631,7 @@ const QB = (function () {
     }
 
     return _withRuntime('none', async () => {
-      let body = await _requestGrantBody({ endpoint, grant_id, signature, asset });
+      let body = await _requestGrantBody({ endpoint, grant_id, signature, asset, signal });
       for (let attempt = 0; attempt < 2; attempt++) {
         if (body && body.data && String(body.data.mode || '').toLowerCase() === 'csv') {
           _runtimeTransport('csv');
@@ -633,7 +639,7 @@ const QB = (function () {
             body = Object.assign({}, body, { data: body.kind === 'option_chain_minute' ? await _hydrateOptionChainMinuteCsv(body.data) : (body.kind === 'fast_query_minute_range_multi' || body.kind === 'fast_query_option_minute') ? await _hydrateMinuteRangeMultiCsv(body.data) : body.data.query_type === 'minute_range' ? await _hydrateMinuteRangeCsv(body.data) : await _hydrateFastQueryCsv(body.data) });
           } catch (error) {
             if (attempt === 0 && error && error.retryable) {
-              body = await _requestGrantBody({ endpoint, grant_id, signature, asset });
+              body = await _requestGrantBody({ endpoint, grant_id, signature, asset, signal });
               continue;
             }
             throw error;

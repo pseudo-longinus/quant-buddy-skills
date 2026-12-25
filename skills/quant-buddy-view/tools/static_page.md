@@ -7,6 +7,39 @@
 
 > QBS→QBV 旁路：`publish_verified` 可显式传 `qbv_job_id`、`qbv_job_file`、`turn_id`（或 `qbv_job_dir`）；`direct_deliver` 则可从 `beginHandoff` 持久化的 task-scoped Trace Context 恢复 Turn lineage。公网验收成功，或 direct 取得字段一致的强终态 `direct_finalize` contract 后，脚本自动把对应 `qbs_qbv_job_v2` 写为 `completed`；QBV standalone 没有 Handoff/Job 时行为完全不变。
 
+## 两步原子自建页交付（`prepare_bespoke` + `ship_bespoke`，unmatched 首选）
+
+新建 `unmatched` 自建实时页，QBS 发完完整首答后直接按两步交付，**无需手工分步调 `templates` / `new_page` / `execution_plan` / `bind_runtime_route` / `publish_verified`，也不再创建进度页**（新建页延迟首次上传：`prepare_bespoke` 零远端写入，`ship_bespoke` 本地五视口通过后一次直出 v1 正式页）：
+
+1. **`prepare_bespoke @prep.json`**（一步完成路由记录准备 + 自动验证与注册 `packages`/`grants`；不上传任何进度页，返回含完整 `credentials`（`id`/`signature`/`public_skill_endpoint`/`sample_columns`）、`runtime_snippet` 与 `pending_routing_decision` 的构建上下文；同页原位更新仍传 `page_id`，绝不新建替代链接）：
+```json
+{
+  "task_id": "<QB_HOST_TASK_ID>",
+  "title": "最终业务标题",
+  "user_query": "<原始问题>",
+  "target_scope": {"kind": "multi_asset", "assets": ["贵州茅台", "五粮液"]},
+  "grants": [{"name": "main", "contract": {"kind": "fast_query", "payload": {"assets": ["贵州茅台", "五粮液"], "query_type": "snapshot", "fields": ["收盘价", "PE_TTM"]}}}],
+  "packages": [{"name": "screen", "contract": {"formulas": ["..."], "begin_date": 20250101, "use_minute_data": true, "reads": [{"output": "Top10", "read_mode": "last_column_full"}]}}]
+}
+```
+> 提示：`grants` / `packages` 至少传一项（可直接复用 QBS 返回的 `qbv_contract_hint`）；若仅构建静态页显式传 `"allow_static": true`。同任务已有合法收据会自动免重算复用；显式成员齐备且凭证注册成功时自动继承磁盘 `research-contracts/<task_id>.audit.json` 审计证据。可选 `out_file` 将纯净 JSON 原子落盘（避免 `> out.json 2>&1` 混入 stderr）。
+
+2. **`ship_bespoke @ship.json`**（写完内容后一步完成：固定活页标准外框装配（自动接管官方页头/页尾/研报仓库/数据内核/凭证字典 `window.__QB_CREDENTIALS__`/`QBShareShell.init` 守护；裸 `header/footer/iframe/body` 选择器自动加 `.qb-bespoke-main` 前缀隔离）→ 占位符自愈编译 → 本地五视口验收（仅 1 次，写 OSS 前）→ 一次直出 v1（失败远端 0 写入）→ 公网冒烟 → 自动预填并校验回复草稿）。
+   **新建自建研究页按题型分层路由（R5-v23 方案 A）**：选股筛选、多股/多资产对比、财报与估值解读、盘中盯盘/信号监测、期货基差、市场状态诊断、事件日历、常规复盘等**结构化看板题型**默认优先传 `spec_file` 走 `hybrid-v1` 声明式规格（`prepare_bespoke` 返回 `hybrid_v1.recommended=true` 时按其 `next_action` 写 2–3KB `spec.json`，勿手写 `content.html`；模板与字段见 [hybrid-v1 规范](../workflows/hybrid-v1-spec.md)）；`engine_recommendation.recommended_engine="bespoke"`（策略复刻/多维归因研究、交互式压力测试/参数模拟器/教育互动实验室、开放式深度专题研报）直接写 `content.html` 传 `html_file`；连续校验失败 2 次自动回退 `html_file`（legacy-html），极端交互无法表达时也可主动改写 `content.html`：
+
+```json
+{
+  "task_id": "<QB_HOST_TASK_ID>",
+  "page_id": "page_xxx",
+  "spec_file": "output/qbv_draft/spec.json",
+  "title": "最终业务标题",
+  "change_note": "首次发布实时活页"
+}
+```
+（legacy-html 回退通道把 `spec_file` 换成 `html_file`，其余不变。）
+
+> **凭证字典（编译时自动注入，勿手抄签名）**：`window.__QB_CREDENTIALS__ = { endpoint: "https://.../skill", roles: { "<role_id>": { kind: "package"|"grant", id: "...", signature: "..." } } }`；content.html 里直接取 `CRED.roles.<role_id>.id/.signature` 与顶层 `endpoint`。独立 CLI 编译传 `task_id` 未显式传 `credentials` 时自动从 bespoke-build-context.json 注入。
+
 ## 历史版本与并发更新
 
 ```bash
@@ -45,9 +78,9 @@ python scripts/static_page.py rollback @rollback.json
 
 `always_deliver @params.json` 是**确定性保底发布出口**（`task_id` 必填，可带 `page_id`/`turn_id`/`user_query`/`title`）：预算耗尽或宿主收尾仍失败时，在同一 `page_id` 上发布可读保底页——一级保底复用已验证快照渲染零 JS 静态研究页（`verified_snapshot`，`SNAPSHOT` 徽标 + 数据日期）；二级保底在平台无数据时发布「公开信息保底版（实时量化数据暂未接入）」研究框架页（`methodology`/`static_content_only`，已有 `researched_sources_v1` 清单时走 `researched_static`）。每轮至多尝试一次；成功终态为 `degraded_published` + `fallback_level:1|2` + `soft_warnings`，可观测、不判失败、同链接可原位升级。仅 `PUBLISH_OUTCOME_UNKNOWN`（写入结果未知）或页面创建失败（无 `page_id`）两种极端情况保留进度页。
 
-门禁分层速记：样式与结构规范类（设计根节点缺失、表格字号偏小、`blk_*` 锚点细节、`FINAL_DESCRIPTION_REQUIRED`——已改为按页面内容自动补写等）与合同命名不一致类（`PLAN_SNAPSHOT_CONFLICT` 子集放行、`RESEARCH_RANKING_CONFLICT`、`PRESENTATION_PANEL_MOUNT_MISMATCH` 自动挂载）都是**软警告**（结果附带 `soft_warnings`），引导最多一次修复，不再阻断发布；安全红线（凭证/危险脚本、冒充 LIVE、白屏）保持硬拦截并自动清洗。`update_progress` 在 `page_status=failed` 且公开页仍是进度占位时，会先执行一次 `always_deliver`，公开链接不再落「完成活页生成-失败」进度页。
+门禁分层速记：样式与结构规范类（设计根节点缺失、表格字号偏小、`blk_*` 锚点细节、`FINAL_DESCRIPTION_REQUIRED`——已改为按页面内容自动补写等）与合同命名不一致类（`PLAN_SNAPSHOT_CONFLICT` 子集放行、`RESEARCH_RANKING_CONFLICT`、`PRESENTATION_PANEL_MOUNT_MISMATCH` 自动挂载）都是**软警告**（结果附带 `soft_warnings`），引导最多一次修复，不再阻断发布；安全红线（凭证/危险脚本、冒充 LIVE、白屏）保持硬拦截并自动清洗。进度页已下线：公开链接不再出现「生成中/失败」进度页，`update_progress` 为本地 0ms no-op（不写远端）。
 
-`update_progress`拒绝status/step误参，更新必须指定current_step；已存在内容的计划任务可能只记录状态并返回public_page_updated:false，此时不能声称已写回公开页面。计划任务的最终发布经publish_verified执行。
+`update_progress` 已废弃远端写入：保留 `page_id`/`current_step` 参数兼容与既有 plan 的本地状态记录，返回 `operation:progress_deprecated_noop`、`public_page_updated:false`，绝不调用 `update` 往 OSS 刷进度页 HTML；计划任务的最终发布经 publish_verified 执行。
 
 ## 正文图片命令（0.6.15）
 
@@ -72,8 +105,8 @@ python scripts/static_page.py image_list '{"page_id":"page_xxx"}'
 | 操作 | 方法 + 路径 |
 |------|-------------|
 | 单一股票快速页 | `POST /skill/newAssetPage`（脚本命令 `new_asset_page`；支持 A 股、港股和美股，asset 必填，task_id 由请求体 / `x-task-id` 透传） |
-| 首链进度页 | 脚本包装：`new_page` 调 `uploadStaticPage`，`update_progress` 调 `updateStaticPage` |
-| 正式活页写入（内部步骤） | `publish_final` 只在 `publish_verified` 内部执行：先进入 `final_publish` 进度，再调 `updateStaticPage` 写正式活页；失败时回写失败进度页。计划任务直接调用返回 `PUBLISH_VERIFIED_REQUIRED` 与 `next_action` |
+| 首链进度页 | 已下线：新建页走 `prepare_bespoke → ship_bespoke` 直出 v1；`update_progress` 为本地 no-op，不再调 `updateStaticPage` |
+| 正式活页写入（内部步骤） | `publish_final` 只在 `publish_verified` 内部执行：先本地记录 `final_publish` 进度，再调 `updateStaticPage` 写正式活页；失败仅本地记录，不回写失败进度页。计划任务直接调用返回 `PUBLISH_VERIFIED_REQUIRED` 与 `next_action` |
 | 分级验收发布 | 脚本包装：`publish_verified` 固定执行 `fork_validate → fork-local 浏览器门禁 → publish_final → public-smoke` |
 | 已写入页复验 | 脚本包装：`verify_published`（task_id 必填，page_id 默认取计划目标页）只对已确认写入的目标页重跑 public-smoke 与版本/SHA 一致性检查；通过则记 verified=true。不改执行计划、不重新发布、不消耗修复预算；失败返回 failure_kind（`network_unreachable` / `content`）与诊断。publish_verified 因网络不可达返回 next_action=verify_published 时使用 |
 | 上传 | `POST /skill/uploadStaticPage` |
@@ -105,10 +138,11 @@ python scripts/static_page.py new_asset_page '{"task_id":"task_xxx","asset":"贵
 python scripts/static_page.py new_asset_page '{"task_id":"task_xxx","asset":"腾讯控股","user_query":"分析腾讯控股"}'
 python scripts/static_page.py new_asset_page '{"task_id":"task_xxx","asset":"苹果公司","user_query":"分析苹果公司"}'
 
-# 首次创建进度页（返回 page_id + url + steps；量化先答场景仅内部保留 URL）
+# 首次创建进度页（保留兼容老 fork 流程与存量脚本；新建自建页默认不再走此路径）
 python scripts/static_page.py new_page '{"title":"贵州茅台估值质量分析","message":"正在确认活页方案"}'
 
-# 阶段推进时只更新同一个 page_id 的进度 HTML；脚本会按 current_step 自动推导步骤状态
+# 进度页已下线：update_progress 为本地 0ms no-op（返回 progress_deprecated_noop，不写远端）
+# 交互等待改由宿主对话承担；不再向同一 page_id 刷进度 HTML
 python scripts/static_page.py update_progress '{"page_id":"page_xxx","current_step":"formula_validation","message":"正在验证实时数据"}'
 
 # 必须等待用户决定时，把同一首链切为可恢复等待状态
@@ -205,7 +239,7 @@ python scripts/static_page.py verify_card_runtime '{"page_ids":["page_xxx","page
 
 ## 首链进度页（new_page / update_progress）
 
-`new_page` / `update_progress` 是脚本侧的轻封装，不需要新增后端接口：`new_page` 上传一份“活页生成中”的 HTML，`update_progress` 用同一个 `page_id` 调 `update` 更新进度内容；最终正式活页由 `publish_verified` 发布到同一个 `page_id`（内部调用 `publish_final`）。它适合被承接页面放进 iframe：承接页面定时刷新 iframe URL，进度页本身只负责展示当前进度。
+`new_page` / `update_progress` 是脚本侧的轻封装，不需要新增后端接口：`new_page` 上传一份“活页生成中”的 HTML（保留兼容老 fork 流程与存量脚本）；**进度页已下线**——`update_progress` 是本地 0ms 幂等 no-op（返回 `progress_deprecated_noop`、`public_page_updated:false`，保留 `page_id/current_step` 参数兼容与既有 plan 的本地状态记录，绝不调 `update` 写远端）。新建自建页默认走 `prepare_bespoke → ship_bespoke` 一次直出 v1 正式页（失败远端 0 写入），不再先写进度页再覆盖成 v2。
 
 进度页约束：
 
@@ -213,7 +247,7 @@ python scripts/static_page.py verify_card_runtime '{"page_ids":["page_xxx","page
 - 默认接入 QuantBuddy 公共页头页尾，并套浅色 share shell theme；如内部调试确实不要页头页尾，可显式传 `ensure_share_shell:false`；
 - 首链流程的最终正式活页走 `publish_verified`；其内部的 `publish_final` 保留普通 `update` 的 share shell 门禁。出错按返回的 `next_action` 处理。
 - `new_page` 在当前 task 完成 `templates(recommend:"all")` 后，要求 Agent 显式传 `routing_decision`：fork 引用本次候选的 `source_template_id`，unmatched 指出最接近候选、受控 `reason_code` 与实质能力缺口。脚本校验并把决定与 `page_id` 写入 task-scoped `routing-credential.json`。
-- `publish_final` 会先把进度推进到 `final_publish`；若正式 HTML 更新失败，它会把同一个 `page_id` 回写成 `failed` 进度页，避免用户刷新后长期停在上一阶段。
+- `publish_final` 发布前只做本地进度记录（`final_publish` running/failed），不再把同一个 `page_id` 回写成进度页 HTML；公开页自始至终只承载正式内容或保底页。
 - `publish_final` 在网络写入前复核路由：已选 fork 必须已有 `fork_prepare` 继承绑定或 `fork_compose` 借鉴绑定。fork 一经判定不得改判 unmatched；`routing_override` 会被拒绝。`build_dashboard` 对 inherit/inherit_augment 禁止整页构建；unmatched 自建整页也必须模型手写 bespoke HTML，`build_dashboard` 仅允许 `emit:"panel_block"`。
 - 复用在线模板时，用同一 `task_id` 调 `fork_prepare` 生成 `fork_manifest_v2`、脱敏 HTML、`fork-review.json`、`publish-plan.json` 和任务级 `fork_task_binding_v1`。新流程由 publish plan 调用 `publish_workflow.py`；已准备的 v1 manifest 仍兼容。脚本继承来源模板的 `agent_reply_template`，manifest 负责校验来源 HTML SHA、来源凭证残留、核心栏目、必需输出与 Card Runtime。
 - 异资产 `fork_prepare` 的正式发布标题按“显式 `title` → `new_page` 已创建目标页的现有标题 → 完成资产替换后的来源标题”解析；描述和显式 `page_context` 同步替换主资产。若 publish metadata 仍含来源主资产，返回 `FORK_METADATA_SOURCE_ASSET_RESIDUAL`，禁止覆盖目标页。

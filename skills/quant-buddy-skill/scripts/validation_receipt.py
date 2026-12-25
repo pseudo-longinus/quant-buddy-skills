@@ -450,6 +450,52 @@ def _load_deferred_execution_contract(tool_name, params, payload):
         return None
 
 
+def _receipt_contract_identity(receipt):
+    """收据的语义契约身份（不含 created_at 等易变字段）。
+
+    同一 (task_id, tool_name, outputs_sha256, runtime_contract, execution_contract)
+    的重复执行必须命中同一份落盘文件，保证文件字节 sha256 永久不变。
+    """
+    if not isinstance(receipt, dict):
+        return None
+
+    def _canonical(value):
+        if value is None:
+            return None
+        try:
+            return json.loads(json.dumps(value, ensure_ascii=False, sort_keys=True))
+        except (TypeError, ValueError):
+            return str(value)
+
+    return {
+        "task_id": str(receipt.get("task_id") or ""),
+        "tool_name": str(receipt.get("tool_name") or ""),
+        "outputs_sha256": str(receipt.get("outputs_sha256") or ""),
+        "status": str(receipt.get("status") or ""),
+        "runtime_contract": _canonical(receipt.get("runtime_contract")),
+        "execution_contract": _canonical(receipt.get("execution_contract")),
+    }
+
+
+def _identity_digest8(identity):
+    digest_source = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(digest_source.encode("utf-8")).hexdigest()[:8]
+
+
+def _load_existing_receipt(path):
+    """读取已存在的收据；损坏/非收据文件返回 None（可安全覆写）。"""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            existing = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(existing, dict) or existing.get("version") != VERSION:
+        return None
+    if str(existing.get("status") or "") != "completed":
+        return None
+    return existing
+
+
 def write_receipt(tool_name, params, payload):
     params = params or {}
     _record_deferred_runtime_contract(tool_name, params, payload)
@@ -473,8 +519,29 @@ def write_receipt(tool_name, params, payload):
     execution_hash = receipt.get('execution_contract', {}).get('contract_fingerprint', '')[-16:]
     filename = f"{task_hash}-{receipt['outputs_sha256'][:16]}{('-' + execution_hash) if execution_hash else ''}.json"
     path = os.path.join(root, filename)
-    _write_json_atomic(path, receipt, ".receipt-")
-    return path
+
+    # 子批次收据不可变（Append-Only）：目标路径已存在合法 completed 收据且语义契约
+    # 完全一致时，直接复用已有文件返回，绝不覆写刷新 created_at（保证文件字节
+    # sha256 永久不变，否则击穿父收据 child['sha256'] 校验）；契约不同则追加
+    # 无时间戳的契约内容摘要 -{contract_sha8}.json，只追加不覆写。
+    identity = _receipt_contract_identity(receipt)
+    candidate, stem, ext = path, filename[:-len(".json")], ".json"
+    for _attempt in range(16):
+        existing = _load_existing_receipt(candidate)
+        if existing is None:
+            if not os.path.exists(candidate):
+                break
+            # 存在但不是合法 completed 收据（损坏/旧格式）：可安全原地修复
+            break
+        if _receipt_contract_identity(existing) == identity:
+            return candidate
+        suffix = f"-{_identity_digest8(identity)}" + (f"-{_attempt}" if _attempt else "")
+        candidate = os.path.join(root, f"{stem}{suffix}{ext}")
+    else:
+        # 理论上不会到达；极端冲突时退化为唯一摘要名
+        candidate = os.path.join(root, f"{stem}-{_identity_digest8(identity)}-{os.urandom(4).hex()}{ext}")
+    _write_json_atomic(candidate, receipt, ".receipt-")
+    return candidate
 
 
 def apply_output_mode(payload, mode="full"):

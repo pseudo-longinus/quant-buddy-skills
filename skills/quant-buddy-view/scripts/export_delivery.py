@@ -59,7 +59,10 @@ _ALLOWED_SNAKE_IDENTIFIERS = frozenset({
     'boll_upper', 'boll_mid', 'boll_lower',
     'a_share', 'hk_stock', 'us_stock', 'csi_300', 'csi_500', 'csi_1000', 'sse_50',
 })
-_STATUS_PAIR_RE = re.compile(r'`?\b(?:published|verified|written|reachable|is_live)\s*=\s*(?:true|false)\b`?', re.I)
+# R4-M1 (H2)：状态对扫描同时覆盖等号与冒号形态（`is_live: true`、`verified：false`）。
+_STATUS_PAIR_RE = re.compile(r'`?\b(?:published|verified|written|reachable|is_live|research_status|live_data_mode)\s*[=:：]\s*(?:true|false|healthy|partial|complete|live|snapshot|static|fallback|ok|failed)\b`?', re.I)
+# SHA256[:=] <hex>：纯数字串不误伤（十六进制串必须含至少一个 a-f 字母）。
+_SHA256_HEX_RE = re.compile(r'\b(?:sha[-_]?256)\s*[:：=]\s*([0-9a-fA-F]{8,64})\b', re.I)
 _ERROR_CODE_RE = re.compile(r'\b[A-Z]{2,}(?:_[A-Z0-9]+)*_(?:REQUIRED|MISSING|INVALID|MISMATCH|FAILED|ERROR|FORBIDDEN|BLOCKED|CONFLICT|UNKNOWN|STALE|UNAVAILABLE|DENIED|REJECTED|INCOMPLETE|EXPIRED|EXHAUSTED|NOT_SATISFIED|NOT_FOUND|INTERRUPTED|OVERFLOW)\b')
 _INTERNAL_ASSIGNMENT_RE = re.compile(r'(?<![A-Za-z0-9_])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\s*=\s*[A-Za-z0-9_.-]+\b')
 _BACKTICK_SNAKE_RE = re.compile(r'(?<!`)`([a-zA-Z][a-zA-Z0-9]*(?:_[a-zA-Z0-9]+)+)`(?!`)')
@@ -90,6 +93,9 @@ def _has_internal_status_leak(text):
     masked = _URL_TOKEN_RE.sub(' ', str(text or ''))
     if _STATUS_PAIR_RE.search(masked) or _UNVERIFIED_WORDING_RE.search(masked):
         return True
+    for match in _SHA256_HEX_RE.finditer(masked):
+        if any(ch in 'abcdefABCDEF' for ch in match.group(1)):  # 纯数字串不误伤
+            return True
     for code in _ERROR_CODE_RE.findall(masked):
         if code not in _ALLOWED_UPPER_CODES:
             return True

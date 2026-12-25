@@ -5,8 +5,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 SOURCES = [
+    {"name": "oss", "url": "https://quant-buddy-prod.oss-cn-hangzhou.aliyuncs.com/vendor/echarts/5.6.0/echarts.min.js", "timeout": 3500},
     {"name": "cdn", "url": "https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js", "timeout": 3000},
-    {"name": "oss", "url": "https://quant-buddy-prod.oss-cn-hangzhou.aliyuncs.com/vendor/echarts/5.6.0/echarts.min.js", "timeout": 5000},
 ]
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 

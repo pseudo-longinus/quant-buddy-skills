@@ -1,8 +1,16 @@
 # Guide · 手搓 bespoke 页（自由排版 + 共享取数内核）
 
-**新任务 `routing_decision.mode="unmatched"` 的整页必须使用本指南：模型直接手写完整 HTML/CSS/JS。** `build_dashboard` 只能以 `emit:"panel_block"` 生成局部图表脚本，不能生成标准整页替代 bespoke。
+> **按题型分层路由（R5-v23 方案 A）**：`prepare_bespoke` 对新建（deferred）自建研究页按题意返回引擎建议。**结构化研究与看板题型**（选股筛选、多股/多资产对比、财报与估值解读、盘中盯盘/信号监测、期货基差、市场状态诊断、事件日历、常规复盘）返回 `hybrid_v1.recommended=true`——**不要手写 `content.html`**！直接读 [hybrid-v1 声明式规格](../workflows/hybrid-v1-spec.md)，写 2–3KB `spec.json` 传 `ship_bespoke {"spec_file": "..."}` 一次直通发布（`<50ms` 静态门禁；连续校验失败 2 次再按提示回退 `html_file`）。**开放式深度专题与交互实验室**返回 `engine_recommendation.recommended_engine="bespoke"`——① 策略复刻与多维归因/仓位反推/换手前沿研究；② 交互式压力测试、杠杆/参数模拟器、投资者教育互动实验室（滑块、场景切换、实时重算）；③ 开放式长历史深度事件研究/专题深度研报（自定义叙事节奏、多视角切换、定制可视化）——这些题型用本指南手写 `content.html`，不要压扁进固定十原语卡片网格。
+
+> **反凑数铁律（hybrid 与 bespoke 通用）**：① 禁止为满足 LIVE 数据源绑定校验额外拆出 1-item 重复单值 KPI 条（hybrid 页会被 `KPI_STRIP_PADDING` 拦截）——需要绑定的模块直接把 `dataSource` 指向该数据源；② 禁止同一份小表数据在相邻模块用柱状图 + 排行表 + 透视表三连重复灌版面；③ 禁止标题宣称「近 N 个交易日」却只填十几个抽样点——给真实日频序列，或标题明确写「月度采样/关键节点」。
+
+**新任务 `routing_decision.mode="unmatched"` 的整页必须使用本指南。默认两步直出（无进度页）：`prepare_bespoke` 拿凭证 → 优先走上文 `hybrid-v1` `spec.json`（不适用时再写中间内容片段 `content.html`，可选 `<style>` + 正文 + 可选 `<script>`，定义 `async function qbLoad()`；固定外框自动装配官方页头/页尾/研报仓库/数据内核/`window.__QB_CREDENTIALS__` 凭证字典/`QBShareShell.init` 守护，并把裸 `header/footer/iframe/body` 选择器隔离进 `.qb-bespoke-main`）→ `ship_bespoke` 编译+一次直出 v1。** 完整 HTML 写法（含共享壳占位符）仍兼容：编译器自动补齐缺失的 `QB_DATA_KERNEL`/`QB_SHARED_QR_MINI` 并同步 `<title>`；首个可见 `<h1>` 必须与最终标题一致（仅日期后缀差异可自动对齐），否则编译期报 `BESPOKE_TITLE_MISMATCH`。 `build_dashboard` 只能以 `emit:"panel_block"` 生成局部图表脚本，不能生成标准整页替代 bespoke。
 
 新建 bespoke 同样遵守 [自建质量底线](self-build-quality.md)：主内容结构来自用户问题，正文根及语义节点声明设计检查标记；采用自定义布局不能跳过桌面/手机截图与发布验收。已有 HTML 迁移仍遵守下面的原样保留合同。
+
+> **凭证字典（编译时自动注入，勿手抄签名）**：`window.__QB_CREDENTIALS__ = { endpoint: "https://.../skill", roles: { "<role_id>": { kind: "package"|"grant", id: "...", signature: "..." } } }`
+> 取数直接用 `CRED.roles.<role_id>.id/.signature` 与顶层 `endpoint`，不要翻源码找签名。
+> 独立运行 `compile_bespoke_page.py` 且参数含 `task_id` 而未显式传 `credentials` 时，自动读取该任务 bespoke-build-context.json 注入同一结构（找不到则静默跳过）。
 
 ## ECharts 必须接入共享运行时
 

@@ -18,8 +18,11 @@ outcome (``PUBLISH_OUTCOME_UNKNOWN``) or a missing target page.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 import common as C
@@ -29,6 +32,190 @@ import soft_gates as SG
 ALWAYS_DELIVER_VERSION = "qbv_always_deliver_v1"
 _MAX_ATTEMPTS_PER_TURN = 1
 _LIVE_KEYWORD_RE = re.compile(r"实时|持续刷新|自动更新|保持.*数据授权")
+
+# R4-M1：复用已过检完整页的最低完整性阈值——正文骨架足够大且含业务内容标记。
+_MIN_REUSED_HTML_BYTES = 800
+
+
+def reuse_verified_enabled():
+    """R4-M1 开关：QBV_R4_FALLBACK_REUSE_VERIFIED（默认 1），设 0 走原骨架兜底。"""
+    return str(os.environ.get("QBV_R4_FALLBACK_REUSE_VERIFIED", "1")).strip().lower() not in (
+        "0", "false", "off", "no")
+
+
+def _verified_full_html(task, build_context):
+    """定位本任务已通过本地五视口验收（verify_page code=0）的完整编译 HTML。
+
+    来源：bespoke-build-context.json 的 ``verified_html`` 记录（ship_bespoke 在
+    verify_page code=0 后登记）。核验文件存在、非空、无明显错误且 sha256 与登记
+    一致；任一不满足返回 None（走原 fallback_renderer 路径）。
+    """
+    if not reuse_verified_enabled():
+        return None
+    record = (build_context or {}).get("verified_html")
+    if not isinstance(record, dict):
+        return None
+    path = Path(str(record.get("file") or ""))
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if len(raw) < _MIN_REUSED_HTML_BYTES:
+        return None
+    expected_sha = str(record.get("sha256") or "").strip()
+    if expected_sha and hashlib.sha256(raw).hexdigest() != expected_sha:
+        return None  # 编译页已被改动：不复用，走确定性骨架兜底
+    html = raw.decode("utf-8", errors="replace")
+    low = html.lower()
+    if "</html>" not in low:
+        return None
+    if "<main" not in low and "<table" not in low and "data-qb-" not in low:
+        return None  # 没有任何业务内容标记，复用没有意义
+    return html, str(record.get("verified_at") or "")
+
+
+# R5：hybrid-v1 编译页识别标记（data-qb-render-engine + qb-hybrid-spec JSON script）
+_HYBRID_ENGINE_MARK = 'data-qb-render-engine="hybrid-v1"'
+_HYBRID_SPEC_SCRIPT_RE = re.compile(
+    r'<script type="application/json" id="qb-hybrid-spec">(.*?)</script>', re.S | re.I)
+# 逐个 <script> 块扫描（避免跨块误吞图表运行时），仅替换含实时凭证引导对象的块
+_HYBRID_SCRIPT_BLOCK_RE = re.compile(r'<script[^>]*>[\s\S]*?</script>', re.I)
+# 凭证形态值：dg_…/pkg_…/sig_…（只匹配值 token，不误伤 hybrid-runtime.js 里的
+# grant_id/package_id/signature 等字段名常量）
+_HYBRID_CREDENTIAL_VALUE_RE = re.compile(r'\b(?:dg|pkg|sig)_[A-Za-z0-9][A-Za-z0-9_-]{3,}\b')
+_API_KEY_VALUE_RE = re.compile(r'("api_key"\s*:\s*")[^"]*(")')
+_SPEC_CREDENTIAL_KEYS = ("credentialRole", "role", "grant_id", "package_id", "signature")
+_CRED_STUB = '<script id="qb-credentials-bootstrap">window.__QB_CREDENTIALS__={endpoint:"",roles:{}};</script>'
+
+
+def _is_hybrid_v1_page(html):
+    """识别 hybrid-v1 编译页：render-engine 标记 + qb-hybrid-spec JSON script 双条件。"""
+    return _HYBRID_ENGINE_MARK in html and 'id="qb-hybrid-spec"' in html
+
+
+def _scrub_spec_credentials(node):
+    """递归剥除 spec 中的凭证键与凭证值 token（freeze 兜底，防字段漂移出新位置）。"""
+    if isinstance(node, dict):
+        out = {}
+        for key, value in node.items():
+            if str(key) in _SPEC_CREDENTIAL_KEYS:
+                continue
+            out[key] = _scrub_spec_credentials(value)
+        return out
+    if isinstance(node, list):
+        return [_scrub_spec_credentials(item) for item in node]
+    if isinstance(node, str):
+        return _HYBRID_CREDENTIAL_VALUE_RE.sub("[已移除]", node)
+    return node
+
+
+_SPEC_LIVE_MODE_RE = re.compile(r'("mode"\s*:\s*)"(?:LIVE|live)"')
+_SPEC_CREDENTIAL_ROLE_RE = re.compile(r'("credentialRole"\s*:\s*)"[^"]*"')
+
+
+def _freeze_hybrid_spec(html):
+    """把 qb-hybrid-spec 中所有数据源冻结为 SNAPSHOT 并剥去凭证信息，重新序列化回写。
+
+    spec JSON 可解析时按结构化冻结（dataSources.mode 强制 SNAPSHOT + 全文档递归
+    剥凭证键/值）；解析失败（JSON 损坏）时绝不原样保留——降级为字符串级保守
+    脱敏（mode LIVE→SNAPSHOT、credentialRole 值置空、凭证 token 置换），防止
+    降级快照页出现「收据说 verified_snapshot 但 HTML 仍声明 LIVE」的分裂状态。
+    """
+    def _repl(match):
+        try:
+            spec = json.loads(match.group(1))
+        except ValueError:
+            text = _SPEC_LIVE_MODE_RE.sub(r'\1"SNAPSHOT"', match.group(1))
+            text = _SPEC_CREDENTIAL_ROLE_RE.sub(r'\1""', text)
+            text = _HYBRID_CREDENTIAL_VALUE_RE.sub("[已移除]", text)
+            return ('<script type="application/json" id="qb-hybrid-spec">' + text + "</script>")
+        sources = spec.get("dataSources")
+        if isinstance(sources, dict):
+            for cfg in sources.values():
+                if isinstance(cfg, dict):
+                    cfg["mode"] = "SNAPSHOT"
+        payload = json.dumps(_scrub_spec_credentials(spec), ensure_ascii=False,
+                             separators=(",", ":")).replace("</", "<\\/")
+        return ('<script type="application/json" id="qb-hybrid-spec">'
+                + payload + "</script>")
+    return _HYBRID_SPEC_SCRIPT_RE.sub(_repl, html)
+
+
+def _strip_hybrid_credentials(html):
+    """清除全部实时凭证：凭证引导块替换为空角色 stub，残留凭证值脱敏。"""
+    html = _HYBRID_SCRIPT_BLOCK_RE.sub(
+        lambda m: _CRED_STUB if "window.__QB_CREDENTIALS__" in m.group(0) else m.group(0), html)
+    html = _HYBRID_CREDENTIAL_VALUE_RE.sub("[已移除]", html)
+    html = _API_KEY_VALUE_RE.sub(r"\1[已移除]\2", html)
+    return html
+
+
+def _snapshot_freeze_issues(html):
+    """降级快照产物自检：返回仍残留实时凭证或 LIVE 模式声明的问题清单（空=干净）。"""
+    issues = []
+    for match in _HYBRID_SCRIPT_BLOCK_RE.finditer(html):
+        block = match.group(0)
+        if "window.__QB_CREDENTIALS__" in block and not re.search(
+                r'window\.__QB_CREDENTIALS__\s*=\s*\{\s*endpoint\s*:\s*""\s*,\s*roles\s*:\s*\{\}\s*\}', block):
+            issues.append("credential bootstrap not stubbed")
+            break
+    if _HYBRID_CREDENTIAL_VALUE_RE.search(html):
+        issues.append("credential token (dg_/pkg_/sig_) survived")
+    for match in _HYBRID_SPEC_SCRIPT_RE.finditer(html):
+        body = match.group(1)
+        if _SPEC_LIVE_MODE_RE.search(body):
+            issues.append("qb-hybrid-spec still declares LIVE mode")
+        if re.search(r'"credentialRole"\s*:\s*"[^"]+"', body):
+            issues.append("qb-hybrid-spec still carries credentialRole")
+    return issues
+
+
+def _snapshot_document(full_html, snapshot_date):
+    """把已过检完整页转成 Level 1 verified_snapshot 静态快照交付版。
+
+    - 非 hybrid-v1 页：走 fallback_renderer.sanitize_document（剥 <script>/事件
+      属性/外链资源，脱敏凭证、去除 LIVE 标记），保留全部静态内容；
+    - hybrid-v1 页（data-qb-render-engine="hybrid-v1" + qb-hybrid-spec）：走精准
+      静态快照化，保留 OSS ECharts 与离线图表渲染脚本（图表可继续渲染）：
+        1. 清除全部实时凭证（凭证引导块替换为空角色 stub，dg_/pkg_/sig_/api_key
+           值脱敏，不误伤 runtime 源码里的字段名常量）；
+        2. 冻结 qb-hybrid-spec：所有 dataSources.mode 强制 SNAPSHOT 并删
+           credentialRole/role/grant_id/package_id/signature 字段；
+        3. LIVE 徽章/实时模式标记改写为 SNAPSHOT/snapshot。
+    - 两种路径顶部都注入醒目 SNAPSHOT 徽章（内联样式，不依赖页面 CSS）。
+    """
+    import fallback_renderer as FR
+    if _is_hybrid_v1_page(full_html):
+        html = _strip_hybrid_credentials(full_html)
+        html = _freeze_hybrid_spec(html)
+    else:
+        html = FR.sanitize_document(full_html)
+    html = html.replace('data-qb-live-mode="live"', 'data-qb-live-mode="snapshot"')
+    html = html.replace("qbh-badge-live", "qbh-badge-snapshot")
+    html = re.sub(r">\s*LIVE\s*<", ">SNAPSHOT<", html)
+    badge = ('<div data-qb-snapshot-badge style="background:#1e4e8c;color:#fff;'
+             'font-size:14px;line-height:1.6;padding:10px 16px;font-weight:600;'
+             'letter-spacing:.04em;text-align:center;overflow-wrap:anywhere">'
+             'SNAPSHOT · 快照日期 %s · 静态快照（不自动更新）</div>' % snapshot_date)
+    match = re.search(r"<body[^>]*>", html, re.I)
+    if match:
+        html = html[:match.end()] + badge + html[match.end():]
+    else:
+        html = badge + html
+    # 发布防线：verified_snapshot 交付版绝不允许残留实时凭证或 LIVE 模式声明。
+    # 先幂等重跑一遍清洗，仍有残留则视为冻结失败（调用方降级为确定性骨架页），
+    # 绝不把「收据说 verified_snapshot 但 HTML 仍带 LIVE 凭证」的分裂状态发出去。
+    issues = _snapshot_freeze_issues(html)
+    if issues:
+        if _is_hybrid_v1_page(html):
+            html = _strip_hybrid_credentials(html)
+            html = _freeze_hybrid_spec(html)
+        issues = _snapshot_freeze_issues(html)
+        if issues:
+            raise ValueError(
+                "SNAPSHOT_FREEZE_FAILED: 降级快照页仍残留实时状态（%s）" % "; ".join(issues))
+    return html
+
 
 
 def _friendly_title(role_id, fallback="已验证数据"):
@@ -62,6 +249,115 @@ def _attempted(task, params):
     return bool(state.get("always_deliver_attempted")), state
 
 
+def _bespoke_build_context(task):
+    """R3-A Fix 4（M02）：读取 bespoke-build-context.json（缺失/损坏返回 None）。
+
+    已有 page_id → 同页原位更新；deferred_page_creation=True 且尚无 page_id →
+    允许保底直出创建目标页。延迟导入避免与 bespoke_workflow 的模块级循环。
+    """
+    try:
+        import bespoke_workflow as BW
+    except Exception:
+        return None
+    return BW.read_build_context(task)
+
+
+def _create_deferred_fallback_page(SP, task, params, artifact, title, description, mode, query,
+                                   build_context, sources_manifest_file=""):
+    """Deferred 首建页从未创建：用保底 HTML 一次直出创建目标页（v1 即保底页）。
+
+    保底 HTML 本身可读，绝不上传占位页；`_deferred_route_binding` 哨兵与 deferred
+    ship 的首次上传走同一条 direct-upload 登记路径（计划由该登记建立）。页面身份
+    原子写回 bespoke-build-context.json，后续重试严格同页原位升级，绝不新建第二页。
+    """
+    upload = {
+        "task_id": task,
+        "turn_id": params.get("turn_id") or C.current_trace_context().get("turn_id") or None,
+        "html_file": str(artifact),
+        "title": title,
+        "description": description,
+        "live_data_mode": mode,
+        "market_data_required": False,
+        # 零 JS 保底文档无预设样式标记：与保底 publish 同步 opt-out 样式门禁。
+        "page_style_override": "custom",
+        # R3-A Fix（M02）：direct-upload 登记按这些字段建立计划，必须与保底模式
+        # （及随后 _plan_revision 的口径）对齐，登记失败时计划也不会误导后续升级。
+        "research_status": "unavailable" if mode == "static_content_only" else "partial",
+        "delivery_kind": "methodology" if mode == "static_content_only" else "partial_research",
+        **({"user_query": query} if query else {}),
+        **({"sources_manifest_file": sources_manifest_file}
+           if mode == "researched_static" and sources_manifest_file else {}),
+        "_deferred_route_binding": SP._DEFERRED_ROUTE_BINDING_SENTINEL,
+    }
+    scope = (build_context or {}).get("target_scope")
+    if isinstance(scope, dict) and scope:
+        upload["target_scope"] = scope
+    created = SP.cmd_upload(upload)
+    if isinstance(created, dict) and created.get("code") == 0 and created.get("page_id"):
+        try:
+            import bespoke_workflow as BW
+            BW.update_build_context_identity(
+                task, build_context,
+                page_id=str(created.get("page_id")),
+                public_url=str(created.get("url") or created.get("public_url") or ""),
+                deferred_page_creation=False)
+        except (OSError, ValueError, TypeError):
+            pass
+    return created
+
+
+def _confirm_created_deferred_page(SP, task, turn, title, page, created, new_plan, *, mode):
+    """Deferred 首建保底页的公网验收与封存（复用 ship_deferred 同一条验收链）。
+
+    v1 已由一次 cmd_upload 直出，绝不再 cmd_publish_verified 二次写入（同一页
+    二次发布会撞 PUBLISH_ACK_INVALID）：公网验收 → mark_verified → terminal 置真 →
+    回复合同封存。返回值与 cmd_publish_verified 成功/失败形态对齐，供 run() 共享
+    尾部统一封存降级回复。
+    """
+    import delivery_state as DS
+    public_url = str(created.get("url") or created.get("public_url") or "")
+    smoke, _attempts = SP._public_smoke_with_retry(public_url, expected_title=title or None)
+    stages = {"publish_final": created, "public_smoke": smoke,
+              "page_title": {"title": title, "code": 0} if title else None}
+    confirm_params = {"task_id": task, "turn_id": turn or None, "page_id": page,
+                      "title": title, "live_data_mode": mode, "require_live_data": False}
+    verified, failure_kind = SP._confirm_public_publication(confirm_params, stages, created)
+    try:
+        DS.mark_verified(new_plan, created, complete=verified, failure_kind=failure_kind,
+                         params=confirm_params)
+    except EP.PlanError as exc:
+        return exc.as_dict()
+    result = {
+        "code": 0 if verified else 1,
+        "published": True,
+        "verified": verified,
+        "page_id": page,
+        "public_url": public_url,
+        "version_no": (created.get("version_no") if created.get("version_no") is not None
+                       else created.get("current_version_no")),
+        "live_data_mode": mode,
+        "one_shot_upload": True,
+    }
+    if not verified:
+        result.update({
+            "error": "PUBLIC_VERIFICATION_FAILED",
+            "failure_kind": failure_kind or "content",
+            "message": "保底页 v1 已直出，但公网验收未通过；不要重复上传，按 next_action 复验。",
+            "next_action": {"command": "verify_published",
+                            "params": {"task_id": task, "page_id": page}},
+        })
+        report_file = str(smoke.get("report_file") or "") if isinstance(smoke, dict) else ""
+        if report_file:
+            result["verify_report_file"] = report_file
+        return result
+    # 同 _ship_deferred：upload 契约默认非 terminal，封存前显式置真。
+    if isinstance(created.get("agent_reply_contract"), dict):
+        created = {**created,
+                   "agent_reply_contract": {**created["agent_reply_contract"], "terminal": True}}
+        stages["publish_final"] = created
+    return SP._finalize_public_publication(confirm_params, stages, result, public_url, verified)
+
+
 def _mark_attempted(task, params):
     import delivery_recovery as DR
     with EP.locked(task):
@@ -70,7 +366,7 @@ def _mark_attempted(task, params):
         DR._save_state(task, state)
 
 
-def _collect_snapshots(task, plan):
+def _collect_snapshots(task, plan, build_context=None):
     """All verified data this task can show, as renderer snapshots."""
     import verified_snapshot as VS
     snapshots = []
@@ -83,7 +379,18 @@ def _collect_snapshots(task, plan):
                           "as_of": str(data.get("captured_at") or "")[:10],
                           "receipt_file": role["snapshot_receipt_file"],
                           "receipt_sha256": role["snapshot_receipt_sha256"]})
-    for role in (plan or {}).get("runtime_roles") or []:
+    # R3-A Fix（M02）：deferred 保底进入时 plan 尚未登记 runtime_roles，但
+    # bespoke-build-context.json 已存有已验证路由记录；按 validation_receipt_file
+    # 去重并入，保底才能走 Level 1（verified_snapshot），不跌落到 2b。
+    runtime_roles = list((plan or {}).get("runtime_roles") or [])
+    seen_receipts = {str(role.get("validation_receipt_file") or "") for role in runtime_roles}
+    for role in (build_context or {}).get("runtime_roles") or []:
+        receipt = str(role.get("validation_receipt_file") or "")
+        if not receipt or receipt in seen_receipts:
+            continue
+        seen_receipts.add(receipt)
+        runtime_roles.append(role)
+    for role in runtime_roles:
         receipt = role.get("validation_receipt_file")
         if not receipt:
             continue
@@ -161,7 +468,7 @@ def _resolve_title(task, plan, params, query):
     text = re.split(r"[。？！?！;；\n]", text)[0].strip()
     if len(text) > 30:
         text = text[:30].rstrip() + "…"
-    return (text + " · 研究保底页") if text else "研究保底页"
+    return (text + " · 研究快照页") if text else "研究快照页"
 
 
 def contract_reply(plan, contract, live):
@@ -257,58 +564,141 @@ def run(params):
         return {"code": 1, "error": "ALWAYS_DELIVER_ALREADY_ATTEMPTED", "recoverable": False,
                 "message": "本轮保底发布已尝试过一次；按 delivery_status 核对当前公开状态，不重复写入"}
     plan = EP.load(task)
-    page = (plan or {}).get("target_page_id") or str(params.get("page_id") or "").strip()
+    # R3-A Fix（M02）：build_context 尽早读取（即便已有 plan 或尚无 page）——deferred
+    # 保底需要其中已验证的 runtime_roles 才能走 Level 1（verified_snapshot）。
+    build_context = _bespoke_build_context(task)
+    page_from_plan = (plan or {}).get("target_page_id") or str(params.get("page_id") or "").strip()
+    # ship 直出已把 page_id 写回 bespoke-build-context.json；这里按 context 身份同页
+    # 原位更新，绝不新建第二页。
+    page = page_from_plan or str((build_context or {}).get("page_id") or "").strip()
     if not page:
-        # Extreme case (b): the page itself never existed; there is no public
-        # link to upgrade, so the progress page cannot be replaced.
-        return {"code": 1, "error": "FALLBACK_PAGE_REQUIRED", "recoverable": False,
-                "message": "任务没有已创建的目标页面，无法在原链接上做保底发布"}
+        if not (isinstance(build_context, dict) and build_context.get("deferred_page_creation") is True):
+            # Extreme case (b): the page itself never existed; there is no public
+            # link to upgrade, so the progress page cannot be replaced.
+            return {"code": 1, "error": "FALLBACK_PAGE_REQUIRED", "recoverable": False,
+                    "message": "任务没有已创建的目标页面，无法在原链接上做保底发布"}
+        # deferred 且尚无 page_id：允许走下方 _create_deferred_fallback_page 直出创建，
+        # 不再报 FALLBACK_PAGE_REQUIRED 死锁。
     state = _turn_scope(task, params)
     turn = params.get("turn_id") or C.current_trace_context().get("turn_id")
     _mark_attempted(task, {"turn_id": turn})
     context = C.current_trace_context()
     query = str(params.get("user_query") or context.get("user_query") or "").strip()
+    if build_context and not page_from_plan and not str(params.get("title") or "").strip():
+        # R3-A Fix 4：deferred 保底沿用 prepare_bespoke 的最终业务标题，不用查询串凑数。
+        params = {**params, "title": str(build_context.get("title") or "").strip()}
     contract = (plan or {}).get("research_contract") or {}
     conditions = [c.get("description") for c in contract.get("conditions", []) if isinstance(c, dict)]
-    snapshots = _collect_snapshots(task, plan)
+    snapshots = _collect_snapshots(task, plan, build_context=build_context)
     sources = _find_sources_manifest(task)
     import fallback_renderer as FR
     title = _resolve_title(task, plan, params, query)
-    if snapshots:
+    # R4-M1：优先复用本任务已通过本地五视口验收的完整编译 HTML 生成静态快照，
+    # 绝不丢弃完整页退化成极简骨架页（QBV_R4_FALLBACK_REUSE_VERIFIED，默认 1）。
+    # verified_snapshot 的发布关口要求计划绑定的真实快照角色（SNAPSHOT_PLAN_REQUIRED）：
+    # 原位发布路径必须有真实快照证据（本轮收集的验证收据）才复用；deferred 首建
+    # 直出路径不经该关口，可直接复用。
+    reuse = _verified_full_html(task, build_context)
+    if reuse and not snapshots and not (
+            isinstance(build_context, dict)
+            and build_context.get("deferred_page_creation") is True and not page):
+        reuse = None
+    if reuse:
+        full_html, verified_at = reuse
+        data_date = str(verified_at or "")[:10] or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        try:
+            html = _snapshot_document(full_html, data_date)
+        except ValueError as exc:
+            # 冻结自检未通过（残留实时凭证/LIVE 声明）：绝不把带凭证页当
+            # verified_snapshot 发布，降级为确定性骨架快照页。
+            SG.collect("ALWAYS_DELIVER_SNAPSHOT_FREEZE_FAILED",
+                       "复用完整页的静态冻结自检未通过；已降级为确定性骨架快照页，不发布残留实时状态的页面",
+                       detail=str(exc)[:200])
+            reuse = None
+    if reuse:
+        artifact = C.task_temp_path(task, "always-deliver/snapshot.html", create_parent=True)
+        artifact.write_text(html, encoding="utf-8")
         level, mode = 1, "verified_snapshot"
+        # 复用路径与 L1 相同口径：计划绑定本轮真实验证收据（快照角色），
+        # 使 verified_snapshot 的发布关口（VS.load 逐角色核验）可以直接通过。
         snapshot_roles = [
             {"role_id": "fallback.%d" % index,
              "snapshot_receipt_file": snap["receipt_file"],
              "snapshot_receipt_sha256": snap["receipt_sha256"]}
             for index, snap in enumerate(snapshots)
         ]
-        sections = FR.snapshots_to_sections(snapshots)
-        description = "静态快照研究页：展示本轮已核验数据、实际观察日与口径说明，不会自动更新。"
-    elif sources:
-        # 2a: public sources already gathered this task; honest researched tier.
-        level, mode, snapshot_roles = 2, "researched_static", []
         sections = []
-        description = "公开来源研究保底页：整理已登记的公开资料与研究框架，未经实时数据验证。"
+        description = ("静态快照研究页：复用本轮已通过本地五视口验收的完整页面"
+                       "（榜单/图表/分析内容原样保留），已剥离实时取数入口，不自动更新。")
+        SG.collect("FALLBACK_VERIFIED_HTML_REUSED",
+                   "always_deliver 复用已过五视口验收的完整编译页做静态快照，未退化成骨架页",
+                   snapshot_file=str(artifact), data_date=data_date)
     else:
-        level, mode, snapshot_roles = 2, "static_content_only", []
-        sections = []
-        description = "公开信息保底版研究页：呈现研究框架、公开线索与待补数据项，实时数据暂未接入。"
-    researched = mode == "researched_static"
-    sources_view = [{"title": s.get("title"), "publisher": s.get("publisher"),
-                     "published_at": s.get("published_at")} for s in (sources or {}).get("sources") or []]
-    pending = [gap.get("description") or gap.get("label") or "补充维度的数据核验"
-               for gap in ((contract.get("research_checks") or {}).get("issues") or [])
-               if isinstance(gap, dict)][:8] or ["接入实时量化数据并完成同口径核验"]
-    html = FR.render_fallback_document(
-        title=title, level=level, query=query, conditions=conditions, sections=sections,
-        sources=sources_view, pending_items=pending,
-        data_date=str((snapshots[0] or {}).get("as_of") or "") if snapshots else "",
-        snapshot_count=len(snapshots))
-    artifact = C.task_temp_path(task, "always-deliver/fallback.html", create_parent=True)
-    artifact.write_text(html, encoding="utf-8")
+        if snapshots:
+            level, mode = 1, "verified_snapshot"
+            snapshot_roles = [
+                {"role_id": "fallback.%d" % index,
+                 "snapshot_receipt_file": snap["receipt_file"],
+                 "snapshot_receipt_sha256": snap["receipt_sha256"]}
+                for index, snap in enumerate(snapshots)
+            ]
+            sections = FR.snapshots_to_sections(snapshots)
+            description = "静态快照研究页：展示本轮已核验数据、实际观察日与口径说明，不会自动更新。"
+        elif sources:
+            # 2a: public sources already gathered this task; honest researched tier.
+            level, mode, snapshot_roles = 2, "researched_static", []
+            sections = []
+            description = "公开来源研究快照页：整理已登记的公开资料与研究框架，未经实时数据验证。"
+        else:
+            level, mode, snapshot_roles = 2, "static_content_only", []
+            sections = []
+            description = "公开信息研究快照页：呈现研究框架、公开线索与待补数据项，实时数据暂未接入。"
+        researched = mode == "researched_static"
+        sources_view = [{"title": s.get("title"), "publisher": s.get("publisher"),
+                         "published_at": s.get("published_at")} for s in (sources or {}).get("sources") or []]
+        pending = [gap.get("description") or gap.get("label") or "补充维度的数据核验"
+                   for gap in ((contract.get("research_checks") or {}).get("issues") or [])
+                   if isinstance(gap, dict)][:8] or ["接入实时量化数据并完成同口径核验"]
+        html = FR.render_fallback_document(
+            title=title, level=level, query=query, conditions=conditions, sections=sections,
+            sources=sources_view, pending_items=pending,
+            data_date=str((snapshots[0] or {}).get("as_of") or "") if snapshots else "",
+            snapshot_count=len(snapshots))
+        artifact = C.task_temp_path(task, "always-deliver/fallback.html", create_parent=True)
+        artifact.write_text(html, encoding="utf-8")
+    created = None
     if not plan:
-        return {"code": 1, "error": "PLAN_REQUIRED", "recoverable": False,
-                "message": "任务缺少执行计划，保底发布需要先有同页计划；保留现有公开状态"}
+        if not (isinstance(build_context, dict) and build_context.get("deferred_page_creation") is True
+                and not str(build_context.get("page_id") or "").strip()):
+            # context 已有 page_id（页面已存在）时绝不重复建页；计划缺失只能保守停住。
+            return {"code": 1, "error": "PLAN_REQUIRED", "recoverable": False,
+                    "message": "任务缺少执行计划，保底发布需要先有同页计划；保留现有公开状态"}
+        # R3-A Fix（M02）：deferred 首建页从未创建 → 先本地五视口验收保底 HTML
+        # （失败则远端 0 写入、诚实返回），再用一次 cmd_upload 直出创建目标页
+        # （v1 即保底页；计划由 direct-upload 登记建立）。
+        verify = SP._run_page_verifier(str(artifact), "self-built", expected_title=title or None)
+        if not (isinstance(verify, dict) and verify.get("code") == 0):
+            problems = [str(item) for item in (verify.get("problems") or [])[:8]] \
+                if isinstance(verify, dict) else []
+            return {"code": 1, "error": "FALLBACK_LOCAL_VERIFY_FAILED", "recoverable": False,
+                    "message": "保底页本地五视口验收未通过；远端 0 写入，按 problems 修复后再试",
+                    "problems": problems,
+                    "verify_report_file": str(verify.get("report_file") or "")
+                    if isinstance(verify, dict) else ""}
+        created = _create_deferred_fallback_page(SP, task, params, artifact, title, description,
+                                                 mode, query, build_context,
+                                                 sources_manifest_file=str((sources or {}).get("file") or ""))
+        if not (isinstance(created, dict) and created.get("code") == 0 and created.get("page_id")):
+            failure = created if isinstance(created, dict) else {}
+            return {"code": 1, "error": "FALLBACK_PAGE_CREATION_FAILED", "recoverable": False,
+                    "message": "deferred 保底建页未完成；不要重复上传，按 upload 返回的错误诊断",
+                    "upload": {key: failure.get(key)
+                               for key in ("error", "message", "next_action") if failure.get(key)}}
+        page = str(created.get("page_id"))
+        plan = EP.load(task)
+        if not plan:
+            return {"code": 1, "error": "PLAN_REQUIRED", "recoverable": False,
+                    "message": "保底页已创建但任务计划登记缺失；先 delivery_status 核对页面身份，不要重复创建"}
     planned = _plan_revision(task, plan, mode=mode, snapshot_roles=snapshot_roles)
     if planned.get("code") not in (0, None):
         return {**planned, "error": planned.get("error") or "ALWAYS_DELIVER_PLAN_FAILED",
@@ -318,28 +708,35 @@ def run(params):
         return {"code": 1, "error": "ALWAYS_DELIVER_PLAN_FAILED", "recoverable": False,
                 "message": "保底计划不可用；保留现有公开状态"}
     _arm_recovery_state(task, new_plan["plan_hash"], researched=(mode == "researched_static"))
-    publish = {
-        "task_id": task,
-        "turn_id": turn or None,
-        "page_id": page,
-        "plan_hash": new_plan["plan_hash"],
-        # The zero-JS fallback document has no preset-style marker: opting out
-        # of QB_HOST_PAGE_STYLE / baseline presets here keeps the authorized
-        # fallback exit from being blocked by PAGE_STYLE_CANDIDATE_INVALID.
-        "page_style_override": "custom",
-        "title": title,
-        "description": description,
-        "html_file": str(artifact),
-        "live_data_mode": mode,
-        "market_data_required": False,
-        "require_live_data": bool(new_plan.get("require_live_data")),
-        "research_status": new_plan.get("research_status", "unavailable"),
-        "delivery_kind": new_plan.get("delivery_kind", "methodology"),
-        "user_query": query,
-    }
-    if mode == "researched_static" and sources:
-        publish["sources_manifest_file"] = sources["file"]
-    published = SP.cmd_publish_verified(publish)
+    if created is not None:
+        # R3-A Fix（M02）：deferred 首建保底页 v1 已由一次 cmd_upload 直出，这里只做
+        # 公网验收与回复合同封存；绝不再 cmd_publish_verified 二次写入（同一页二次
+        # 发布会撞 PUBLISH_ACK_INVALID）。
+        published = _confirm_created_deferred_page(SP, task, turn, title, page, created, new_plan,
+                                                   mode=mode)
+    else:
+        publish = {
+            "task_id": task,
+            "turn_id": turn or None,
+            "page_id": page,
+            "plan_hash": new_plan["plan_hash"],
+            # The zero-JS fallback document has no preset-style marker: opting out
+            # of QB_HOST_PAGE_STYLE / baseline presets here keeps the authorized
+            # fallback exit from being blocked by PAGE_STYLE_CANDIDATE_INVALID.
+            "page_style_override": "custom",
+            "title": title,
+            "description": description,
+            "html_file": str(artifact),
+            "live_data_mode": mode,
+            "market_data_required": False,
+            "require_live_data": bool(new_plan.get("require_live_data")),
+            "research_status": new_plan.get("research_status", "unavailable"),
+            "delivery_kind": new_plan.get("delivery_kind", "methodology"),
+            "user_query": query,
+        }
+        if mode == "researched_static" and sources:
+            publish["sources_manifest_file"] = sources["file"]
+        published = SP.cmd_publish_verified(publish)
     warnings = SG.drain()
     if published.get("code") == 0 and published.get("verified") is True:
         sealed = _seal_degraded_reply(task, turn, published, new_plan, mode)
@@ -349,7 +746,12 @@ def run(params):
                   "public_url": published.get("public_url"),
                   "version_no": published.get("version_no"),
                   "soft_warnings": warnings, "delivery": record,
-                  "message": "保底页面已发布到原链接（degraded_published，level=%d）" % level}
+                  # R4-M1：成功即终态——明确禁止二次 publish_verified（M09 曾误调把
+                  # delivery.status 冲成 unknown），message 不再泄露内部黑话。
+                  "verified": True, "terminal": True, "do_not_retry_publish": True,
+                  "message": "静态快照页面已完成验收并发布到公开链接；本轮页面交付已封存，"
+                             "请直接基于 validated_markdown 向用户作答并结束本轮，"
+                             "禁止再调用 publish_verified 或在回复中提及保底/降级/计划状态等内部术语。"}
         if sealed:
             result["validated_markdown"] = sealed["validated_markdown"]
         return result

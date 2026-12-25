@@ -1,0 +1,1150 @@
+{
+  "version": "qbs_high_freq_fields_v1",
+  "description": "高频核心字段本地索引：canonical_name 全部核实自本仓 presets/data_catalog.yaml 与 presets/index_info_catalog/*.yaml（含快照 data_id），供 confirmDataMulti 本地 0-RU 匹配与 runMultiFormulaBatchStream 盘中跨日静态预检使用。公式中必须写 canonical_name 原文。intraday_minute_refresh=true 表示盘中随分钟刷新（价量/分钟刷新涨跌停）；false 表示盘中停在 T-1 日或季度报告期，与 use_minute_data=true 混用须套缺失填充(...)。data_id 为正式环境目录快照，跨环境以精确 canonical_name 重新解析。",
+  "field_count": 76,
+  "fields": [
+    {
+      "canonical_name": "全市场每日收盘价",
+      "aliases": [
+        "收盘价",
+        "全市场收盘价",
+        "收盘价矩阵",
+        "复权收盘价"
+      ],
+      "category": "price_volume",
+      "intraday_minute_refresh": true,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "日频二维矩阵（资产×日期）；公式写法：因子 = \"全市场每日收盘价\" * 取出(资产名)；盘中 use_minute_data=true 自动映射分钟源",
+      "data_id": "61cbf81cc647a1c716b103db",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "全市场每日开盘价",
+      "aliases": [
+        "开盘价",
+        "全市场开盘价"
+      ],
+      "category": "price_volume",
+      "intraday_minute_refresh": true,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "日频二维矩阵（资产×日期）；公式写法：因子 = \"全市场每日开盘价\" * 取出(资产名)；盘中 use_minute_data=true 自动映射分钟源",
+      "data_id": "622ab7047bd9422cf6491864",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "全市场每日最高价",
+      "aliases": [
+        "最高价",
+        "全市场最高价"
+      ],
+      "category": "price_volume",
+      "intraday_minute_refresh": true,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "日频二维矩阵（资产×日期）；公式写法：因子 = \"全市场每日最高价\" * 取出(资产名)；盘中 use_minute_data=true 自动映射分钟源",
+      "data_id": "622ab7097bd9422cf6491865",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "全市场每日最低价",
+      "aliases": [
+        "最低价",
+        "全市场最低价"
+      ],
+      "category": "price_volume",
+      "intraday_minute_refresh": true,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "日频二维矩阵（资产×日期）；公式写法：因子 = \"全市场每日最低价\" * 取出(资产名)；盘中 use_minute_data=true 自动映射分钟源",
+      "data_id": "622ab70f7bd9422cf6491866",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "全市场每日收盘价（不复权）",
+      "aliases": [
+        "不复权收盘价",
+        "未复权收盘价"
+      ],
+      "category": "price_volume",
+      "intraday_minute_refresh": true,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "日频二维矩阵（资产×日期）；公式写法：因子 = \"全市场每日收盘价（不复权）\" * 取出(资产名)；盘中 use_minute_data=true 自动映射分钟源",
+      "data_id": "62b9518c752476b7ce455f18",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "全市场每日成交额",
+      "aliases": [
+        "成交额",
+        "全市场成交额"
+      ],
+      "category": "price_volume",
+      "intraday_minute_refresh": true,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "日频二维矩阵（资产×日期）；公式写法：因子 = \"全市场每日成交额\" * 取出(资产名)；盘中 use_minute_data=true 自动映射分钟源",
+      "data_id": "6257e93786f32cc44118c042",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "全市场每日成交量",
+      "aliases": [
+        "成交量",
+        "全市场成交量"
+      ],
+      "category": "price_volume",
+      "intraday_minute_refresh": true,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "日频二维矩阵（资产×日期）；公式写法：因子 = \"全市场每日成交量\" * 取出(资产名)；盘中 use_minute_data=true 自动映射分钟源",
+      "data_id": "6257e8ef86f32cc44118c041",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "全市场每日回报率",
+      "aliases": [
+        "全市场每日涨跌幅",
+        "涨跌幅",
+        "日涨跌幅",
+        "回报率"
+      ],
+      "category": "price_volume",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "日频二维矩阵（资产×日期）；公式写法：因子 = \"全市场每日回报率\" * 取出(资产名)；平台无「全市场每日涨跌幅」数据名，公式必须写「全市场每日回报率」",
+      "data_id": "61cbf821c647a1c716b103dc",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "非ST股",
+      "aliases": [
+        "非ST",
+        "非ST股掩码",
+        "剔除ST"
+      ],
+      "category": "mask",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": true,
+      "formula_hint": "日频二维矩阵（资产×日期）；公式写法：因子 = \"非ST股\" * 取出(资产名)；布尔掩码乘法过滤须套 缺失填零(\"非ST股\") 防 NaN",
+      "data_id": "650ac8b93bacb9677473254a",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股收盘涨停",
+      "aliases": [
+        "A股涨停",
+        "今日涨停",
+        "收盘涨停",
+        "涨停名单"
+      ],
+      "category": "mask",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "收盘口径涨停数据；盘中问「当前涨停」应改用 A股收盘涨停（分钟刷新）",
+      "data_id": "6a3b86bd3daab68d2f3e0e26",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股收盘跌停",
+      "aliases": [
+        "A股跌停",
+        "今日跌停",
+        "收盘跌停",
+        "跌停名单"
+      ],
+      "category": "mask",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": true,
+      "formula_hint": "收盘口径跌停布尔掩码；盘中问「当前跌停」应改用 A股收盘跌停（分钟刷新）",
+      "data_id": "6a3b86cd3daab68d2f3e0e27",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股收盘涨停（分钟刷新）",
+      "aliases": [
+        "当前涨停",
+        "盘中涨停",
+        "A股当前涨停"
+      ],
+      "category": "mask",
+      "intraday_minute_refresh": true,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "分钟刷新涨停；使用前必须校验 readData 返回的实际最新日期",
+      "data_id": "69ca3df24f760ff70564dc17",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股收盘跌停（分钟刷新）",
+      "aliases": [
+        "当前跌停",
+        "盘中跌停",
+        "A股当前跌停"
+      ],
+      "category": "mask",
+      "intraday_minute_refresh": true,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "分钟刷新跌停；使用前必须校验 readData 返回的实际最新日期",
+      "data_id": "69ca3df24f760ff70564dc18",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股市盈率（PE）〔估值数据〕",
+      "aliases": [
+        "市盈率",
+        "静态PE",
+        "PE",
+        "市盈率PE"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股市盈率（PE）〔估值数据〕\") 做跨日对齐",
+      "data_id": "68d8a7b3c80a86bb3884b21f",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股市盈率（PE, TTM）〔估值数据〕",
+      "aliases": [
+        "市盈率TTM",
+        "PE_TTM",
+        "PE(TTM)",
+        "滚动市盈率"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股市盈率（PE, TTM）〔估值数据〕\") 做跨日对齐；负值=亏损股",
+      "data_id": "68d8a77dc80a86bb3884adae",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股市净率（PB）〔估值数据〕",
+      "aliases": [
+        "市净率",
+        "PB"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股市净率（PB）〔估值数据〕\") 做跨日对齐",
+      "data_id": "68d8a6d5c80a86bb38849069",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股市销率（PS，TTM）〔估值数据〕",
+      "aliases": [
+        "市销率",
+        "PS_TTM",
+        "PS(TTM)"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股市销率（PS，TTM）〔估值数据〕\") 做跨日对齐",
+      "data_id": "68d8a7e9c80a86bb3884b6b2",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股股息率〔估值数据〕",
+      "aliases": [
+        "股息率",
+        "分红率",
+        "dividend_yield"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股股息率〔估值数据〕\") 做跨日对齐；单位%",
+      "data_id": "68d8a5f1c80a86bb388470f6",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股市现率（PCF，经营活动现金流TTM）〔估值数据〕",
+      "aliases": [
+        "市现率",
+        "PCF"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股市现率（PCF，经营活动现金流TTM）〔估值数据〕\") 做跨日对齐",
+      "data_id": "68d8a740c80a86bb38849b22",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股市现率（PCF，现金净流量TTM）〔估值数据〕",
+      "aliases": [
+        "市现率_现金净流量",
+        "PCF_现金净流量"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股市现率（PCF，现金净流量TTM）〔估值数据〕\") 做跨日对齐",
+      "data_id": "68d8a70ac80a86bb388494d9",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股流通市值〔估值数据〕",
+      "aliases": [
+        "流通市值",
+        "float_market_cap"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股流通市值〔估值数据〕\") 做跨日对齐；单位亿元；小市值筛选常用",
+      "data_id": "68d8a5bcc80a86bb38846c77",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股总市值〔估值数据〕",
+      "aliases": [
+        "总市值",
+        "market_cap"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股总市值〔估值数据〕\") 做跨日对齐；单位亿元",
+      "data_id": "68d8a51ac80a86bb38845d83",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股总市值（包含A股、B股、H股）〔估值数据〕",
+      "aliases": [
+        "总市值含B股H股",
+        "全口径总市值"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股总市值（包含A股、B股、H股）〔估值数据〕\") 做跨日对齐；单位亿元",
+      "data_id": "68d8a69fc80a86bb38848ba7",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股换手率〔估值数据〕",
+      "aliases": [
+        "换手率",
+        "turnover"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股换手率〔估值数据〕\") 做跨日对齐；单位%；行业换手率=成分平均汇总",
+      "data_id": "68d8a81fc80a86bb3884bb18",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股流通股本〔估值数据〕",
+      "aliases": [
+        "流通股本",
+        "流通股"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股流通股本〔估值数据〕\") 做跨日对齐",
+      "data_id": "68d8a587c80a86bb388466e1",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股总股本〔估值数据〕",
+      "aliases": [
+        "总股本"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股总股本〔估值数据〕\") 做跨日对齐",
+      "data_id": "68d8a4dfc80a86bb38844bc4",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股总股本（包含A股、B股、H股）〔估值数据〕",
+      "aliases": [
+        "总股本含B股H股"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股总股本（包含A股、B股、H股）〔估值数据〕\") 做跨日对齐",
+      "data_id": "68d8a553c80a86bb388462ac",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股自由流通股本〔估值数据〕",
+      "aliases": [
+        "自由流通股本"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股自由流通股本〔估值数据〕\") 做跨日对齐",
+      "data_id": "68d8a62dc80a86bb38847e87",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股自由流通市值〔估值数据〕",
+      "aliases": [
+        "自由流通市值"
+      ],
+      "category": "valuation",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "盘中停在 T-1 日（估值/股本日线口径）；与 use_minute_data=true 的分钟价量混用须套 缺失填充(\"A股自由流通市值〔估值数据〕\") 做跨日对齐",
+      "data_id": "68d8a666c80a86bb388486a0",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股营业收入〔报告期利润表〕",
+      "aliases": [
+        "营业收入",
+        "营收",
+        "revenue"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股营业收入〔报告期利润表〕\")；单位元；同比=同比增长(...)",
+      "data_id": "68d24d6fc80a86bb380fee43",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股营业成本〔报告期利润表〕",
+      "aliases": [
+        "营业成本",
+        "cogs"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股营业成本〔报告期利润表〕\")；单位元",
+      "data_id": "68d24d1bc80a86bb380fd80d",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股净利润〔报告期利润表〕",
+      "aliases": [
+        "净利润",
+        "net_profit"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股净利润〔报告期利润表〕\")；单位元",
+      "data_id": "68d24bf7c80a86bb380fb0cd",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股归属于母公司股东的净利润〔报告期利润表〕",
+      "aliases": [
+        "归母净利润",
+        "归母净利"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股归属于母公司股东的净利润〔报告期利润表〕\")；单位元",
+      "data_id": "68d24cd6c80a86bb380fc86d",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股基本每股收益〔报告期利润表〕",
+      "aliases": [
+        "每股收益",
+        "EPS",
+        "基本每股收益"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股基本每股收益〔报告期利润表〕\")",
+      "data_id": "68d244cbc80a86bb380e7588",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股销售费用〔报告期利润表〕",
+      "aliases": [
+        "销售费用"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股销售费用〔报告期利润表〕\")；单位元",
+      "data_id": "68d24fecc80a86bb38108709",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股管理费用〔报告期利润表〕",
+      "aliases": [
+        "管理费用"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股管理费用〔报告期利润表〕\")；单位元",
+      "data_id": "68d2384cc80a86bb380c8c2b",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股研发费用〔报告期利润表〕",
+      "aliases": [
+        "研发费用",
+        "R&D费用"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股研发费用〔报告期利润表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d24f2fc80a86bb38106ccf",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股财务费用〔报告期利润表〕",
+      "aliases": [
+        "财务费用"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股财务费用〔报告期利润表〕\")；单位元",
+      "data_id": "68d24927c80a86bb380f1d25",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股营业利润〔报告期利润表〕",
+      "aliases": [
+        "营业利润"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股营业利润〔报告期利润表〕\")；单位元",
+      "data_id": "68d24d46c80a86bb380fe652",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股利润总额〔报告期利润表〕",
+      "aliases": [
+        "利润总额"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股利润总额〔报告期利润表〕\")；单位元",
+      "data_id": "68d2510dc80a86bb3810b8bc",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股所得税〔报告期利润表〕",
+      "aliases": [
+        "所得税",
+        "所得税费用"
+      ],
+      "category": "financials_income",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股所得税〔报告期利润表〕\")；单位元",
+      "data_id": "68d24969c80a86bb380f3d6d",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股资产总计〔报告期资产负债表〕",
+      "aliases": [
+        "总资产",
+        "资产总计",
+        "total_assets"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股资产总计〔报告期资产负债表〕\")；单位元；资产负债率分母",
+      "data_id": "68d269f1c80a86bb381914b1",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股股东权益合计〔报告期资产负债表〕",
+      "aliases": [
+        "净资产",
+        "股东权益",
+        "equity"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股股东权益合计〔报告期资产负债表〕\")；单位元",
+      "data_id": "68d26b5cc80a86bb38197052",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股负债合计〔报告期资产负债表〕",
+      "aliases": [
+        "负债合计",
+        "总负债"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股负债合计〔报告期资产负债表〕\")；单位元",
+      "data_id": "68d26abec80a86bb38192ade",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股货币资金〔报告期资产负债表〕",
+      "aliases": [
+        "货币资金",
+        "现金"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股货币资金〔报告期资产负债表〕\")；单位元",
+      "data_id": "68d255a8c80a86bb381232c3",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股应收账款〔报告期资产负债表〕",
+      "aliases": [
+        "应收账款"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股应收账款〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d2527cc80a86bb38118666",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股存货〔报告期资产负债表〕",
+      "aliases": [
+        "存货"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股存货〔报告期资产负债表〕\")；单位元",
+      "data_id": "68d25ce7c80a86bb3814e07a",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股固定资产〔报告期资产负债表〕",
+      "aliases": [
+        "固定资产"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股固定资产〔报告期资产负债表〕\")；单位元",
+      "data_id": "68d25978c80a86bb3812db54",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股应付账款〔报告期资产负债表〕",
+      "aliases": [
+        "应付账款"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股应付账款〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d252b4c80a86bb3811a117",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股预收款项〔报告期资产负债表〕",
+      "aliases": [
+        "预收款项",
+        "预收账款"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股预收款项〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d2530cc80a86bb3811b38a",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股合同负债〔报告期资产负债表〕",
+      "aliases": [
+        "合同负债"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股合同负债〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d25692c80a86bb3812745e",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股应交税费〔报告期资产负债表〕",
+      "aliases": [
+        "应交税费"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股应交税费〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d269bcc80a86bb381909ca",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股短期借款〔报告期资产负债表〕",
+      "aliases": [
+        "短期借款"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股短期借款〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股；有息负债子项",
+      "data_id": "68d26815c80a86bb3817770f",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股长期借款〔报告期资产负债表〕",
+      "aliases": [
+        "长期借款"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股长期借款〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股；有息负债子项",
+      "data_id": "68d25f80c80a86bb38156ca4",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股应付债券〔报告期资产负债表〕",
+      "aliases": [
+        "应付债券"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股应付债券〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股；有息负债子项",
+      "data_id": "68d2548ac80a86bb38120aa0",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股租赁负债〔报告期资产负债表〕",
+      "aliases": [
+        "租赁负债"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股租赁负债〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股；有息负债子项",
+      "data_id": "68d25e1fc80a86bb3815323b",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股一年内到期的非流动负债〔报告期资产负债表〕",
+      "aliases": [
+        "一年内到期的非流动负债"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股一年内到期的非流动负债〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股；有息负债子项",
+      "data_id": "68d260b1c80a86bb3815b644",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股长期应付款〔报告期资产负债表〕",
+      "aliases": [
+        "长期应付款"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股长期应付款〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d25ee9c80a86bb3815523b",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股预计负债〔报告期资产负债表〕",
+      "aliases": [
+        "预计负债"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股预计负债〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d258dfc80a86bb3812cf92",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股递延所得税负债〔报告期资产负债表〕",
+      "aliases": [
+        "递延所得税负债"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股递延所得税负债〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d25746c80a86bb381281fe",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股其他应付款〔报告期资产负债表〕",
+      "aliases": [
+        "其他应付款"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股其他应付款〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d263c4c80a86bb38168557",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股资本公积金〔报告期资产负债表〕",
+      "aliases": [
+        "资本公积",
+        "资本公积金"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股资本公积金〔报告期资产负债表〕\")；单位元",
+      "data_id": "68d25580c80a86bb38122fe2",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股未分配利润〔报告期资产负债表〕",
+      "aliases": [
+        "未分配利润"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股未分配利润〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d2674dc80a86bb381748eb",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股少数股东权益〔报告期资产负债表〕",
+      "aliases": [
+        "少数股东权益"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股少数股东权益〔报告期资产负债表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d2601fc80a86bb38158f41",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股实收资本(或股本)〔报告期资产负债表〕",
+      "aliases": [
+        "实收资本",
+        "股本_报告期"
+      ],
+      "category": "financials_balance",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股实收资本(或股本)〔报告期资产负债表〕\")；单位元",
+      "data_id": "68d26432c80a86bb3816aa02",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股经营活动产生的现金流量净额〔报告期现金流量表〕",
+      "aliases": [
+        "经营现金流",
+        "经营活动现金流净额",
+        "经营性现金流"
+      ],
+      "category": "financials_cashflow",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股经营活动产生的现金流量净额〔报告期现金流量表〕\")；单位元；自由现金流口径=本字段−购建固定资产等资本开支",
+      "data_id": "68d2781ac80a86bb381b84b2",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股投资活动产生的现金流量净额〔报告期现金流量表〕",
+      "aliases": [
+        "投资现金流",
+        "投资活动现金流净额"
+      ],
+      "category": "financials_cashflow",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股投资活动产生的现金流量净额〔报告期现金流量表〕\")；单位元",
+      "data_id": "68d277c5c80a86bb381b737e",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股筹资活动产生的现金流量净额〔报告期现金流量表〕",
+      "aliases": [
+        "筹资现金流",
+        "筹资活动现金流净额"
+      ],
+      "category": "financials_cashflow",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股筹资活动产生的现金流量净额〔报告期现金流量表〕\")；单位元",
+      "data_id": "68d2772fc80a86bb381b6a3b",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股购建固定资产、无形资产和其他长期资产支付的现金〔报告期现金流量表〕",
+      "aliases": [
+        "资本开支",
+        "购建固定资产支付现金",
+        "capex"
+      ],
+      "category": "financials_cashflow",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股购建固定资产、无形资产和其他长期资产支付的现金〔报告期现金流量表〕\", 0)，防 NaN 传播误杀白马股；资本开支口径",
+      "data_id": "68d2724fc80a86bb381a7e37",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股固定资产折旧、油气资产折耗、生产性生物资产折旧〔报告期现金流量表〕",
+      "aliases": [
+        "固定资产折旧",
+        "折旧摊销"
+      ],
+      "category": "financials_cashflow",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": true,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "稀疏可空子项（大量公司该报告期为空）；与其他子项相加须套 缺失填充(\"A股固定资产折旧、油气资产折耗、生产性生物资产折旧〔报告期现金流量表〕\", 0)，防 NaN 传播误杀白马股",
+      "data_id": "68d27327c80a86bb381aa67e",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "A股净资产收益率ROE",
+      "aliases": [
+        "ROE",
+        "净资产收益率",
+        "roe"
+      ],
+      "category": "financials_ratio",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "季度报告期数据（按财报期对齐，非交易日发布日）；财务公式 keep use_minute_data=false，混用须套 缺失填充(\"A股净资产收益率ROE\")；单位%；高ROE筛选常用",
+      "data_id": "68ee0a23596cb29c3b85b95d",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "申万资产所属指数",
+      "aliases": [
+        "申万一级行业",
+        "申万行业",
+        "所属申万行业指数"
+      ],
+      "category": "industry",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "每只股票所属申万一级行业指数代码；行业聚合=成分平均汇总(因子, \"申万资产所属指数\")；行业归属静态，不随分钟刷新",
+      "data_id": "650967b9a318ecd5718efbd5",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "ETF基金份额",
+      "aliases": [
+        "ETF份额",
+        "基金份额"
+      ],
+      "category": "etf",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "沪深场内ETF日频总份额（份），T+1 更新；不可乘以 板块(万得全A)；盘中停在 T-1 日",
+      "data_id": "6b07d66b392abb10d8d2d5cb",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "ETF净申购",
+      "aliases": [
+        "ETF净申赎",
+        "基金净申购",
+        "净申购"
+      ],
+      "category": "etf",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "沪深场内ETF日净申购份额（份），T+1 更新、上市首日为空；相邻份额差分口径",
+      "data_id": "6b07d672392abb10d8d2d6df",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "ETF参考净值(IOPV)",
+      "aliases": [
+        "ETF参考净值",
+        "参考净值",
+        "IOPV",
+        "iopv"
+      ],
+      "category": "etf",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "交易所披露参考净值（元）日频收盘值；盘中停在 T-1 日",
+      "data_id": "6b07d66e392abb10d8d2d647",
+      "data_id_source": "presets/index_info_catalog"
+    },
+    {
+      "canonical_name": "ETF折溢价率",
+      "aliases": [
+        "折溢价率",
+        "ETF溢价率",
+        "溢价率"
+      ],
+      "category": "etf",
+      "intraday_minute_refresh": false,
+      "sparse_nullable": false,
+      "dimension": "two",
+      "is_bool": false,
+      "formula_hint": "已是百分数（1.23 即 1.23%，不得再乘100）；IOPV 缺失或为0时为空；盘中停在 T-1 日",
+      "data_id": "6b07d679392abb10d8d2d859",
+      "data_id_source": "presets/index_info_catalog"
+    }
+  ]
+}

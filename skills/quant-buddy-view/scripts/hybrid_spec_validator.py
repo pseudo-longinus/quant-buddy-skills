@@ -1,0 +1,658 @@
+#!/usr/bin/env python3
+"""R5 (M2) Track B：hybrid-v1 声明式 Spec <50ms 静态质量门禁（纯 Python 确定性）。
+
+与 assets/hybrid-runtime.js（QB_HYBRID_RUNTIME_V1）和 tests/test_hybrid_runtime.py
+的 M02_SPEC / M03_SPEC 夹具 100% 对齐。校验失败返回结构化 problems + fix_hints，
+绝不阻塞 legacy-html 交付（回退由 bespoke_workflow.ship 的失败计数驱动）。
+
+返回：{"ok": bool, "elapsed_ms": float, "problems": [...], "fix_hints": {...},
+      "summary": {...}}。problems 形如 "CODE: 说明"，fix_hints 按 code 给可执行修复提示。
+
+说明：区块 ID 硬校验采用安全 ID 形态 ^[A-Za-z][A-Za-z0-9_-]{0,63}$（HTML id 安全字符）；
+`blk_` 前缀作为非阻塞建议写入 summary.notes —— 既有 M03 夹具使用 m3_* 键，
+强约束 blk_ 前缀会误杀合法 spec。
+
+CLI：python scripts/hybrid_spec_validator.py @spec.json   （或传 params JSON：
+{"spec_file": "..."} / {"spec": {...}}），输出 JSON 结果，exit 0/1。
+"""
+
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+SCHEMA_VERSION = "1.0"
+RENDER_ENGINE = "hybrid-v1"
+LAYOUT_VARIANTS = ("comparison-dense", "screener-split")
+COMPONENT_TYPES = {
+    "ResearchHeader", "SectionGrid", "ExecSummaryCard", "ThesisList", "KpiStrip",
+    "PivotCompareTable", "RankedScreenerTable", "QuantChart", "AccordionDetail",
+    "CustomSlot",
+}
+CUSTOM_SLOT_LIMIT = 2
+CUSTOM_SLOT_MAX_HTML_BYTES = 6144
+CUSTOM_SLOT_MAX_CSS_BYTES = 2048
+CHART_PRESETS = ("nav_drawdown_dual", "bar_compare", "pe_trend", "line_multi", "score_bar")
+BLOCK_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+BLK_PREFIX = "blk_"
+_PATH_SEG_RE = re.compile(r"^[\w$]+$")
+_FORBIDDEN_SEGMENTS = {"__proto__", "constructor", "prototype"}
+# 表头禁止裸内部字段名（精确匹配、忽略大小写）；业务列名应为中文/自然语言。
+INTERNAL_FIELD_HEADERS = {
+    "asset", "close", "pct_chg", "ts_code", "code", "name", "value", "open", "high",
+    "low", "pre_close", "change", "vol", "volume", "amount", "pe", "pb", "pe_ttm",
+    "pb_mrq", "score", "gain", "turnover", "date", "trade_date", "ts_trade_date",
+}
+_DATE_SUFFIX_RE = re.compile(r"(?:[\s·—\-｜|]+|\s*[\(（])\d{4}[-/.]\d{1,2}[-/.]\d{1,2}[\)）]?\s*$")
+
+# ── CustomSlot（第 10 原语）安全硬门禁 ─────────────────────────────────────
+_CS_HTML_FORBIDDEN = (
+    (re.compile(r"<\s*/?\s*(?:script|iframe|object|embed|style)\b", re.I), "script/iframe/object/embed/style 标签"),
+    (re.compile(r"\bon[a-z]+\s*=", re.I), "on* 事件属性（如 onclick=）"),
+    (re.compile(r"(?:javascript|vbscript)\s*:", re.I), "javascript:/vbscript: 协议"),
+    (re.compile(r"data:text/html", re.I), "data:text/html 载荷"),
+)
+_CS_SVG_RE = re.compile(r"<\s*svg\b", re.I)
+_CS_VIEWBOX_RE = re.compile(r"viewbox\s*=", re.I)
+# 裸 body/html/header/footer 选择器：字符边界断言，不误伤 .qbh-cs-header、#page-header 等复合类名
+_CS_CSS_BARE_TAG_RE = re.compile(r"(?<![\w\-#.>\[\"'+~*])(?:body|html|header|footer)(?![\w\-])", re.I)
+_CS_CSS_FIXED_RE = re.compile(r"position\s*:\s*fixed", re.I)
+_CS_CSS_VW_RE = re.compile(r"100vw", re.I)
+_CS_CSS_BIG_WIDTH_RE = re.compile(r"(?<!max-)(?:min-)?width\s*:\s*(?:[4-9]\d{2}|[1-9]\d{3,})px", re.I)
+_CS_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+# 占位符 / NaN / undefined 扫描（与其余原语的数据造假防线同口径）
+_CS_PLACEHOLDER_RE = re.compile(
+    r"\bNaN\b|\bundefined\b|TODO|待填充|待补充|占位数据|lorem\s*ipsum", re.I)
+
+FIX_HINTS = {
+    "SCHEMA_VERSION_INVALID": 'schemaVersion 必须为 "1.0"。',
+    "RENDER_ENGINE_INVALID": 'renderEngine 必须为 "hybrid-v1"。',
+    "LAYOUT_VARIANT_INVALID": 'theme.layoutVariant 只支持 "comparison-dense"（多股对比）或 "screener-split"（盘中/多因子选股）。',
+    "ROOT_REQUIRED": "必须提供 root 字段指向根区块 ID。",
+    "ROOT_NOT_IN_ELEMENTS": "root 指向的区块在 elements 中不存在；修正 root 或补齐该元素。",
+    "ELEMENTS_EMPTY": "elements 必须是非空对象，至少包含 root 区块。",
+    "BLOCK_ID_INVALID": "区块 ID 只能用字母开头的安全字符（字母/数字/下划线/连字符），建议加 blk_ 前缀。",
+    "DANGLING_CHILD_REF": "SectionGrid children 引用了不存在的区块 ID；删除该引用或补齐元素。",
+    "ORPHAN_NODE": "该区块未被 root 图遍历可达（孤儿节点）；挂到 SectionGrid children 或删除。",
+    "CYCLE_DETECTED": "区块引用存在环；SectionGrid children 必须构成有向无环树。",
+    "COMPONENT_UNKNOWN": "type 不在 hybrid-v1 十原语白名单内（ResearchHeader/SectionGrid/ExecSummaryCard/ThesisList/KpiStrip/PivotCompareTable/RankedScreenerTable/QuantChart/AccordionDetail/CustomSlot）。",
+    "DATASOURCE_MODE_INVALID": 'dataSources[].mode 只能是 "LIVE" 或 "SNAPSHOT"。',
+    "DATASOURCE_ASOF_MISSING": "dataSources[].asOf 必须是非空日期（如 2026-12-19）。",
+    "LIVE_CREDENTIAL_ROLE_MISSING": 'mode="LIVE" 必须声明 credentialRole（对应 build_context 凭证 role_id）。',
+    "LIVE_CREDENTIAL_ROLE_UNKNOWN": 'mode="LIVE" 的 credentialRole 不在 build_context 已注册角色中；按 fix_hint 列出的 role_id 原名绑定。',
+    "LIVE_ROLE_NOT_BOUND": "计划要求的实时角色未被任何 LIVE 数据源绑定；把对应数据源 mode 设为 LIVE 并绑定该 credentialRole，否则浏览器验收必撞 LIVE_BINDING_NOT_OBSERVED 降级。",
+    "LIVE_FALLBACK_SNAPSHOT_MISSING": 'mode="LIVE" 必须声明 fallbackSnapshotRef 且指向 snapshots 中已有快照（防接口漂移白屏）。',
+    "SNAPSHOT_REF_DANGLING": "fallbackSnapshotRef 指向的快照不存在；补齐 snapshots 或修正引用。",
+    "CHART_PRESET_INVALID": "QuantChart preset 只支持 nav_drawdown_dual / bar_compare / pe_trend / line_multi / score_bar。",
+    "CHART_ENCODE_INVALID": "QuantChart.encode 必须含非空 x（字符串数组或 {$ref}）与非空 y（{系列名: 数组或 {$ref}}）。",
+    "REF_UNRESOLVED": "$ref 路径在对应快照数据中解析不到；核对 dataSources[].fallbackSnapshotRef 快照的真实键路径。",
+    "FIELD_NOT_IN_RECEIPTS": "表格绑定字段在快照行键与收据列（sample_columns/output_labels）中都不存在；改用真实返回字段。",
+    "HEADER_REQUIRED": "研报硬合同：至少包含一个 ResearchHeader 区块。",
+    "SUMMARY_CARD_REQUIRED": "研报硬合同：至少包含一个 ExecSummaryCard 首屏结论卡（或一个 props.html 含 data-qb-summary 的 CustomSlot）。",
+    "SUMMARY_TOO_SHORT": "ExecSummaryCard.summary 首屏结论必须 ≥20 字完整业务判断。",
+    "SCREENER_RANK_TABLE_REQUIRED": 'screener-split 蓝图必须包含 RankedScreenerTable 主榜。',
+    "COMPARISON_PIVOT_REQUIRED": "comparison-dense 蓝图必须包含 PivotCompareTable 透视表或 QuantChart 图表。",
+    "INTERNAL_FIELD_HEADER": "表头列 label 禁止裸内部字段名（如 asset/close/pct_chg/ts_code）；改成业务列名（如「今日涨跌幅（%）」）。",
+    "HYBRID_CUSTOM_SLOT_LIMIT": "单页 CustomSlot 最多 2 个；删减或把多余内容改用标准原语表达。",
+    "HYBRID_CUSTOM_SLOT_HTML_REQUIRED": "CustomSlot.props.html 必须是非空字符串（纯语义 HTML + 内联 SVG）。",
+    "HYBRID_CUSTOM_SLOT_HTML_TOO_LARGE": "CustomSlot.props.html 超过 6KB（UTF-8 ≤6144B）；精简结构或改用标准原语表达。",
+    "HYBRID_CUSTOM_SLOT_CSS_TOO_LARGE": "CustomSlot.props.css 超过 2KB（UTF-8 ≤2048B）；精简样式并复用 var(--qbh-*) 变量。",
+    "HYBRID_CUSTOM_SLOT_HTML_UNSAFE": "CustomSlot.props.html 含禁用内容：只允许安全语义 HTML + 内联 SVG（svg 必须带 viewBox 防移动端裁切）；严禁 <script>/<iframe>/<object>/<embed>/<style>、on* 事件属性、javascript:/vbscript:/data:text/html。",
+    "HYBRID_CUSTOM_SLOT_CSS_UNSAFE": "CustomSlot.props.css 含禁用内容：严禁裸 body/html/header/footer 选择器、position:fixed、100vw、≥400px 固定像素宽；样式会自动按区块作用域隔离，直接写类选择器并用 var(--qbh-*) 变量即可。",
+    "HYBRID_CUSTOM_SLOT_DATASOURCE_UNKNOWN": "CustomSlot.props.dataSource 在 dataSources 中不存在；删除该字段或补齐对应数据源。",
+    "HYBRID_CUSTOM_SLOT_PLACEHOLDER": "CustomSlot 内容含占位符/NaN/undefined 等疑似未填数据；换成本轮已验证的真实数据。",
+    "TITLE_MISMATCH": "ResearchHeader.title 与最终发布标题不一致（仅允许日期后缀差异）；对齐 title 后重试。",
+    "RANK_TABLE_ROWS_MISSING": "RankedScreenerTable 既无 props.rows，绑定 dataSource 对应快照也无非空 rows，会渲染空榜单表；把已验证 rows 填入 fallbackSnapshotRef 快照或直接写 props.rows。",
+    "KPI_STRIP_PADDING": "禁止为满足 LIVE 数据源绑定校验额外拆出 1-item 重复单值 KpiStrip；把指标合并进主 KPI 条 items，或把主 KPI 条/主图表直接绑定该数据源（区块带 dataSource 即完成绑定，无需独立凑数区块）。",
+}
+
+
+class _Problems:
+    def __init__(self):
+        self.items = []
+        self.seen = set()
+
+    def add(self, code, message):
+        key = (code, message)
+        if key not in self.seen:
+            self.seen.add(key)
+            self.items.append(f"{code}: {message}")
+
+    def codes(self):
+        return [str(item).split(":", 1)[0] for item in self.items]
+
+
+def resolve_path(data, path):
+    """与 hybrid-runtime.js resolvePath 同口径：点分数字段，拦截原型链。"""
+    if data is None:
+        return None
+    raw = str(path if path is not None else "").strip()
+    if not raw:
+        return None
+    cur = data
+    for seg in raw.split("."):
+        if not _PATH_SEG_RE.match(seg) or seg in _FORBIDDEN_SEGMENTS:
+            return None
+        if isinstance(cur, list):
+            if not re.fullmatch(r"\d+", seg):
+                return None
+            idx = int(seg)
+            cur = cur[idx] if idx < len(cur) else None
+        elif isinstance(cur, dict):
+            cur = cur.get(seg)
+        else:
+            return None
+    return cur
+
+
+def _snapshot_for(spec, ds_key):
+    """元素 dataSource 对应的 fallback snapshot 数据（无则 None）。"""
+    sources = spec.get("dataSources") if isinstance(spec.get("dataSources"), dict) else {}
+    cfg = sources.get(ds_key) if isinstance(sources.get(ds_key), dict) else {}
+    ref = cfg.get("fallbackSnapshotRef")
+    snapshots = spec.get("snapshots") if isinstance(spec.get("snapshots"), dict) else {}
+    snap = snapshots.get(ref) if isinstance(ref, str) and ref else None
+    return snap if isinstance(snap, dict) else None
+
+
+def _deref(value, data):
+    """与 runtime deref 同口径：$ref 解析失败落 null，其余递归。"""
+    if isinstance(value, list):
+        return [_deref(v, data) for v in value]
+    if isinstance(value, dict):
+        ref = value.get("$ref")
+        if isinstance(ref, str):
+            resolved = resolve_path(data, ref)
+            return None if resolved is None else resolved
+        return {k: _deref(v, data) for k, v in value.items()}
+    return value
+
+
+def _children_of(node):
+    """SectionGrid 的 children：props.children 优先，兼容元素级 children。"""
+    if not isinstance(node, dict):
+        return []
+    props = node.get("props") if isinstance(node.get("props"), dict) else {}
+    raw = props.get("children")
+    if not isinstance(raw, list):
+        raw = node.get("children")
+    return raw if isinstance(raw, list) else []
+
+
+def _check_graph(spec, problems):
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    root = spec.get("root")
+    notes = []
+    for key in elements:
+        if not isinstance(key, str) or not BLOCK_ID_RE.match(key):
+            problems.add("BLOCK_ID_INVALID", f"区块 ID {key!r} 不合法")
+        elif not key.startswith(BLK_PREFIX):
+            notes.append(f"{key}: 建议使用 blk_ 前缀命名（非阻塞）")
+        node = elements.get(key)
+        if isinstance(node, dict):
+            node_type = str(node.get("type") or "")
+            if node_type and node_type not in COMPONENT_TYPES:
+                problems.add("COMPONENT_UNKNOWN",
+                             f"{key} 的 type={node_type!r} 不在十原语白名单内")
+            elif not node_type:
+                problems.add("COMPONENT_UNKNOWN", f"{key} 缺少 type")
+        for child in _children_of(node):
+            ref = child.get("ref") if isinstance(child, dict) else child
+            if not (isinstance(ref, str) and ref in elements):
+                problems.add("DANGLING_CHILD_REF", f"{key} 的 children 引用不存在区块 {ref!r}")
+    if root not in elements:
+        return notes
+    # DFS 环检测（root 出发）+ 可达集
+    state = {}
+    reach = set()
+
+    def dfs(key):
+        if state.get(key) == 2:
+            return
+        if state.get(key) == 1:
+            problems.add("CYCLE_DETECTED", f"区块引用环经过 {key}")
+            state[key] = 2
+            return
+        state[key] = 1
+        reach.add(key)
+        for child in _children_of(elements.get(key)):
+            ref = child.get("ref") if isinstance(child, dict) else child
+            if isinstance(ref, str) and ref in elements and state.get(ref) != 2:
+                dfs(ref)
+        state[key] = 2
+
+    dfs(root)
+    for key in elements:
+        if key not in reach:
+            problems.add("ORPHAN_NODE", f"区块 {key} 从 root 不可达")
+    return notes
+
+
+def _check_data_sources(spec, problems):
+    sources = spec.get("dataSources")
+    if not isinstance(sources, dict):
+        sources = {}
+    snapshots = spec.get("snapshots") if isinstance(spec.get("snapshots"), dict) else {}
+    for key, cfg in sources.items():
+        if not isinstance(cfg, dict):
+            continue
+        mode = str(cfg.get("mode") or "").strip()
+        if mode not in ("LIVE", "SNAPSHOT"):
+            problems.add("DATASOURCE_MODE_INVALID", f"数据源 {key} 的 mode={cfg.get('mode')!r} 非法")
+        as_of = str(cfg.get("asOf") or "").strip()
+        if not as_of:
+            problems.add("DATASOURCE_ASOF_MISSING", f"数据源 {key} 缺少非空 asOf")
+        ref = cfg.get("fallbackSnapshotRef")
+        if isinstance(ref, str) and ref and ref not in snapshots:
+            problems.add("SNAPSHOT_REF_DANGLING", f"数据源 {key} 的 fallbackSnapshotRef={ref!r} 不在 snapshots 中")
+        if mode == "LIVE":
+            if not str(cfg.get("credentialRole") or "").strip():
+                problems.add("LIVE_CREDENTIAL_ROLE_MISSING", f"数据源 {key} 为 LIVE 但缺 credentialRole")
+            if not (isinstance(ref, str) and ref):
+                problems.add("LIVE_FALLBACK_SNAPSHOT_MISSING", f"数据源 {key} 为 LIVE 但缺 fallbackSnapshotRef")
+
+
+def _check_live_bindings(spec, problems, available_roles, required_roles):
+    """计划要求 LIVE（runtime_roles 非空）时的 credentialRole 绑定门禁。
+
+    - 每个 LIVE 数据源的 credentialRole 必须是 build_context 已注册的 role_id
+      （拼错/编造时静态拦截，fix_hint 列出实际可用 role_id，避免带未绑定 Grant
+      去跑浏览器撞 LIVE_BINDING_NOT_OBSERVED 后被降级）；
+    - 计划要求的每个 role_id 必须至少被一个 LIVE 数据源绑定并消费（漏绑/写成
+      SNAPSHOT 时静态拦截）。
+    available_roles / required_roles 为空时检查自动跳过（保持纯 spec 校验语义）。
+    """
+    sources = spec.get("dataSources")
+    if not isinstance(sources, dict):
+        sources = {}
+    available = [str(r or "").strip() for r in (available_roles or []) if str(r or "").strip()]
+    required = [str(r or "").strip() for r in (required_roles or []) if str(r or "").strip()]
+    if not required and not available:
+        return
+    bound = set()
+    for key, cfg in sources.items():
+        if not isinstance(cfg, dict) or str(cfg.get("mode") or "").strip() != "LIVE":
+            continue
+        role = str(cfg.get("credentialRole") or "").strip()
+        if role and available and role not in available and len(available) != 1:
+            # 单角色场景由编译器 _align_credential_roles 自动对齐，不在此拦截
+            problems.add("LIVE_CREDENTIAL_ROLE_UNKNOWN",
+                         f"数据源 {key} 的 credentialRole={role!r} 不在已注册角色 "
+                         f"[{', '.join(available)}] 中")
+        bound.add(role)
+    for role in required:
+        if role in bound:
+            continue
+        if len(available) == 1 and available[0] == role and bound:
+            # 唯一已注册角色将被编译器自动对齐到唯一 LIVE 数据源，视为已绑定
+            continue
+        others = f"，已绑定的 credentialRole: [{', '.join(sorted(bound)) or '无'}]" if bound else ""
+        problems.add("LIVE_ROLE_NOT_BOUND",
+                     f"计划要求的实时角色 {role!r} 未被任何 LIVE 数据源绑定"
+                     f"（可用角色: [{', '.join(available) or role}]{others}）")
+
+
+def _known_fields(spec, receipts):
+    fields = set()
+    snapshots = spec.get("snapshots") if isinstance(spec.get("snapshots"), dict) else {}
+    for snap in snapshots.values():
+        rows = snap.get("rows") if isinstance(snap, dict) else None
+        if isinstance(rows, list):
+            for row in rows[:8]:
+                if isinstance(row, dict):
+                    fields.update(str(k) for k in row)
+    if isinstance(receipts, dict):
+        for key in ("sample_columns", "output_labels"):
+            value = receipts.get(key)
+            if isinstance(value, list):
+                fields.update(str(v) for v in value if isinstance(v, str))
+    return fields
+
+
+def _check_charts(spec, problems, receipts):
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    known = _known_fields(spec, receipts)
+    receipt_columns = set()
+    if isinstance(receipts, dict):
+        for key in ("sample_columns", "output_labels"):
+            value = receipts.get(key)
+            if isinstance(value, list):
+                receipt_columns.update(str(v) for v in value if isinstance(v, str))
+    for key, node in elements.items():
+        if not isinstance(node, dict) or node.get("type") != "QuantChart":
+            continue
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        preset = str(props.get("preset") or "").strip()
+        if preset not in CHART_PRESETS:
+            problems.add("CHART_PRESET_INVALID", f"{key} 的 preset={props.get('preset')!r} 非法")
+        encode = props.get("encode") if isinstance(props.get("encode"), dict) else None
+        if not encode:
+            problems.add("CHART_ENCODE_INVALID", f"{key} 缺少 encode")
+            continue
+        x = encode.get("x")
+        x_ok = (isinstance(x, str) and x.strip()) or \
+               (isinstance(x, list) and bool(x) and all(isinstance(v, (str, dict)) for v in x)) or \
+               (isinstance(x, dict) and isinstance(x.get("$ref"), str))
+        if not x_ok:
+            problems.add("CHART_ENCODE_INVALID", f"{key} 的 encode.x 必须是非空字符串/字符串数组/{{$ref}}")
+        y = encode.get("y")
+        if not (isinstance(y, dict) and y):
+            problems.add("CHART_ENCODE_INVALID", f"{key} 的 encode.y 必须是非空对象 {{系列名: 数组或{{$ref}}}}")
+        # $ref 解析校验（数据源口径完整性）
+        data = _snapshot_for(spec, str(props.get("dataSource") or ""))
+        if data is not None:
+            for path in _collect_refs(encode):
+                if resolve_path(data, path) is None:
+                    problems.add("REF_UNRESOLVED", f"{key} 的 $ref {path!r} 在快照中解析不到")
+    # 收据列白名单：Rank 表绑定字段
+    for key, node in elements.items():
+        if not isinstance(node, dict) or node.get("type") != "RankedScreenerTable":
+            continue
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        if not (receipt_columns and known):
+            continue
+        bound = [str(props.get("rankBy") or "")]
+        for col in props.get("columns") or []:
+            if isinstance(col, dict) and col.get("key"):
+                bound.append(str(col["key"]))
+        for field in bound:
+            if field and field not in known and field not in receipt_columns:
+                problems.add("FIELD_NOT_IN_RECEIPTS",
+                             f"{key} 绑定字段 {field!r} 不在快照行键与收据列中")
+
+
+def _collect_refs(value, out=None):
+    out = [] if out is None else out
+    if isinstance(value, dict):
+        ref = value.get("$ref")
+        if isinstance(ref, str):
+            out.append(ref)
+        for v in value.values():
+            _collect_refs(v, out)
+    elif isinstance(value, list):
+        for v in value:
+            _collect_refs(v, out)
+    return out
+
+
+_SUMMARY_VARIANTS = ("banner", "minimal", "callout", "accent")
+
+
+def _check_research_contract(spec, problems, expected_title, notes=None):
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    layout = ""
+    theme = spec.get("theme")
+    if isinstance(theme, dict):
+        layout = str(theme.get("layoutVariant") or "")
+    types = set()
+    summary_len = 0
+    header_title = ""
+    has_slot_summary = False
+    for node in elements.values():
+        if not isinstance(node, dict):
+            continue
+        ntype = str(node.get("type") or "")
+        types.add(ntype)
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        if ntype == "ExecSummaryCard":
+            variant = props.get("variant")
+            if variant is not None and (not isinstance(variant, str)
+                                        or variant.strip().lower() not in _SUMMARY_VARIANTS):
+                if notes is not None:
+                    notes.append("ExecSummaryCard.variant={!r} 非法（合法值 banner/minimal/callout/accent），"
+                                 "编译与运行时会安全回退为 banner".format(variant))
+            summary = props.get("summary")
+            if isinstance(summary, dict) and isinstance(summary.get("$ref"), str):
+                summary = _snapshot_for(spec, str(props.get("dataSource") or "")) and None
+            text = str(summary or "")
+            summary_len = max(summary_len, len(text.strip()))
+        elif ntype == "CustomSlot":
+            html = props.get("html")
+            if isinstance(html, str) and "data-qb-summary" in html:
+                has_slot_summary = True
+        elif ntype == "ResearchHeader" and not header_title:
+            header_title = str(props.get("title") or "")
+    if "ResearchHeader" not in types:
+        problems.add("HEADER_REQUIRED", "缺少 ResearchHeader 主标题区块")
+    if "ExecSummaryCard" not in types:
+        if not has_slot_summary:
+            problems.add("SUMMARY_CARD_REQUIRED", "缺少 ExecSummaryCard 首屏结论卡（或带 data-qb-summary 的 CustomSlot）")
+    elif summary_len < 20:
+        problems.add("SUMMARY_TOO_SHORT", f"首屏结论仅 {summary_len} 字，必须 ≥20 字完整业务判断")
+    if layout == "screener-split" and "RankedScreenerTable" not in types:
+        problems.add("SCREENER_RANK_TABLE_REQUIRED", "screener-split 蓝图缺少 RankedScreenerTable 主榜")
+    if layout == "comparison-dense" and not ({"PivotCompareTable", "QuantChart"} & types):
+        problems.add("COMPARISON_PIVOT_REQUIRED", "comparison-dense 蓝图缺少 PivotCompareTable 或 QuantChart")
+    # 表头裸内部字段名
+    for key, node in elements.items():
+        if not isinstance(node, dict):
+            continue
+        ntype = str(node.get("type") or "")
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        labels = []
+        if ntype in ("PivotCompareTable", "RankedScreenerTable"):
+            for col in props.get("columns") or []:
+                if isinstance(col, dict):
+                    labels.append(col.get("label"))
+        elif ntype == "AccordionDetail" and isinstance(props.get("table"), dict):
+            labels.extend(props["table"].get("columns") or [])
+        for label in labels:
+            token = str(label or "").strip().lower()
+            if token in INTERNAL_FIELD_HEADERS:
+                problems.add("INTERNAL_FIELD_HEADER", f"{key} 表头裸内部字段名 {label!r}")
+    if expected_title and header_title:
+        if header_title.strip() != str(expected_title).strip() and \
+                _DATE_SUFFIX_RE.sub("", header_title).strip() != _DATE_SUFFIX_RE.sub("", str(expected_title)).strip():
+            problems.add("TITLE_MISMATCH",
+                         f"ResearchHeader.title {header_title[:60]!r} 与最终标题 {str(expected_title)[:60]!r} 不一致")
+
+
+def _check_custom_slots(spec, problems):
+    """第 10 原语 CustomSlot：数量/体积/HTML 安全/CSS 安全/占位符五重硬门禁。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    sources = spec.get("dataSources") if isinstance(spec.get("dataSources"), dict) else {}
+    slot_keys = [key for key, node in elements.items()
+                 if isinstance(node, dict) and node.get("type") == "CustomSlot"]
+    if len(slot_keys) > CUSTOM_SLOT_LIMIT:
+        problems.add("HYBRID_CUSTOM_SLOT_LIMIT",
+                     f"CustomSlot 数量 {len(slot_keys)} 超上限 {CUSTOM_SLOT_LIMIT}（{', '.join(slot_keys)}）")
+    for key in slot_keys:
+        node = elements.get(key) or {}
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        html = props.get("html")
+        if not isinstance(html, str) or not html.strip():
+            problems.add("HYBRID_CUSTOM_SLOT_HTML_REQUIRED", f"{key} 缺少非空 props.html")
+            html = ""
+        elif len(html.encode("utf-8")) > CUSTOM_SLOT_MAX_HTML_BYTES:
+            problems.add("HYBRID_CUSTOM_SLOT_HTML_TOO_LARGE",
+                         f"{key} 的 props.html {len(html.encode('utf-8'))}B 超过 {CUSTOM_SLOT_MAX_HTML_BYTES}B")
+        for pattern, label in _CS_HTML_FORBIDDEN:
+            if pattern.search(html):
+                problems.add("HYBRID_CUSTOM_SLOT_HTML_UNSAFE", f"{key} 的 props.html 含 {label}")
+        if _CS_SVG_RE.search(html) and not _CS_VIEWBOX_RE.search(html):
+            problems.add("HYBRID_CUSTOM_SLOT_HTML_UNSAFE", f"{key} 的 props.html 内联 <svg> 缺少 viewBox 属性")
+        css_text = props.get("css")
+        if css_text is not None and not isinstance(css_text, str):
+            problems.add("HYBRID_CUSTOM_SLOT_CSS_UNSAFE", f"{key} 的 props.css 必须是字符串")
+            css_text = ""
+        if isinstance(css_text, str) and css_text.strip():
+            if len(css_text.encode("utf-8")) > CUSTOM_SLOT_MAX_CSS_BYTES:
+                problems.add("HYBRID_CUSTOM_SLOT_CSS_TOO_LARGE",
+                             f"{key} 的 props.css {len(css_text.encode('utf-8'))}B 超过 {CUSTOM_SLOT_MAX_CSS_BYTES}B")
+            css_scan = _CS_CSS_COMMENT_RE.sub(" ", css_text)
+            if _CS_CSS_BARE_TAG_RE.search(css_scan):
+                problems.add("HYBRID_CUSTOM_SLOT_CSS_UNSAFE", f"{key} 的 props.css 含裸 body/html/header/footer 选择器")
+            if _CS_CSS_FIXED_RE.search(css_scan):
+                problems.add("HYBRID_CUSTOM_SLOT_CSS_UNSAFE", f"{key} 的 props.css 含 position:fixed")
+            if _CS_CSS_VW_RE.search(css_scan):
+                problems.add("HYBRID_CUSTOM_SLOT_CSS_UNSAFE", f"{key} 的 props.css 含 100vw")
+            if _CS_CSS_BIG_WIDTH_RE.search(css_scan):
+                problems.add("HYBRID_CUSTOM_SLOT_CSS_UNSAFE", f"{key} 的 props.css 含 ≥400px 固定像素宽（可用 max-width/% 或 var(--qbh-*) 布局）")
+        ds_key = str(props.get("dataSource") or "").strip()
+        if ds_key and ds_key not in sources:
+            problems.add("HYBRID_CUSTOM_SLOT_DATASOURCE_UNKNOWN",
+                         f"{key} 的 dataSource={ds_key!r} 不在 dataSources 中")
+        if _CS_PLACEHOLDER_RE.search(html) or (isinstance(css_text, str) and _CS_PLACEHOLDER_RE.search(css_text)):
+            problems.add("HYBRID_CUSTOM_SLOT_PLACEHOLDER", f"{key} 内容含占位符/NaN/undefined 疑似未填数据")
+
+
+def _check_anti_padding(spec, problems):
+    """v23 反凑数静态防护（实测 Agent 为过 LIVE 消费校验/凑版面产生的两类凑数）：
+
+    1. RANK_TABLE_ROWS_MISSING：RankedScreenerTable 既无 props.rows、其绑定
+       dataSource 对应快照也无非空 rows —— 必然渲染空 <tbody>（浏览器验收会被
+       EMPTY_TABLE_BODY 硬拦），静态阶段直接拦截；
+    2. KPI_STRIP_PADDING：为满足 LIVE 数据源绑定校验额外拆出的 1-item 单值
+       KpiStrip，且与页面已有 KpiStrip 指标重复、或与其他 1-item 条指标重复、
+       或标题含「读数速览」类凑数词 —— 引导合并进主模块。
+    """
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    rank_keys = []
+    kpi_singles = []  # (key, title, labels, other_multi_labels|None)
+    kpi_multi_labels = set()
+    for key, node in elements.items():
+        if not isinstance(node, dict):
+            continue
+        ntype = str(node.get("type") or "")
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        if ntype == "RankedScreenerTable":
+            rank_keys.append(key)
+            rows = props.get("rows")
+            if isinstance(rows, list) and rows:
+                continue
+            snap = _snapshot_for(spec, str(props.get("dataSource") or ""))
+            snap_rows = snap.get("rows") if isinstance(snap, dict) else None
+            if not (isinstance(snap_rows, list) and snap_rows):
+                problems.add("RANK_TABLE_ROWS_MISSING",
+                             f"{key} 既无 props.rows，其绑定数据源对应快照也无非空 rows，会渲染空榜单表")
+        elif ntype == "KpiStrip":
+            items = props.get("items") if isinstance(props.get("items"), list) else []
+            labels = {str((it or {}).get("label") or "").strip()
+                      for it in items if isinstance(it, dict)} - {""}
+            if len(items) <= 1:
+                kpi_singles.append((str(key), str(props.get("title") or ""), labels))
+            else:
+                kpi_multi_labels |= labels
+    for key, title, labels in kpi_singles:
+        reasons = []
+        if labels & kpi_multi_labels:
+            reasons.append("指标与已有主 KPI 条重复")
+        if any(labels & other[2] for other in kpi_singles if other[0] != key):
+            reasons.append("与其他 1-item 单值 KpiStrip 指标重复")
+        if "速览" in title or "凑数" in title:
+            reasons.append(f"标题「{title}」疑似凑数")
+        if reasons:
+            problems.add("KPI_STRIP_PADDING",
+                         f"{key} 疑似为凑 LIVE 数据源绑定拆出的孤立 1-item KpiStrip（{'；'.join(reasons)}）")
+
+
+def validate_spec(spec, *, receipts=None, expected_title=None, required_roles=None):
+    """hybrid-v1 spec 静态质量门禁；纯确定性校验，单次 <50ms。
+
+    receipts["roles"] / required_roles：build_context 已注册角色（role_id 列表）。
+    required_roles 是计划要求必须绑定的实时角色（execution_plan.runtime_roles），
+    非空时启用 credentialRole 绑定门禁（LIVE_CREDENTIAL_ROLE_UNKNOWN /
+    LIVE_ROLE_NOT_BOUND），在 <50ms 静态阶段拦住漏绑/拼错，避免带未绑定 Grant
+    去跑浏览器撞 LIVE_BINDING_NOT_OBSERVED 后被 always_deliver 降级。
+    """
+    started = time.perf_counter()
+    problems = _Problems()
+    notes = []
+    if not isinstance(spec, dict):
+        problems.add("ELEMENTS_EMPTY", "spec 必须是 JSON 对象")
+        spec = {}
+    if str(spec.get("schemaVersion")) != SCHEMA_VERSION:
+        problems.add("SCHEMA_VERSION_INVALID", f"schemaVersion={spec.get('schemaVersion')!r}，必须为 {SCHEMA_VERSION!r}")
+    if str(spec.get("renderEngine") or "") != RENDER_ENGINE:
+        problems.add("RENDER_ENGINE_INVALID", f"renderEngine={spec.get('renderEngine')!r}，必须为 {RENDER_ENGINE!r}")
+    theme = spec.get("theme")
+    layout = str(theme.get("layoutVariant") or "") if isinstance(theme, dict) else ""
+    if layout not in LAYOUT_VARIANTS:
+        problems.add("LAYOUT_VARIANT_INVALID", f"theme.layoutVariant={layout!r} 非法")
+    elements = spec.get("elements")
+    root = spec.get("root")
+    if not isinstance(elements, dict) or not elements:
+        problems.add("ELEMENTS_EMPTY", "elements 必须是非空对象")
+        elements = {}
+    if not (isinstance(root, str) and root):
+        problems.add("ROOT_REQUIRED", "缺少 root 根区块 ID")
+    elif root not in elements:
+        problems.add("ROOT_NOT_IN_ELEMENTS", f"root={root!r} 不在 elements 中")
+    notes.extend(_check_graph(spec, problems))
+    _check_data_sources(spec, problems)
+    _receipts_roles = [str(r) for r in ((receipts or {}).get("roles") or [])] \
+        if isinstance(receipts, dict) else []
+    required_role_ids = [str(r) for r in (required_roles or [])]
+    available_roles = list(dict.fromkeys(_receipts_roles + required_role_ids))
+    _check_live_bindings(spec, problems, available_roles, required_role_ids)
+    _check_charts(spec, problems, receipts)
+    _check_research_contract(spec, problems, expected_title, notes)
+    _check_custom_slots(spec, problems)
+    _check_anti_padding(spec, problems)
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
+    codes = problems.codes()
+    fix_hints = {code: FIX_HINTS[code] for code in dict.fromkeys(codes) if code in FIX_HINTS}
+    # 绑定类问题给出带实际 role_id 的动态修复提示，模型可 1 秒对齐后重跑
+    if available_roles:
+        roles_text = ", ".join(available_roles)
+        if "LIVE_CREDENTIAL_ROLE_UNKNOWN" in fix_hints:
+            fix_hints["LIVE_CREDENTIAL_ROLE_UNKNOWN"] = \
+                f"credentialRole 只能使用 build_context 已注册的 role_id：[{roles_text}]；按原名修正后重跑。"
+        if "LIVE_ROLE_NOT_BOUND" in fix_hints:
+            fix_hints["LIVE_ROLE_NOT_BOUND"] = \
+                f"把计划要求的每个角色（[{roles_text}]）绑定到一个 mode=LIVE 数据源的 credentialRole，" \
+                f"并声明 fallbackSnapshotRef 快照兜底；漏绑会在浏览器验收撞 LIVE_BINDING_NOT_OBSERVED 降级。"
+    summary = {
+        "blocks": len(elements),
+        "components": sorted({str((node or {}).get("type")) for node in elements.values()
+                              if isinstance(node, dict) and node.get("type")}),
+        "layout_variant": layout,
+        "problem_codes": list(dict.fromkeys(codes)),
+    }
+    if notes:
+        summary["notes"] = notes
+    return {
+        "ok": not problems.items,
+        "elapsed_ms": elapsed_ms,
+        "problems": problems.items,
+        "fix_hints": fix_hints,
+        "summary": summary,
+    }
+
+
+def load_spec(source):
+    """CLI/集成共用：路径或 @路径 → spec dict；解析失败抛 ValueError。"""
+    path = str(source or "").strip()
+    if path.startswith("@"):
+        path = path[1:].strip()
+    raw = Path(path).read_text(encoding="utf-8-sig")
+    spec = json.loads(raw)
+    if not isinstance(spec, dict):
+        raise ValueError("spec 文件顶层必须是 JSON 对象")
+    return spec
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv:
+        print(json.dumps({"ok": False, "problems": ["USAGE: python hybrid_spec_validator.py @spec.json"],
+                          "fix_hints": {}, "summary": {}}, ensure_ascii=False))
+        return 1
+    arg = argv[0]
+    try:
+        if arg.startswith("@") or arg.endswith(".json"):
+            spec = load_spec(arg)
+        else:
+            spec = json.loads(arg)
+        result = validate_spec(spec, expected_title=(argv[1] if len(argv) > 1 else None) or None)
+    except (OSError, ValueError) as exc:
+        result = {"ok": False, "elapsed_ms": 0.0, "problems": [f"HYBRID_SPEC_FILE_INVALID: {exc}"],
+                  "fix_hints": {"HYBRID_SPEC_FILE_INVALID": "spec 文件必须是可解析的 hybrid-v1 JSON。"},
+                  "summary": {}}
+    print(json.dumps(result, ensure_ascii=False))
+    return 0 if result.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

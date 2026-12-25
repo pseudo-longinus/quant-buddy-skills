@@ -33,6 +33,7 @@ SOFT_WARNING_CODES = frozenset({
     "PAGE_BLOCK_ANCHOR_SOFT",             # page_blocks: blk_* 锚点/标题/用途细节不合格（发布与普通全页更新同口径放行；定点块编辑仍硬校验）
     "PAGE_STYLE_FALLBACK_BASELINE_PASSED",  # static_page: 授权保底发布不带预设样式标记，放行并记录
     "BESPOKE_QUERYGRANT_ENDPOINT_HINT",   # compile_bespoke_page: queryGrant(CONFIG.xxx) 子对象实参缺 endpoint，疑似漏传
+    "BESPOKE_PLACEHOLDER_AUTO_INJECTED",  # compile_bespoke_page: 缺失共享壳占位符/图表运行时自动注入（幂等自愈）
     # G3 门禁分级：dashboard_design_checks 风格/结构规范类（线上放行，STRICT_QUALITY_GATE=1 离线仍硬卡）。
     "PRESET_H1_NOT_IN_MAIN",              # 预设样式的主标题不在 main 正文内
     "RANK_PAGE_STACKED_TABLES",           # 排名页堆叠多张全量表
@@ -63,6 +64,11 @@ SOFT_WARNING_CODES = frozenset({
     "DELIVERY_FOOTNOTE_AUTOFILLED",       # 自动补齐观察日/免责声明交付脚注
     "RECEIPTS_AUTO_ASSEMBLED",            # G4: 按当前计划与本轮收据自动装配核验收据路径
     "FALLBACK_RECOVERY_RENDERED",         # 0.8.47: 保底恢复页面渲染（标题/面板业务化+语义格式化），供验收区分保底页与常规页
+    "BESPOKE_DEFERRED_PAGE_CREATION",     # R3-A: 新建页不再上传进度页；ship_bespoke 本地验通后一次直出 v1
+    "QBS_SUBRECEIPT_REUSED_OFFLINE",      # R3-A M7: 同任务同合同公式验证子收据离线复用（0 网络请求、0 重复 RU）
+    "TASK_LEDGER_AUDIT_MATERIALIZED",     # R4-M1: audit.json 缺失时由 QBS task-ledger 自动物化真实台账审计
+    "FALLBACK_VERIFIED_HTML_REUSED",      # R4-M1: always_deliver 复用已过五视口验收的完整编译页做静态快照（不退化成骨架页）
+    "ALWAYS_DELIVER_SNAPSHOT_FREEZE_FAILED",  # R5: 复用完整页冻结自检未通过（残留实时凭证/LIVE 声明），降级为确定性骨架快照页
 })
 
 _local = threading.local()

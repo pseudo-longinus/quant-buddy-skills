@@ -46,10 +46,24 @@ def metadata_error(params, html=None):
     return None
 
 
-def evidence(params, html_bytes, profile, browser):
+VERIFIER_FILES = (
+    'verify_page.mjs', 'verification_profiles.mjs', 'dashboard_design_checks.mjs', 'page_title_checks.mjs',
+)
+
+
+def validator_digest():
+    """Digest of the exact verifier code that produced a browser verdict.
+
+    verify_page.mjs computes the same value when it stamps an acceptance
+    receipt into a manifest, so a stored receipt is only reused while the
+    verifier itself is unchanged.
+    """
     scripts = Path(__file__).resolve().parent
-    validator_hash = hashlib.sha256(b''.join((scripts / name).read_bytes() for name in (
-        'verify_page.mjs', 'verification_profiles.mjs', 'dashboard_design_checks.mjs', 'page_title_checks.mjs'))).hexdigest()
+    return hashlib.sha256(b''.join((scripts / name).read_bytes() for name in VERIFIER_FILES)).hexdigest()
+
+
+def evidence(params, html_bytes, profile, browser):
+    validator_hash = validator_digest()
     return {'schema_version': 'page_quality_v1', 'task_id': params.get('task_id'),
             'turn_id': params.get('turn_id'), 'page_id': params.get('page_id'),
             'html_sha256': hashlib.sha256(html_bytes).hexdigest(), 'profile': profile,

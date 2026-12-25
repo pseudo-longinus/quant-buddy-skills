@@ -321,6 +321,89 @@ def _safe_print(text: str, *, is_stderr: bool = False) -> None:
         pass
 
 
+# ── 大回显 stdout 折叠（>12KB 时改打紧凑摘要，完整原文落盘）──────────
+# 触发条件：待打印 JSON 文本 > 12*1024 字节，且未传 --full-stdout，且 QBS_FULL_STDOUT != "1"。
+# 折叠只作用于本次 stdout 打印；gzq_out.txt 与 full_output_file 始终保存完整原文。
+_STDOUT_FOLD_LIMIT = 12 * 1024
+# 这些字段携带授权合同/回执/落盘路径等关键契约，原样保留不折叠（任意层级生效）
+_STDOUT_FOLD_KEEP_FIELDS = ("qbv_contract_hint", "validation_receipt_file", "output_file")
+_STDOUT_FOLD_LIST_KEEP = 10
+_STDOUT_FOLD_STR_LIMIT = 2000
+
+
+def _write_full_stdout_file(tool_name, stdout_text):
+    """把完整原始 JSON 落盘（output/ 优先，失败回退系统临时目录）；返回绝对路径或 None。"""
+    import time as _time_mod
+    safe_tool = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(tool_name)) or "tool"
+    base_name = f"call_full_{safe_tool}_{int(_time_mod.time())}.json"
+    for target_dir in (os.path.join(SKILL_ROOT, "output"), tempfile.gettempdir()):
+        try:
+            os.makedirs(target_dir, exist_ok=True)
+            path = os.path.join(target_dir, base_name)
+            if os.path.exists(path):
+                # 同秒同名冲突：追加短随机后缀，避免覆盖前一次结果
+                stem, ext = os.path.splitext(base_name)
+                path = os.path.join(target_dir, f"{stem}_{uuid.uuid4().hex[:8]}{ext}")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(stdout_text)
+            return path
+        except Exception:
+            continue
+    return None
+
+
+def _summarize_stdout_value(value):
+    """折叠规则递归实现：
+    - dict：键全保留；白名单字段（_STDOUT_FOLD_KEEP_FIELDS）原样保留不递归；
+    - list：超过 10 个元素只保留前 10 个 + 追加 "...(N more rows truncated, see full_output_file)"；
+    - 字符串：超过 2000 字符截断为前 2000 字符 + "...(truncated)"；
+    - 其他标量（int/float/bool/None）原样返回。
+    """
+    if isinstance(value, dict):
+        summary = {}
+        for key, item in value.items():
+            if key in _STDOUT_FOLD_KEEP_FIELDS:
+                summary[key] = item
+            else:
+                summary[key] = _summarize_stdout_value(item)
+        return summary
+    if isinstance(value, list):
+        if len(value) > _STDOUT_FOLD_LIST_KEEP:
+            kept = [_summarize_stdout_value(item) for item in value[:_STDOUT_FOLD_LIST_KEEP]]
+            kept.append(
+                f"...({len(value) - _STDOUT_FOLD_LIST_KEEP} more rows truncated, see full_output_file)"
+            )
+            return kept
+        return [_summarize_stdout_value(item) for item in value]
+    if isinstance(value, str) and len(value) > _STDOUT_FOLD_STR_LIMIT:
+        return value[:_STDOUT_FOLD_STR_LIMIT] + "...(truncated)"
+    return value
+
+
+def _fold_large_stdout(stdout_text, tool_name):
+    """超过 12KB 的 JSON 回显折叠为紧凑摘要，返回待打印文本；否则原样返回。
+
+    - 完整原文先落盘（output/call_full_<tool>_<epoch>.json，失败回退 tempfile.gettempdir()）；
+    - 摘要顶层保留全部标量字段与白名单字段，并追加 full_output_file / stdout_truncated=true；
+    - 非 JSON object 或落盘失败时不折叠（保持原样输出，宁可完整不可丢数据）。
+    """
+    try:
+        if len(stdout_text.encode("utf-8", errors="replace")) <= _STDOUT_FOLD_LIMIT:
+            return stdout_text
+        payload = json.loads(stdout_text)
+    except Exception:
+        return stdout_text
+    if not isinstance(payload, dict):
+        return stdout_text
+    full_path = _write_full_stdout_file(tool_name, stdout_text)
+    if not full_path:
+        return stdout_text
+    summary = _summarize_stdout_value(payload)
+    summary["full_output_file"] = full_path
+    summary["stdout_truncated"] = True
+    return json.dumps(summary, indent=2, ensure_ascii=False)
+
+
 def _resolve_session_file():
     """按优先级解析 session 文件路径，支持多会话并行：
     1) QBS_SESSION_FILE 环境变量直接指定路径（最高优先级）
@@ -1502,6 +1585,13 @@ def _normalize_params(tool_name, params):
 def main():
     _configure_parent_stdio()
 
+    # ── --full-stdout CLI 旗标：出现在 argv 任意位置都识别并剥离 ──
+    # 置位时跳过大回显折叠、完整打印 stdout；剥离后再解析，
+    # 避免被误当成工具名或工具参数（后续所有解析只看到剩余 argv）。
+    full_stdout_flag = "--full-stdout" in sys.argv
+    if full_stdout_flag:
+        sys.argv = [arg for arg in sys.argv if arg != "--full-stdout"]
+
     if len(sys.argv) < 2:
         print(__doc__)
         sys.exit(1)
@@ -2120,7 +2210,71 @@ def main():
                 with open(rewrite_path, "w", encoding="utf-8") as f:
                     json.dump(params, f, ensure_ascii=False)
 
+        # ── QBS-1：confirmDataMulti 本地高频字段索引（全部命中 0 网络请求 / 0 RU）──
+        _confirm_local_plan = None
+        if tool_name == "confirmDataMulti" and isinstance(params, dict):
+            try:
+                from local_data_catalog import plan_confirm_data
+                _confirm_local_plan = plan_confirm_data(params)
+            except Exception:
+                _confirm_local_plan = None
+            if isinstance(_confirm_local_plan, dict) and _confirm_local_plan.get("mode") == "full":
+                _local_output = json.dumps(_confirm_local_plan["envelope"], ensure_ascii=False, indent=2)
+                out_file = os.path.join(tempfile.gettempdir(), "gzq_out.txt")
+                with open(out_file, "w", encoding="utf-8") as f:
+                    f.write(_local_output)
+                _safe_print(_local_output)
+                sys.exit(0)
+            if isinstance(_confirm_local_plan, dict) and _confirm_local_plan.get("mode") == "partial":
+                # 部分命中：仅把未命中的长尾查询词发往远端；本地命中项在返回后合并
+                params["data_desc"] = _confirm_local_plan["remaining_data_desc"]
+                _rewrite_local = tmp_path or (at_file[1:] if at_file else None)
+                if _rewrite_local:
+                    try:
+                        with open(_rewrite_local, "w", encoding="utf-8") as f:
+                            json.dump(params, f, ensure_ascii=False)
+                    except Exception:
+                        pass
+            else:
+                _confirm_local_plan = None
+        # bypass_local_catalog 是本地路由开关，不能透传给服务端
+        if tool_name == "confirmDataMulti" and isinstance(params, dict):
+            params.pop("bypass_local_catalog", None)
+            _rewrite_bypass = tmp_path or (at_file[1:] if at_file else None)
+            if _rewrite_bypass:
+                try:
+                    with open(_rewrite_bypass, "w", encoding="utf-8") as f:
+                        json.dump(params, f, ensure_ascii=False)
+                except Exception:
+                    pass
+
         _abort_on_run_multi_formula_missing_params(tool_name, params)
+
+        # ── QBS-2：runMultiFormulaBatchStream 公式静态预检（L0 拦截 0 RU 省废跑）──
+        _formula_quality_warnings = None
+        if tool_name == "runMultiFormulaBatchStream" and isinstance(params, dict):
+            try:
+                from formula_static_precheck import run_static_precheck
+                _precheck = run_static_precheck(params)
+            except Exception:
+                _precheck = {"block": None, "warnings": []}
+            if _precheck.get("block"):
+                _precheck_output = json.dumps(_precheck["block"], ensure_ascii=False, indent=2)
+                out_file = os.path.join(tempfile.gettempdir(), "gzq_out.txt")
+                with open(out_file, "w", encoding="utf-8") as f:
+                    f.write(_precheck_output)
+                _safe_print(_precheck_output)
+                sys.exit(1)
+            _formula_quality_warnings = _precheck.get("warnings") or None
+            if "skip_static_precheck" in params:
+                params.pop("skip_static_precheck", None)
+                _rewrite_skip = tmp_path or (at_file[1:] if at_file else None)
+                if _rewrite_skip:
+                    try:
+                        with open(_rewrite_skip, "w", encoding="utf-8") as f:
+                            json.dump(params, f, ensure_ascii=False)
+                    except Exception:
+                        pass
 
         if tool_name == "runMultiFormulaBatchStream":
             from sector_scope import validate_formula_scope
@@ -2207,6 +2361,7 @@ def main():
         if tool_name == "readData" and rc == 0:
             stdout = _auto_summarize_read_data(stdout, params)
         # runMultiFormulaBatchStream：code=0 但 data.success=false 时提升 errors
+        _receipt_file_for_hint = None
         if tool_name in ("runMultiFormulaBatchStream", "resumeJob") and rc == 0:
             stdout = _process_run_multi_formula_batch(stdout)
             try:
@@ -2214,6 +2369,7 @@ def main():
                 _receipt_payload = json.loads(stdout)
                 _receipt_file = write_receipt(tool_name, params, _receipt_payload)
                 if _receipt_file:
+                    _receipt_file_for_hint = _receipt_file
                     _receipt_payload["validation_receipt_file"] = _receipt_file
                 _receipt_payload = apply_output_mode(_receipt_payload, params.get("output_mode", "full"))
                 from read_data_evidence import attach_factor_answer
@@ -2226,6 +2382,62 @@ def main():
                 stdout = json.dumps(_receipt_payload, indent=2, ensure_ascii=False)
             except Exception:
                 pass
+
+        # ── QBS-4：取数成功后附加 qbv_contract_hint 授权合同草稿（Additive-Only）──
+        if rc == 0 and tool_name in ("fast_query", "query_kline", "fast_query_minute",
+                                     "fast_query_minute_range", "fast_query_minute_range_multi",
+                                     "runMultiFormulaBatchStream"):
+            try:
+                from qbv_contract_hint import attach_contract_hint
+                stdout = attach_contract_hint(tool_name, params, stdout, receipt_file=_receipt_file_for_hint)
+            except Exception:
+                pass
+
+        # ── R4-M1 (H1)：任务级自动台账 task-ledger.json（QBS_R4_AUTO_LEDGER 默认 1）──
+        # 三类取数成功返回时增量追加真实证据（action/data_id/row_count/field_dates/…），
+        # 供 QBV prepare_bespoke 缺 audit.json 时自动物化真实审计，消除盘中选股误降级。
+        # 异常静默降级，绝不阻断主查询；QBS_R4_AUTO_LEDGER=0 一键回退。
+        if rc == 0 and tool_name in ("fast_query", "runMultiFormulaBatchStream",
+                                     "selectByComposition"):
+            try:
+                from task_ledger import record_success
+                record_success(tool_name, params, stdout, receipt_file=_receipt_file_for_hint)
+            except Exception:
+                pass
+
+        # ── R4-M1 (Q1)：fast_query OSS CSV 自动下载 + 确定性统计摘要
+        # （QBS_R4_AUTO_FETCH_CSV，默认 1）。任何失败静默回退原 URL，
+        # 绝不阻断主查询，也绝不把整份 CSV 内容回灌上下文。──
+        if rc == 0 and tool_name == "fast_query":
+            try:
+                from fast_query_stats import attach_fast_query_csv_stats
+                stdout = attach_fast_query_csv_stats(tool_name, params, stdout)
+            except Exception:
+                pass
+
+        # ── QBS-1：confirmDataMulti 部分命中时合并本地结果（保持原始查询顺序）──
+        if tool_name == "confirmDataMulti" and rc == 0 and _confirm_local_plan:
+            try:
+                from local_data_catalog import merge_remote_results
+                _merged = merge_remote_results(json.loads(stdout), _confirm_local_plan)
+                stdout = json.dumps(_merged, indent=2, ensure_ascii=False)
+            except Exception:
+                pass
+
+        # ── QBS-2：注入 formula_quality_warnings（L1 质量告警，不阻断）──
+        if rc == 0 and _formula_quality_warnings and tool_name == "runMultiFormulaBatchStream":
+            try:
+                _warn_payload = json.loads(stdout)
+            except Exception:
+                _warn_payload = None
+            if isinstance(_warn_payload, dict):
+                try:
+                    from formula_static_precheck import attach_quality_warnings
+                    _warn_payload = attach_quality_warnings(_warn_payload, _formula_quality_warnings)
+                    stdout = json.dumps(_warn_payload, indent=2, ensure_ascii=False)
+                except Exception:
+                    pass
+
         # ── 从响应中捕获 task_id，更新 session（服务端生成的UUID优先）──
         if rc == 0:
             try:
@@ -2284,17 +2496,27 @@ def main():
             if stderr:
                 f.write(stderr)
 
+        # ── 大回显折叠：>12KB 的 JSON 结果改打紧凑摘要，完整原文已落盘 ──
+        # gzq_out.txt（上方）与 full_output_file 始终保存完整原文；折叠只影响本次 stdout 打印。
+        stdout_to_print = stdout
+        if (
+            stdout
+            and not full_stdout_flag
+            and os.environ.get("QBS_FULL_STDOUT", "") != "1"
+        ):
+            stdout_to_print = _fold_large_stdout(stdout, tool_name)
+
         try:
-            if stdout:
-                print(stdout, end="")
+            if stdout_to_print:
+                print(stdout_to_print, end="")
             if stderr:
                 print(stderr, end="", file=sys.stderr)
         except UnicodeEncodeError:
             # GBK 终端无法打印 emoji 等字符；改用 buffer 直写并以 ? 替换不可编码字符，
             # 确保 Agent 始终能从 stdout 读到结果，不依赖回读 gzq_out.txt。
             enc = getattr(sys.stdout, 'encoding', None) or 'utf-8'
-            if stdout:
-                sys.stdout.buffer.write(stdout.encode(enc, errors='replace'))
+            if stdout_to_print:
+                sys.stdout.buffer.write(stdout_to_print.encode(enc, errors='replace'))
                 sys.stdout.buffer.flush()
             enc_err = getattr(sys.stderr, 'encoding', None) or 'utf-8'
             if stderr:

@@ -28,7 +28,10 @@ def task_of(params=None):
 def validate_id(resource, identifier):
     prefix = r'(?:dg|grant)' if resource == 'grant' else 'pkg'
     if not isinstance(identifier,str) or (not re.fullmatch(prefix+r'_[A-Za-z0-9._-]+',identifier) or '..' in identifier):
-        raise CredentialError('CREDENTIAL_ID_INVALID','凭证ID格式无效，禁止路径片段')
+        raise CredentialError('CREDENTIAL_ID_INVALID','凭证ID格式无效，禁止路径片段',
+                              fix_hint='凭证ID必须来自注册/验证返回值原样透传：公式包形如 pkg_xxx，数据授权形如 dg_xxx 或 grant_xxx；'
+                                       '只允许字母、数字、点、下划线、连字符，不含路径片段（.. 或 /）。',
+                              example_json={'package': 'pkg_20261221_demo01', 'grant': 'dg_20261221_fastquery'})
     return identifier
 
 
@@ -376,6 +379,44 @@ def _write_record(task,resource,record):
     return sealed
 
 
+def _archive_revoked_registration(task,resource,record):
+    """Archive a revoked registration before re-registering the same contract.
+
+    The old index and by-id receipts move to a revoked-archive file; the old
+    credential_id is never resurrected in place and its secret stays disabled.
+    """
+    fingerprint=record.get('contract_fingerprint')
+    if not re.fullmatch(r'[a-f0-9]{64}',str(fingerprint or '')):
+        raise CredentialError('REGISTRATION_FINGERPRINT_INVALID','合同fingerprint无效')
+    digest=EP.digest(record)
+    archive=C.task_temp_path(task,f'receipts/registrations/{resource}/revoked-archive/{fingerprint}-{digest[:16]}.json')
+    _write(archive,record)
+    stale=[_index_path(task,resource,fingerprint)]
+    if record.get('credential_id'):
+        stale.append(_id_path(task,resource,record['credential_id']))
+    try:
+        for path in stale:
+            path.unlink(missing_ok=True)
+    except OSError as exc:
+        raise CredentialError('REGISTRATION_STATE_INVALID','旧吊销记录归档失败，停止注册') from exc
+
+
+def _auto_validation_receipt(task,fingerprint):
+    """Find a matching completed validation receipt inside this task (0 RU).
+
+    Only receipts that validate for the exact (task_id, contract_fingerprint)
+    are accepted; mismatched receipts are never silently reused.
+    """
+    for name in ('formula_validation_receipts','grant_validation_receipts','package_validation_receipts'):
+        root=C.task_temp_path(task,name)
+        if not root.is_dir():continue
+        for path in sorted(root.glob('*.json')):
+            try:proof=_proof(task,fingerprint,str(path))
+            except CredentialError:continue
+            if proof and proof.get('file'):return proof
+    return None
+
+
 def _response(resource,record,secret,reused):
     identifier=record['credential_id']
     receipt=_id_path(record['task_id'],resource,identifier)
@@ -415,7 +456,19 @@ def register(resource,params,contract,endpoint,key,send,legacy_dir):
         if response.get('code')==0 and response.get(ID_FIELDS[resource]):
             response['_saved_credential']=save_legacy(resource,response,legacy_dir)
         return response
-    proof=_proof(task,fingerprint,params.get('validation_receipt_file'),required=bool(EP.load(task)))
+    receipt_path=params.get('validation_receipt_file')
+    receipt_required=bool(EP.load(task)) or bool(params.get('require_validation_receipt'))
+    if host_task and resource=='package' and not str(receipt_path or '').strip():
+        # Managed package registrations are paid calls: resolve a matching
+        # receipt locally (0 RU) before any remote request, and refuse the
+        # registration outright when the task has none on record.
+        proof=_auto_validation_receipt(task,fingerprint)
+        if proof is None and receipt_required:
+            raise CredentialError('REGISTRATION_VALIDATION_REQUIRED',
+                                  '托管任务注册公式包缺少同任务的合法验证收据；先对目标合同完成验证，再传validation_receipt_file注册',
+                                  next_action='validate_contract_then_register')
+    else:
+        proof=_proof(task,fingerprint,receipt_path,required=receipt_required)
     actual = _host_endpoint(endpoint) if host_task else endpoint
     identity_endpoint = None if host_task else C.identity_endpoint(endpoint)
     with EP.locked(task):
@@ -426,6 +479,17 @@ def register(resource,params,contract,endpoint,key,send,legacy_dir):
             if not _record_matches(identity, record):
                 raise CredentialError('REGISTRATION_STATE_CONFLICT','未开始的登记与任务身份不一致')
             record = None
+        if record and record.get('status') == 'revoked':
+            # A revoked registration is a permanent tombstone unless the caller
+            # explicitly re-arms it: either recreate_if_revoked=True, or this
+            # call supplies valid receipt evidence the record never had.  The
+            # old revoked index is archived and a NEW credential is requested;
+            # the revoked credential_id itself is never revived in place.
+            revive=bool(params.get('recreate_if_revoked')) or (
+                not record.get('validation_receipt') and bool(proof and proof.get('file')))
+            if not revive:_active(record)
+            _archive_revoked_registration(task,resource,record)
+            record=None
         force_new = (resource == 'grant' and bool(params.get('force_new')))
         if host_task:
             proofs = []
@@ -453,6 +517,12 @@ def register(resource,params,contract,endpoint,key,send,legacy_dir):
             verify_binding(task,resource,record['credential_id'],fingerprint)
             if not force_new:
                 secret=_read(_secret_path(task,resource,record['credential_id']))
+                if proof and not record.get('validation_receipt'):
+                    # Receipt-less reuse upgrade (0 RU self-heal): seal the valid
+                    # validation evidence onto the confirmed record in place
+                    # instead of forcing a second paid registration.
+                    record['validation_receipt']=proof
+                    record=_write_record(task,resource,record)
                 return {**_response(resource,record,secret,True), **(public_info if host_task else {})}
         record={'version':'qbv_runtime_registration_v2' if host_task else 'qbv_runtime_registration_v1',
                 'resource':resource,'task_id':task,'contract':copy.deepcopy(contract),

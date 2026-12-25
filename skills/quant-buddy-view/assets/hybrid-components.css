@@ -1,0 +1,432 @@
+/* QB_HYBRID_COMPONENTS_V1 */
+/* ============================================================
+   QuantBuddy hybrid-v1 样式底座（研报级 · research-warm-navy）
+   ------------------------------------------------------------
+   · 所有选择器严格限定 .qbh-* 作用域，绝不污染官网 ShareShell 页头/页尾；
+   · 色板：暖白底 #FAF9F6 / 卡片纯白 #FFFFFF / 细边框 #E7E2D9 /
+     墨黑正文 #18181B / 深蓝主色 #1E3A5F / 信号橙 #EA580C；
+   · 320px / 390px / 768px / 1440px 零横向溢出；
+   · 无玻璃拟态、无蓝紫霓虹、无装饰性动画。
+   ============================================================ */
+
+.qbh-root, .qbh-root[data-qb-hybrid-root] {
+  --qbh-bg: #FFFFFF;
+  --qbh-card: #FFFFFF;
+  --qbh-border: #E2E8F0;
+  --qbh-ink: #18181B;
+  --qbh-ink-soft: #475569;
+  --qbh-navy: #1E3A5F;
+  --qbh-navy-soft: #3B6EA5;
+  --qbh-orange: #EA580C;
+  --qbh-orange-soft: #FFF3EA;
+  --qbh-green: #15803D;
+  --qbh-gray: #64748B;
+  --qbh-chip: #F8FAFC;
+  --qbh-stripe: #FAFBFD;
+  --qbh-hover: #F1F5F9;
+  --qbh-snapshot-bg: #E8EDF3;
+  --qbh-snapshot-ink: #43586E;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 1220px;
+  margin: 0 auto;
+  color: var(--qbh-ink);
+  background: var(--qbh-bg);
+  overflow-wrap: anywhere;
+}
+.qb-bespoke-main:has(.qbh-root) {
+  background: var(--qbh-page-bg, #FFFFFF);
+  padding: 12px 16px 36px;
+}
+
+/* ---------- 区块骨架 ---------- */
+.qbh-block { min-width: 0; max-width: 100%; box-sizing: border-box; margin: 0 0 12px; }
+.qbh-block-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  min-width: 0; margin: 0 0 6px;
+}
+.qbh-block-title { min-width: 0; margin: 0; }
+
+/* ---------- LIVE / SNAPSHOT 数据源徽章（克制浅底，不抢主内容视觉） ---------- */
+.qbh-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-width: 0; margin-left: auto;
+  padding: 1px 8px; border-radius: 999px;
+  font-size: 11.5px; line-height: 1.55; font-weight: 600;
+  white-space: nowrap;
+}
+.qbh-badge-mode { letter-spacing: 0.03em; }
+.qbh-badge-date { font-weight: 500; font-variant-numeric: tabular-nums; opacity: 0.85; }
+.qbh-badge-live {
+  background: #FFFFFF; color: #475569; border: 1px solid #E2E8F0;
+}
+.qbh-badge-live::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: #16A34A; flex: 0 0 auto;
+}
+.qbh-badge-snapshot {
+  background: #F8FAFC; color: #64748B; border: 1px solid #E2E8F0;
+}
+
+/* ---------- 12 栅格：<768px 自动塌缩为单列，禁止固定像素列宽 ---------- */
+.qbh-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0; max-width: 100%;
+}
+.qbh-grid-item {
+  grid-column: span clamp(1, var(--qbh-span, 12), 12);
+  min-width: 0; max-width: 100%; box-sizing: border-box;
+}
+
+/* ---------- ResearchHeader（紧凑无冗余外框，tags/assets/观察日同行排列省首屏高度） ---------- */
+.qbh-research-header {
+  display: flex; flex-wrap: wrap; align-items: center;
+  column-gap: 10px; row-gap: 4px;
+  background: transparent;
+  border: 0; border-bottom: 1px solid var(--qbh-border);
+  border-radius: 0;
+  padding: 2px 0 10px;
+}
+.qbh-title {
+  flex: 1 0 100%;
+  margin: 0 0 2px; font-size: 36px; line-height: 1.2;
+  font-weight: 700; color: var(--qbh-ink);
+  min-width: 0; overflow-wrap: anywhere;
+}
+.qbh-subtitle {
+  flex: 1 0 100%;
+  margin: 0 0 4px; font-size: 15px; line-height: 1.5; color: var(--qbh-ink-soft); min-width: 0;
+}
+.qbh-tag-row, .qbh-asset-row { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin: 0; }
+.qbh-tag {
+  padding: 1px 9px; border-radius: 999px;
+  background: var(--qbh-chip); border: 1px solid var(--qbh-border);
+  font-size: 12.5px; color: var(--qbh-navy); white-space: nowrap;
+}
+.qbh-asset-badge {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  padding: 1px 9px; border-radius: 4px;
+  background: #F0F4F8; border: 1px solid #D7DEE6;
+  font-size: 13px; min-width: 0;
+}
+.qbh-asset-name { color: var(--qbh-navy); font-weight: 600; }
+.qbh-asset-code { color: var(--qbh-gray); font-size: 12px; font-variant-numeric: tabular-nums; }
+.qbh-title-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin: 0 0 0 auto; }
+.qbh-asof, .qbh-status-note { font-size: 12.5px; color: var(--qbh-gray); }
+.qbh-status-note { overflow-wrap: anywhere; }
+
+/* ---------- ExecSummaryCard：4 种克制研报外观变体（徽章内嵌右上角） ----------
+   高特异性 .qbh-root 前缀确保完全覆盖 bespoke-foundation.css 的全局
+   [data-qb-summary] 橙色左竖条；未知/缺失 variant 回退 banner。 */
+.qbh-exec-summary-card { position: relative; }
+.qbh-exec-summary-card > .qbh-block-head {
+  position: absolute; top: 10px; right: 12px; margin: 0; z-index: 1;
+}
+.qbh-summary-card { min-width: 0; box-sizing: border-box; }
+.qbh-root .qbh-summary-card.qbh-summary-banner[data-qb-summary] {
+  background: var(--qbh-chip); border: 1px solid var(--qbh-border);
+  border-radius: 8px; padding: 10px 168px 10px 14px;
+}
+.qbh-root .qbh-summary-card.qbh-summary-minimal[data-qb-summary] {
+  background: transparent; border: 0;
+  border-bottom: 1px solid var(--qbh-border); border-radius: 0;
+  padding: 6px 168px 10px 0;
+}
+.qbh-root .qbh-summary-card.qbh-summary-callout[data-qb-summary] {
+  background: var(--qbh-card); border: 1px solid var(--qbh-border);
+  border-left: 3px solid var(--qbh-navy);
+  border-radius: 6px; padding: 10px 168px 10px 14px;
+}
+.qbh-root .qbh-summary-card.qbh-summary-accent[data-qb-summary] {
+  background: var(--qbh-card); border: 1px solid var(--qbh-border);
+  border-left: 3px solid var(--qbh-orange);
+  border-radius: 6px; padding: 10px 168px 10px 14px;
+}
+.qbh-summary-text { margin: 0 0 4px; font-size: 16px; line-height: 1.6; color: var(--qbh-ink); min-width: 0; }
+.qbh-risk-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--qbh-gray); min-width: 0; }
+
+/* ---------- ThesisList：桌面双列、窄屏单列 ---------- */
+.qbh-thesis-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px; min-width: 0; max-width: 100%;
+}
+.qbh-thesis {
+  background: var(--qbh-card); border: 1px solid var(--qbh-border);
+  border-radius: 6px; padding: 12px 14px;
+  min-width: 0; box-sizing: border-box;
+}
+.qbh-thesis-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; margin: 0 0 8px; }
+.qbh-thesis-asset { font-size: 16px; font-weight: 600; color: var(--qbh-navy); min-width: 0; }
+.qbh-thesis-code { font-size: 12px; color: var(--qbh-gray); font-variant-numeric: tabular-nums; }
+.qbh-thesis-rows { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.qbh-thesis-row { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+.qbh-thesis-label {
+  flex: 0 0 auto; padding: 0 7px; border-radius: 3px;
+  font-size: 12px; font-weight: 600; line-height: 1.7; white-space: nowrap;
+}
+.qbh-thesis-text { font-size: 14px; line-height: 1.6; color: var(--qbh-ink); min-width: 0; }
+.qbh-tone-bull .qbh-thesis-label { background: #FBEAE7; color: #C2410C; }
+.qbh-tone-bear .qbh-thesis-label { background: #E7F3EA; color: var(--qbh-green); }
+.qbh-tone-catalyst .qbh-thesis-label { background: var(--qbh-orange-soft); color: var(--qbh-orange); }
+.qbh-tone-risk .qbh-thesis-label { background: var(--qbh-chip); color: var(--qbh-ink-soft); }
+
+/* ---------- KpiStrip：桌面 4-6 列，320px 自动 2 列 ---------- */
+.qbh-kpis {
+  display: grid;
+  /* 136px：放在 span 4/5 侧栏与左侧主图并排时也能紧凑成 1-2 列，不溢出、不浪费空间 */
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 8px; min-width: 0; max-width: 100%;
+}
+.qbh-kpi {
+  background: var(--qbh-card); border: 1px solid var(--qbh-border);
+  border-radius: 6px; padding: 8px 12px;
+  display: flex; flex-direction: column; gap: 2px;
+  min-width: 0; box-sizing: border-box;
+}
+.qbh-kpi-label { font-size: 12.5px; color: var(--qbh-gray); min-width: 0; overflow-wrap: anywhere; }
+.qbh-kpi-value {
+  font-size: 24px; line-height: 1.2; font-weight: 700; color: var(--qbh-navy);
+  font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.qbh-kpi-unit { font-size: 13px; font-weight: 500; color: var(--qbh-gray); margin-left: 3px; }
+.qbh-kpi-change { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* A 股习惯：涨红跌绿，中性深蓝 */
+.qbh-up { color: #C2410C; }
+.qbh-down { color: var(--qbh-green); }
+.qbh-flat { color: var(--qbh-navy); }
+.qbh-kpi-date { font-size: 12px; color: var(--qbh-gray); font-variant-numeric: tabular-nums; }
+
+/* ---------- 表格通用：滚动兜底 + 首列粘性 + tabular-nums ---------- */
+.qb-table-scroll {
+  max-width: 100%; min-width: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--qbh-border);
+  border-radius: 6px;
+  background: var(--qbh-card);
+}
+.qbh-pivot-compare-table .qb-table-scroll,
+.qbh-ranked-screener-table .qb-table-scroll {
+  background: var(--qbh-card);
+  border: 1px solid var(--qbh-border);
+  border-radius: 8px;
+}
+.qbh-table {
+  width: 100%; min-width: 0; max-width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  table-layout: auto;
+  background: var(--qbh-card);
+}
+.qbh-table th, .qbh-table td {
+  font-size: 14px; line-height: 1.55;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--qbh-border);
+  text-align: left; vertical-align: middle;
+  overflow-wrap: anywhere; word-break: break-word;
+}
+.qbh-table thead th {
+  background: var(--qbh-chip); color: var(--qbh-navy);
+  font-weight: 600; white-space: nowrap;
+  border-bottom: 2px solid var(--qbh-navy);
+}
+.qbh-table tbody tr:nth-child(even) td,
+.qbh-table tbody tr:nth-child(even) th.qbh-pivot-label { background: var(--qbh-stripe); }
+.qbh-table tbody tr:hover td,
+.qbh-table tbody tr:hover th.qbh-pivot-label { background: var(--qbh-hover); }
+.qbh-table tbody tr:last-child th, .qbh-table tbody tr:last-child td { border-bottom: 0; }
+.qbh-table .qbh-num, .qbh-table .qbh-col-bar { text-align: right; font-variant-numeric: tabular-nums; }
+/* 透视表 / 主榜首列粘性固定（横向滚动时指标名与资产名保持可见） */
+.qbh-table th.qbh-pivot-label, .qbh-table td.qbh-rank-no,
+.qbh-table thead th:first-child, .qbh-table tbody th.qbh-pivot-label {
+  position: sticky; left: 0; z-index: 1;
+  background: var(--qbh-card);
+}
+.qbh-table thead th:first-child, .qbh-table tbody th.qbh-pivot-label { background: var(--qbh-chip); }
+.qbh-table thead th[data-qb-sort-key] { cursor: pointer; }
+.qbh-table thead th[data-qb-rank-order]::after { content: " ↓"; color: var(--qbh-orange); }
+
+/* ---------- RankedScreenerTable：排名主榜 ---------- */
+.qbh-rank-table td.qbh-rank-no, .qbh-rank-table thead th.qbh-rank-no {
+  width: 3.5em; text-align: center; font-weight: 600; color: var(--qbh-navy);
+}
+.qbh-rank-name { min-width: 0; }
+.qbh-rank-name-text { display: block; font-weight: 600; color: var(--qbh-ink); overflow-wrap: anywhere; }
+.qbh-rank-code { display: block; font-size: 12px; color: var(--qbh-gray); font-variant-numeric: tabular-nums; }
+.qbh-bar {
+  position: relative; margin-top: 4px;
+  width: 100%; max-width: 100%; height: 6px;
+  background: var(--qbh-chip); border-radius: 3px;
+  overflow: hidden;
+}
+.qbh-bar-fill { display: block; height: 100%; background: var(--qbh-navy); border-radius: 3px; }
+.qbh-bar-neg .qbh-bar-fill { background: var(--qbh-green); }
+
+/* ---------- QuantChart ---------- */
+.qbh-quant-chart {
+  background: var(--qbh-card); border: 1px solid var(--qbh-border);
+  border-radius: 6px; padding: 10px 12px;
+  min-width: 0; box-sizing: border-box;
+}
+.qbh-chart-title { margin: 0 0 4px; font-size: 18px; line-height: 1.4; font-weight: 600; color: var(--qbh-navy); min-width: 0; }
+.qbh-chart-subtitle { margin: 0 0 6px; font-size: 13px; color: var(--qbh-gray); min-width: 0; }
+.qbh-read-hint {
+  margin: 0 0 6px; padding: 5px 9px; border-radius: 4px;
+  background: var(--qbh-chip); font-size: 12.5px; line-height: 1.5; color: var(--qbh-ink-soft);
+  min-width: 0;
+}
+.qbh-chart { width: 100%; max-width: 100%; min-height: 230px; min-width: 0; }
+
+/* ---------- CustomSlot：受控定制块（第 10 原语）安全底座，全变量适配三套主题 ---------- */
+.qbh-custom-slot {
+  background: var(--qbh-card); border: 1px solid var(--qbh-border);
+  border-radius: 6px; padding: 12px 14px;
+  min-width: 0; max-width: 100%; overflow-x: auto; box-sizing: border-box;
+}
+.qbh-custom-slot-sub { margin: 0 0 8px; font-size: 13px; color: var(--qbh-gray); min-width: 0; }
+.qbh-custom-slot-body { min-width: 0; max-width: 100%; }
+.qbh-custom-slot svg { max-width: 100%; height: auto; display: block; }
+.qbh-custom-slot th, .qbh-custom-slot td { font-size: max(14px, 1em); }
+html[data-qb-page-style="financial_terminal"] .qbh-custom-slot th,
+html[data-qb-page-style="financial_terminal"] .qbh-custom-slot td { font-size: max(12px, 1em); }
+
+/* ---------- AccordionDetail ---------- */
+.qbh-accordion {
+  background: var(--qbh-card); border: 1px solid var(--qbh-border);
+  border-radius: 6px; padding: 0 14px;
+  min-width: 0; box-sizing: border-box;
+}
+.qbh-accordion-summary {
+  padding: 10px 0; font-size: 15px; font-weight: 600; color: var(--qbh-navy);
+  cursor: pointer; min-width: 0; overflow-wrap: anywhere;
+}
+.qbh-accordion-body { padding: 0 0 12px; min-width: 0; }
+.qbh-accordion-text { margin: 0 0 10px; font-size: 14px; line-height: 1.7; color: var(--qbh-ink-soft); min-width: 0; }
+.qbh-block-error { margin: 0; font-size: 14px; color: var(--qbh-gray); }
+
+/* ---------- 响应式 ---------- */
+/* 平板与以下：栅格塌缩为单列；含 KpiStrip 的侧栏项自动前置，确保窄屏/短屏首屏直出核心数字 */
+@media (max-width: 768px) {
+  .qbh-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .qbh-grid-item { grid-column: auto; }
+  .qbh-grid-item:has(.qbh-kpi-strip) { order: -1; }
+  .qbh-thesis-grid { grid-template-columns: minmax(0, 1fr); }
+}
+/* 手机：主标题保持 28px（契合字号底线）、结论 14px、KPI 双列、模块标题保持 ≥18px */
+@media (max-width: 680px) {
+  .qb-bespoke-main:has(.qbh-root) { padding: 6px 10px 24px; }
+  .qbh-research-header { padding: 0 0 6px; row-gap: 2px; }
+  .qbh-title { font-size: 28px; line-height: 1.22; margin: 0; }
+  .qbh-subtitle { font-size: 14px; }
+  .qbh-title-meta { margin-left: 0; }
+  .qbh-exec-summary-card > .qbh-block-head { display: none; }
+  .qbh-root .qbh-summary-card.qbh-summary-banner[data-qb-summary],
+  .qbh-root .qbh-summary-card.qbh-summary-callout[data-qb-summary],
+  .qbh-root .qbh-summary-card.qbh-summary-accent[data-qb-summary] { padding: 6px 10px 6px 12px; }
+  .qbh-root .qbh-summary-card.qbh-summary-minimal[data-qb-summary] { padding: 2px 0 6px 0; }
+  .qbh-summary-text { font-size: 14px; }
+  .qbh-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .qbh-kpi-value { font-size: 22px; }
+}
+/* 320px 窄机：徽章允许换行、卡片内边距收紧，保证零横向溢出与首屏紧凑 */
+@media (max-width: 360px) {
+  .qbh-block { margin-bottom: 8px; }
+  .qbh-research-header { padding: 0 0 6px; }
+  .qbh-quant-chart { padding: 8px 10px; }
+  .qbh-root .qbh-summary-card.qbh-summary-banner[data-qb-summary],
+  .qbh-root .qbh-summary-card.qbh-summary-callout[data-qb-summary],
+  .qbh-root .qbh-summary-card.qbh-summary-accent[data-qb-summary] { padding: 6px 10px 6px 10px; }
+  .qbh-root .qbh-summary-card.qbh-summary-minimal[data-qb-summary] { padding: 2px 0 6px 0; }
+  .qbh-badge { margin-left: 0; }
+  .qbh-table th, .qbh-table td { padding: 6px 7px; font-size: 14px; }
+  .qbh-kpi-value { font-size: 22px; }
+}
+
+/* 短视口首屏证据前置（verify_page 硬合同）：压缩导语与装饰层，把 KPI/主图/主表前移，
+   口径与风险说明后置到滚动区；高视口不受影响。 */
+@media (max-height: 720px), (max-width: 680px) {
+  .qbh-subtitle { display: none; }
+  .qbh-tag-row, .qbh-asset-row, .qbh-title-meta { display: none; }
+  .qbh-exec-summary-card > .qbh-block-head { display: none; }
+  .qbh-root .qbh-summary-card.qbh-summary-banner[data-qb-summary],
+  .qbh-root .qbh-summary-card.qbh-summary-callout[data-qb-summary],
+  .qbh-root .qbh-summary-card.qbh-summary-accent[data-qb-summary] { padding: 6px 10px 6px 12px; }
+  .qbh-root .qbh-summary-card.qbh-summary-minimal[data-qb-summary] { padding: 2px 0 6px 0; }
+  .qbh-summary-text { font-size: 14px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .qbh-risk-note { display: none; }
+  .qbh-block { margin: 0 0 8px; }
+  .qbh-block-head { margin: 0 0 4px; }
+  .qbh-quant-chart { padding: 8px 10px; }
+  .qbh-chart-subtitle { margin: 0 0 4px; }
+  .qbh-read-hint { margin: 0 0 4px; padding: 3px 8px; }
+}
+
+/* ---------- 官网预设风格（QB_HOST_PAGE_STYLE / page_style，page_style.py 注入） ----------
+   html[data-qb-page-style=...] 选择器由 page_style.apply 加在 <html> 根标记上，
+   compile_bespoke_page 的 .qb-bespoke-main 选择器隔离只前缀裸 body/header/footer/
+   iframe，不会改写 html[...]，因此以下选择器在编译产物中完全有效。 */
+.qbh-page-block { min-width: 0; max-width: 100%; }
+
+/* 金融软件暗黑终端风格 */
+html[data-qb-page-style="financial_terminal"] .qb-bespoke-main:has(.qbh-root) {
+  background: #090a0c;
+  padding: 12px clamp(8px, 1.2vw, 16px) 24px;
+}
+html[data-qb-page-style="financial_terminal"] .qbh-root,
+html[data-qb-page-style="financial_terminal"] .qbh-root[data-qb-hybrid-root] {
+  max-width: 1560px;
+  --qbh-bg: #090a0c; --qbh-card: #101216; --qbh-border: #333a44;
+  --qbh-ink: #e1e6ed; --qbh-ink-soft: #a4afbe;
+  --qbh-navy: #efc472; --qbh-navy-soft: #d9ae5b;
+  --qbh-orange: #efc472; --qbh-orange-soft: #262015;
+  --qbh-green: #54d8a0; --qbh-gray: #8f9bad;
+  --qbh-chip: #15181d; --qbh-stripe: #12151b; --qbh-hover: #1b2029;
+  --qbh-snapshot-bg: #1e242e; --qbh-snapshot-ink: #b9c4d4;
+}
+/* 预设样式表会给 [id^="blk_"] 套面板底色；锚点区块本身须保持透明（特异性压过预设） */
+html[data-qb-page-style="financial_terminal"] main.qb-bespoke-main .qbh-page-block,
+html[data-qb-page-style="research_report"] main.qb-bespoke-main .qbh-page-block {
+  margin-block: 0; padding: 0; background: transparent; border: 0; box-shadow: none;
+}
+html[data-qb-page-style="financial_terminal"] .qbh-asset-badge {
+  background: #15181d; border-color: #333a44;
+}
+html[data-qb-page-style="financial_terminal"] .qbh-badge-live {
+  background: #15181d; color: #e1e6ed; border-color: #333a44;
+}
+html[data-qb-page-style="financial_terminal"] .qbh-badge-live::before { background: #54d8a0; }
+html[data-qb-page-style="financial_terminal"] .qbh-badge-snapshot {
+  background: #15181d; color: #a4afbe; border-color: #333a44;
+}
+html[data-qb-page-style="financial_terminal"] .qbh-up { color: #ff7676; }
+html[data-qb-page-style="financial_terminal"] .qbh-tone-bull .qbh-thesis-label {
+  background: #2d1619; color: #ff7676;
+}
+html[data-qb-page-style="financial_terminal"] .qbh-tone-bear .qbh-thesis-label {
+  background: #122720; color: #54d8a0;
+}
+
+/* 暖纸衬线研报风格 */
+html[data-qb-page-style="research_report"] .qb-bespoke-main:has(.qbh-root) {
+  background: #f3efe7;
+}
+html[data-qb-page-style="research_report"] .qbh-root,
+html[data-qb-page-style="research_report"] .qbh-root[data-qb-hybrid-root] {
+  max-width: 960px;
+  --qbh-bg: #f3efe7; --qbh-card: #fffdf8; --qbh-border: #cbbfd7;
+  --qbh-ink: #262338; --qbh-ink-soft: #4e4766;
+  --qbh-navy: #44376a; --qbh-navy-soft: #6c5b94;
+  --qbh-orange: #9a8dba; --qbh-orange-soft: #f2eef7;
+  --qbh-chip: #ece6f2; --qbh-stripe: #faf7f2; --qbh-hover: #f0ebf5;
+  --qbh-snapshot-bg: #ece6f2; --qbh-snapshot-ink: #44376a;
+}
+html[data-qb-page-style="research_report"] .qbh-title,
+html[data-qb-page-style="research_report"] .qbh-block-title {
+  font-family: Georgia, "Songti SC", SimSun, serif;
+}
+html[data-qb-page-style="research_report"] .qbh-asset-badge {
+  background: #ece6f2; border-color: #cbbfd7;
+}
