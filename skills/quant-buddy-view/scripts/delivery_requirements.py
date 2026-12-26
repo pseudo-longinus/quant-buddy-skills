@@ -2,7 +2,7 @@
 import re
 import common as C
 
-# Mirror claw-backend/src/host-delivery-recovery.js.
+# Mirror host delivery recovery contract.
 _GRANT_REQUEST = r'(?:保持|保留|使用|绑定)\s*(?:原有|现有)?\s*(?:真实)?\s*数据授权'
 # 条件假设从句与规范/合规约束表达描述的是页面合同（若含实时绑定…、不取消…实时绑定、
 # 实时绑定为新页独立登记），不是本轮的实时诉求。

@@ -768,7 +768,7 @@ def delivery_projection(task, turn, outcome):
     """Standard export_delivery-shaped projection of a successful fallback.
 
     The host worker keys its success exit on ``delivery.status == 'succeeded'``
-    plus ``validated_markdown`` (claw-backend worker.js); the bare
+    plus ``validated_markdown`` (host backend worker.js); the bare
     ``_record_degraded`` record has no ``status`` field, which would swallow the
     published fallback link at the last hop.
     """

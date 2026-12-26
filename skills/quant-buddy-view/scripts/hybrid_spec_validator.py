@@ -17,10 +17,16 @@ CLI：python scripts/hybrid_spec_validator.py @spec.json   （或传 params JSON
 """
 
 import json
+import math
+import os
 import re
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import hybrid_backtest_math as IBM
 
 SCHEMA_VERSION = "1.0"
 RENDER_ENGINE = "hybrid-v1"
@@ -28,15 +34,39 @@ LAYOUT_VARIANTS = ("comparison-dense", "screener-split")
 COMPONENT_TYPES = {
     "ResearchHeader", "SectionGrid", "ExecSummaryCard", "ThesisList", "KpiStrip",
     "PivotCompareTable", "RankedScreenerTable", "QuantChart", "AccordionDetail",
-    "CustomSlot",
+    "CustomSlot", "BacktestChart", "HeatmapChart", "TabGroup", "ValuationGauge",
 }
+# R6-A/R6-B 金融组件按需开关：默认启用；路由/校验层可用环境变量随时禁用单个组件
+# （QB_HYBRID_DISABLED_COMPONENTS="HeatmapChart" 逗号分隔）而无需回滚代码。
+DEFAULT_ENABLED_R6_COMPONENTS = {"BacktestChart", "HeatmapChart", "TabGroup", "ValuationGauge"}
+
+
+def enabled_r6_components(env=None):
+    """当前启用的 R6 组件集合（环境变量 QB_HYBRID_DISABLED_COMPONENTS 可裁剪）。"""
+    source = os.environ if env is None else env
+    raw = str((source or {}).get("QB_HYBRID_DISABLED_COMPONENTS") or "")
+    disabled = {part.strip() for part in raw.split(",") if part.strip()}
+    return set(DEFAULT_ENABLED_R6_COMPONENTS) - disabled
+SNAPSHOT_BUDGET_BYTES = 800 * 1024
+BACKTEST_MIN_DATES = 20
+BACKTEST_RANGES = ("YTD", "1Y", "3Y", "5Y", "ALL")
+BACKTEST_METRICS = ("ret", "annRet", "maxDD", "excess", "sharpe")
+HEATMAP_MODES = ("monthly_return", "matrix")
 CUSTOM_SLOT_LIMIT = 2
 CUSTOM_SLOT_MAX_HTML_BYTES = 6144
 CUSTOM_SLOT_MAX_CSS_BYTES = 2048
 CHART_PRESETS = ("nav_drawdown_dual", "bar_compare", "pe_trend", "line_multi", "score_bar")
 BLOCK_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 BLK_PREFIX = "blk_"
-_PATH_SEG_RE = re.compile(r"^[\w$]+$")
+# R6-B：TabGroup / ValuationGauge 门禁常量
+TAB_GROUP_LIMIT = 2
+TAB_GROUP_MIN_TABS = 2
+TAB_GROUP_MAX_TABS = 5
+VALUATION_MIN_DATES = 20
+VALUATION_MIN_VALUES = 5
+# R6-A P0：$ref 段允许中文/字母/数字/_/$/-（Python3 \w 默认 Unicode 含中文，显式补 -），
+# 与 hybrid-runtime.js parseSegments 的 /^[\p{L}\p{N}_$-]+$/u 保持完全同口径。
+_PATH_SEG_RE = re.compile(r"^[\w$-]+$", re.UNICODE)
 _FORBIDDEN_SEGMENTS = {"__proto__", "constructor", "prototype"}
 # 表头禁止裸内部字段名（精确匹配、忽略大小写）；业务列名应为中文/自然语言。
 INTERNAL_FIELD_HEADERS = {
@@ -76,7 +106,7 @@ FIX_HINTS = {
     "DANGLING_CHILD_REF": "SectionGrid children 引用了不存在的区块 ID；删除该引用或补齐元素。",
     "ORPHAN_NODE": "该区块未被 root 图遍历可达（孤儿节点）；挂到 SectionGrid children 或删除。",
     "CYCLE_DETECTED": "区块引用存在环；SectionGrid children 必须构成有向无环树。",
-    "COMPONENT_UNKNOWN": "type 不在 hybrid-v1 十原语白名单内（ResearchHeader/SectionGrid/ExecSummaryCard/ThesisList/KpiStrip/PivotCompareTable/RankedScreenerTable/QuantChart/AccordionDetail/CustomSlot）。",
+    "COMPONENT_UNKNOWN": "type 不在 hybrid-v1 组件白名单内（ResearchHeader/SectionGrid/ExecSummaryCard/ThesisList/KpiStrip/PivotCompareTable/RankedScreenerTable/QuantChart/AccordionDetail/CustomSlot，R6 另有 BacktestChart/HeatmapChart 可按需启用）。",
     "DATASOURCE_MODE_INVALID": 'dataSources[].mode 只能是 "LIVE" 或 "SNAPSHOT"。',
     "DATASOURCE_ASOF_MISSING": "dataSources[].asOf 必须是非空日期（如 2026-12-19）。",
     "LIVE_CREDENTIAL_ROLE_MISSING": 'mode="LIVE" 必须声明 credentialRole（对应 build_context 凭证 role_id）。',
@@ -105,6 +135,23 @@ FIX_HINTS = {
     "TITLE_MISMATCH": "ResearchHeader.title 与最终发布标题不一致（仅允许日期后缀差异）；对齐 title 后重试。",
     "RANK_TABLE_ROWS_MISSING": "RankedScreenerTable 既无 props.rows，绑定 dataSource 对应快照也无非空 rows，会渲染空榜单表；把已验证 rows 填入 fallbackSnapshotRef 快照或直接写 props.rows。",
     "KPI_STRIP_PADDING": "禁止为满足 LIVE 数据源绑定校验额外拆出 1-item 重复单值 KpiStrip；把指标合并进主 KPI 条 items，或把主 KPI 条/主图表直接绑定该数据源（区块带 dataSource 即完成绑定，无需独立凑数区块）。",
+    "COMPONENT_DISABLED": "该 R6 组件已被 QB_HYBRID_DISABLED_COMPONENTS 开关禁用；删除该区块改用 QuantChart/PivotCompareTable 等标准原语表达，或移除环境变量后重试。",
+    "BACKTEST_DATES_INVALID": "BacktestChart.encode.x 必须是至少 20 个合法升序 YYYY-MM-DD 真实交易日（防 3 点假回测）；把已验证日频序列填入快照后用 $ref 绑定。",
+    "BACKTEST_ENCODE_INVALID": "BacktestChart.encode 必须含非空 x（日期数组或 $ref）与非空 y（{系列名: 净值数组或 $ref}），且各系列与 x 等长。",
+    "BACKTEST_RANGE_INVALID": "BacktestChart.controls.ranges 只能从 YTD/1Y/3Y/5Y/ALL 中选（默认 YTD/3Y/5Y/ALL；1Y 仅显式包含时展示）。",
+    "BACKTEST_LOG_SCALE_NONPOSITIVE": 'controls.defaultScale="log" 但净值序列含 ≤0 的点；对数轴只适用于全正净值，改用 "linear" 或清洗数据。',
+    "BACKTEST_METRICS_INVALID": "BacktestChart.metrics 只能从 ret/annRet/maxDD/excess/sharpe 中选（默认 ret/annRet/maxDD/excess）。",
+    "HEATMAP_MODE_INVALID": 'HeatmapChart.mode 只支持 "monthly_return"（月度收益日历）或 "matrix"（通用矩阵）。',
+    "HEATMAP_VALUES_REQUIRED": "HeatmapChart.values 必须是非空二维数组（每行一个年份/一行矩阵数据）。",
+    "HEATMAP_DIMENSION_MISMATCH": "HeatmapChart 维度不对齐：matrix 要求 len(values)==len(yLabels) 且每行长度==len(xLabels)；monthly_return 每行固定 12 个月。",
+    "SNAPSHOT_BUDGET_EXCEEDED": "单页 snapshots 合计超过 800KB（SNAPSHOT_BUDGET_EXCEEDED）；精简序列长度（如改月度采样）或拆分页面。",
+    "TAB_GROUP_LIMIT": "单页 TabGroup 最多 2 组；删减或把次要视图合并进既有 Tab。",
+    "TAB_GROUP_TABS_INVALID": "TabGroup.props.tabs 必须为 2-5 项数组，每项含非空唯一 id、非空 label 与非空 children 数组；声明 defaultTab 时必须命中 tabs[].id（省略则默认第 1 个 tab）。",
+    "TAB_GROUP_NESTED": "TabGroup 内禁止再嵌套 TabGroup；把内层视图改为普通区块或并入外层 tabs。",
+    "TAB_GROUP_SUMMARY_HIDDEN": "核心结论卡（ExecSummaryCard 或带 data-qb-summary 的 CustomSlot）不得藏在非默认 Tab；移到 TabGroup 区域外或默认 Tab 内。",
+    "TAB_GROUP_LIVE_HIDDEN": "每个 LIVE 数据源必须至少有一个绑定区块位于默认可见区域（TabGroup 外或默认 Tab 内）；严禁把某个 LIVE 数据源全部藏进非默认 Tab。",
+    "VALUATION_ENCODE_INVALID": "ValuationGauge 的 encode.dates 与 encode.values 须等长、≥20 个合法 YYYY-MM-DD 交易日且 ≥5 个有效有限数值（允许负值如 ERP，跳过 null/NaN）。",
+    "VALUATION_WINDOW_INVALID": "ValuationGauge 的 controls.windows 只能从 3Y / 5Y / 10Y / ALL 中选。",
 }
 
 
@@ -170,17 +217,28 @@ def _deref(value, data):
 
 
 def _children_of(node):
-    """SectionGrid 的 children：props.children 优先，兼容元素级 children。"""
+    """SectionGrid 的 children：props.children 优先，兼容元素级 children。
+
+    R6-B：TabGroup 的图遍历子节点来自 props.tabs[].children（贯通
+    DANGLING_CHILD_REF / ORPHAN_NODE / CYCLE_DETECTED）。
+    """
     if not isinstance(node, dict):
         return []
+    node_type = str(node.get("type") or "")
     props = node.get("props") if isinstance(node.get("props"), dict) else {}
+    if node_type == "TabGroup":
+        out = []
+        for tab in props.get("tabs") if isinstance(props.get("tabs"), list) else []:
+            if isinstance(tab, dict) and isinstance(tab.get("children"), list):
+                out.extend(tab["children"])
+        return out
     raw = props.get("children")
     if not isinstance(raw, list):
         raw = node.get("children")
     return raw if isinstance(raw, list) else []
 
 
-def _check_graph(spec, problems):
+def _check_graph(spec, problems, enabled_r6=None):
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     root = spec.get("root")
     notes = []
@@ -194,9 +252,13 @@ def _check_graph(spec, problems):
             node_type = str(node.get("type") or "")
             if node_type and node_type not in COMPONENT_TYPES:
                 problems.add("COMPONENT_UNKNOWN",
-                             f"{key} 的 type={node_type!r} 不在十原语白名单内")
+                             f"{key} 的 type={node_type!r} 不在组件白名单内")
             elif not node_type:
                 problems.add("COMPONENT_UNKNOWN", f"{key} 缺少 type")
+            elif (enabled_r6 is not None and node_type in DEFAULT_ENABLED_R6_COMPONENTS
+                    and node_type not in enabled_r6):
+                problems.add("COMPONENT_DISABLED",
+                             f"{key} 的 type={node_type} 已被组件开关禁用")
         for child in _children_of(node):
             ref = child.get("ref") if isinstance(child, dict) else child
             if not (isinstance(ref, str) and ref in elements):
@@ -422,7 +484,8 @@ def _check_research_contract(spec, problems, expected_title, notes=None):
         problems.add("SUMMARY_TOO_SHORT", f"首屏结论仅 {summary_len} 字，必须 ≥20 字完整业务判断")
     if layout == "screener-split" and "RankedScreenerTable" not in types:
         problems.add("SCREENER_RANK_TABLE_REQUIRED", "screener-split 蓝图缺少 RankedScreenerTable 主榜")
-    if layout == "comparison-dense" and not ({"PivotCompareTable", "QuantChart"} & types):
+    if layout == "comparison-dense" and not ({"PivotCompareTable", "QuantChart", "BacktestChart",
+                                              "HeatmapChart", "ValuationGauge", "TabGroup"} & types):
         problems.add("COMPARISON_PIVOT_REQUIRED", "comparison-dense 蓝图缺少 PivotCompareTable 或 QuantChart")
     # 表头裸内部字段名
     for key, node in elements.items():
@@ -547,6 +610,280 @@ def _check_anti_padding(spec, problems):
                          f"{key} 疑似为凑 LIVE 数据源绑定拆出的孤立 1-item KpiStrip（{'；'.join(reasons)}）")
 
 
+def _resolved_array(spec, props, key, node_key):
+    """BacktestChart encode 子字段解析：直接数组或 $ref（按 dataSource 快照解析）。"""
+    encode = props.get("encode") if isinstance(props.get("encode"), dict) else {}
+    raw = encode.get(key)
+    if isinstance(raw, dict) and isinstance(raw.get("$ref"), str):
+        data = _snapshot_for(spec, str(props.get("dataSource") or ""))
+        resolved = resolve_path(data, raw["$ref"]) if data is not None else None
+        return (resolved if isinstance(resolved, list) else None,
+                True if resolved is not None else False)
+    return (raw if isinstance(raw, list) else None), False
+
+
+def _tab_hidden_ids(spec):
+    """位于任一 TabGroup 非默认 Tab 内（含其子孙）的区块 ID 集合。
+
+    默认 Tab 取 props.defaultTab（未命中 tabs[].id 时回退第 1 个 tab）。
+    """
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    hidden = set()
+    for node in elements.values():
+        if not isinstance(node, dict) or node.get("type") != "TabGroup":
+            continue
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        tabs = [t for t in (props.get("tabs") if isinstance(props.get("tabs"), list) else [])
+                if isinstance(t, dict) and str(t.get("id") or "").strip()]
+        if not tabs:
+            continue
+        ids = [str(t.get("id")) for t in tabs]
+        default = str(props.get("defaultTab") or "")
+        if default not in ids:
+            default = ids[0]
+        stack = []
+        for tab in tabs:
+            if str(tab.get("id")) == default:
+                continue
+            for child in tab.get("children") or []:
+                stack.append(child.get("ref") if isinstance(child, dict) else child)
+        while stack:
+            ref = stack.pop()
+            if ref in hidden or ref not in elements:
+                continue
+            hidden.add(ref)
+            stack.extend(
+                (c.get("ref") if isinstance(c, dict) else c)
+                for c in _children_of(elements[ref]))
+    return hidden
+
+
+def _summary_block_ids(spec):
+    """核心结论区块：ExecSummaryCard 或 props.html 含 data-qb-summary 的 CustomSlot。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    out = set()
+    for key, node in elements.items():
+        if not isinstance(node, dict):
+            continue
+        if node.get("type") == "ExecSummaryCard":
+            out.add(key)
+        elif node.get("type") == "CustomSlot":
+            html = (node.get("props") if isinstance(node.get("props"), dict) else {}).get("html")
+            if isinstance(html, str) and "data-qb-summary" in html:
+                out.add(key)
+    return out
+
+
+def _check_tab_groups(spec, problems):
+    """R6-B TabGroup 静态门禁：数量 / tabs 结构 / 嵌套 / 结论与 LIVE 隐藏。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    group_keys = [k for k, node in elements.items()
+                  if isinstance(node, dict) and node.get("type") == "TabGroup"]
+    if not group_keys:
+        return
+    if len(group_keys) > TAB_GROUP_LIMIT:
+        problems.add("TAB_GROUP_LIMIT",
+                     f"TabGroup 数量 {len(group_keys)} 超上限 {TAB_GROUP_LIMIT}（{', '.join(group_keys)}）")
+    for key in group_keys:
+        node = elements.get(key) or {}
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        tabs = props.get("tabs")
+        ok_tabs = isinstance(tabs, list) and TAB_GROUP_MIN_TABS <= len(tabs) <= TAB_GROUP_MAX_TABS
+        ids = set()
+        if ok_tabs:
+            for tab in tabs:
+                tab_id = str((tab or {}).get("id") or "").strip() if isinstance(tab, dict) else ""
+                if not tab_id or tab_id in ids or not str((tab or {}).get("label") or "").strip() \
+                        or not (isinstance((tab or {}).get("children"), list) and (tab or {}).get("children")):
+                    ok_tabs = False
+                    break
+                ids.add(tab_id)
+        if not ok_tabs:
+            problems.add("TAB_GROUP_TABS_INVALID",
+                         f"{key} 的 tabs 必须为 {TAB_GROUP_MIN_TABS}-{TAB_GROUP_MAX_TABS} 项，"
+                         "每项含非空唯一 id、非空 label 与非空 children 数组")
+        elif props.get("defaultTab") is not None and str(props.get("defaultTab")) not in ids:
+            problems.add("TAB_GROUP_TABS_INVALID",
+                         f"{key} 的 defaultTab={props.get('defaultTab')!r} 不在 tabs[].id 中")
+        for tab in tabs if isinstance(tabs, list) else []:
+            for child in (tab.get("children") or []) if isinstance(tab, dict) else []:
+                ref = child.get("ref") if isinstance(child, dict) else child
+                child_node = elements.get(ref) if isinstance(ref, str) else None
+                if isinstance(child_node, dict) and child_node.get("type") == "TabGroup":
+                    problems.add("TAB_GROUP_NESTED", f"{key} 的 Tab 内嵌套了 TabGroup {ref!r}")
+    hidden = _tab_hidden_ids(spec)
+    for key in sorted(_summary_block_ids(spec) & hidden):
+        problems.add("TAB_GROUP_SUMMARY_HIDDEN",
+                     f"核心结论区块 {key} 藏在非默认 Tab 中；移到 TabGroup 外或默认 Tab 内")
+    sources = spec.get("dataSources") if isinstance(spec.get("dataSources"), dict) else {}
+    live_keys = {k for k, cfg in sources.items()
+                 if isinstance(cfg, dict) and str(cfg.get("mode") or "") == "LIVE"}
+    for ds_key in sorted(live_keys):
+        bound = [k for k, node in elements.items() if isinstance(node, dict)
+                 and str((node.get("props") if isinstance(node.get("props"), dict) else {}).get("dataSource") or "") == ds_key]
+        if bound and all(b in hidden for b in bound):
+            problems.add("TAB_GROUP_LIVE_HIDDEN",
+                         f"LIVE 数据源 {ds_key} 的所有绑定区块都藏在非默认 Tab；"
+                         "至少保留一个绑定区块在默认可见区域")
+
+
+def _check_valuation_gauges(spec, problems):
+    """R6-B ValuationGauge 静态门禁：encode 等长/最少交易日与有效值、窗口档位白名单。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    for key, node in elements.items():
+        if not isinstance(node, dict) or node.get("type") != "ValuationGauge":
+            continue
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        encode = props.get("encode") if isinstance(props.get("encode"), dict) else {}
+        if not encode.get("dates") and not encode.get("values"):
+            problems.add("VALUATION_ENCODE_INVALID", f"{key} 缺少 encode.dates / encode.values")
+            continue
+        dates, dates_ref = _resolved_array(spec, props, "dates", key)
+        values, values_ref = _resolved_array(spec, props, "values", key)
+        if dates is None or values is None or not dates or not values:
+            problems.add("VALUATION_ENCODE_INVALID",
+                         f"{key} 的 encode.dates / encode.values 必须是非空数组或可解析的 {{$ref}}")
+            continue
+        if len(dates) != len(values):
+            problems.add("VALUATION_ENCODE_INVALID",
+                         f"{key} 的 encode.dates（{len(dates)}）与 encode.values（{len(values)}）不等长")
+            continue
+        if len(dates) < VALUATION_MIN_DATES or not all(IBM.is_valid_date(d) for d in dates[:400]):
+            problems.add("VALUATION_ENCODE_INVALID",
+                         f"{key} 的 encode.dates 仅 {len(dates)} 点或含非法日期"
+                         f"（需 ≥{VALUATION_MIN_DATES} 个合法 YYYY-MM-DD 交易日）")
+            continue
+        finite_count = 0
+        for v in values[:400]:
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                finite_count += 1
+        if finite_count < VALUATION_MIN_VALUES:
+            problems.add("VALUATION_ENCODE_INVALID",
+                         f"{key} 的 encode.values 有效数值仅 {finite_count} 个（需 ≥{VALUATION_MIN_VALUES}；"
+                         "允许负值如 ERP，跳过 null/NaN）")
+            continue
+        controls = props.get("controls") if isinstance(props.get("controls"), dict) else {}
+        windows = controls.get("windows")
+        if windows is not None:
+            if not (isinstance(windows, list) and windows
+                    and all(isinstance(w, str) and w in IBM.VALUATION_WINDOWS for w in windows)):
+                problems.add("VALUATION_WINDOW_INVALID",
+                             f"{key} 的 controls.windows={windows!r} 非法"
+                             f"（只能从 {'/'.join(IBM.VALUATION_WINDOWS)} 中选）")
+
+
+def _check_r6_components(spec, problems):
+    """R6-A 组件静态门禁（<50ms）：假回测拦截 / 对数非正拦截 / 热力图维度对齐。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    for key, node in elements.items():
+        if not isinstance(node, dict):
+            continue
+        node_type = str(node.get("type") or "")
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        if node_type == "BacktestChart":
+            encode = props.get("encode") if isinstance(props.get("encode"), dict) else {}
+            if not encode:
+                problems.add("BACKTEST_ENCODE_INVALID", f"{key} 缺少 encode")
+                continue
+            dates, ref_used = _resolved_array(spec, props, "x", key)
+            if dates is None or not dates:
+                if not ref_used:
+                    problems.add("BACKTEST_DATES_INVALID",
+                                 f"{key} 的 encode.x 必须是日期数组或可解析的 {{$ref}}")
+                else:
+                    problems.add("BACKTEST_DATES_INVALID", f"{key} 的 encode.x $ref 解析不到日期数组")
+                continue
+            if len(dates) < BACKTEST_MIN_DATES or \
+                    not all(IBM.is_valid_date(d) for d in dates[:400]):
+                problems.add("BACKTEST_DATES_INVALID",
+                             f"{key} 的 encode.x 仅 {len(dates)} 点或含非法日期"
+                             f"（需 ≥{BACKTEST_MIN_DATES} 个合法 YYYY-MM-DD 交易日）")
+                continue
+            y = encode.get("y")
+            if not (isinstance(y, dict) and y):
+                problems.add("BACKTEST_ENCODE_INVALID", f"{key} 的 encode.y 必须是非空对象")
+                continue
+            series_lengths = []
+            non_positive = False
+            data = _snapshot_for(spec, str(props.get("dataSource") or ""))
+            for name, values in y.items():
+                arr = values
+                if isinstance(values, dict) and isinstance(values.get("$ref"), str):
+                    resolved = resolve_path(data, values["$ref"]) if data is not None else None
+                    arr = resolved if isinstance(resolved, list) else None
+                if not isinstance(arr, list) or not arr:
+                    problems.add("BACKTEST_ENCODE_INVALID",
+                                 f"{key} 的系列 {name!r} 不是非空数组且 $ref 解析不到")
+                    continue
+                series_lengths.append((name, len(arr)))
+                for v in arr[:400]:
+                    if isinstance(v, (int, float)) and not isinstance(v, bool) and v <= 0:
+                        non_positive = True
+                        break
+            for name, length in series_lengths:
+                if length != len(dates):
+                    problems.add("BACKTEST_ENCODE_INVALID",
+                                 f"{key} 的系列 {name!r} 长度 {length} 与日期数 {len(dates)} 不等长")
+            controls = props.get("controls") if isinstance(props.get("controls"), dict) else {}
+            ranges = controls.get("ranges")
+            if ranges is not None:
+                if not (isinstance(ranges, list) and ranges
+                        and all(isinstance(r, str) and r in BACKTEST_RANGES for r in ranges)):
+                    problems.add("BACKTEST_RANGE_INVALID", f"{key} 的 controls.ranges={ranges!r} 非法")
+            default_scale = str(controls.get("defaultScale") or "").strip()
+            if default_scale == "log" and non_positive:
+                problems.add("BACKTEST_LOG_SCALE_NONPOSITIVE",
+                             f"{key} 声明 defaultScale=log 但净值序列含 ≤0 的点")
+            metrics = props.get("metrics")
+            if metrics is not None:
+                if not (isinstance(metrics, list) and metrics
+                        and all(isinstance(m, str) and m in BACKTEST_METRICS for m in metrics)):
+                    problems.add("BACKTEST_METRICS_INVALID", f"{key} 的 metrics={metrics!r} 非法")
+        elif node_type == "HeatmapChart":
+            mode = str(props.get("mode") or "monthly_return").strip()
+            if mode not in HEATMAP_MODES:
+                problems.add("HEATMAP_MODE_INVALID", f"{key} 的 mode={props.get('mode')!r} 非法")
+                mode = "monthly_return"
+            values = props.get("values")
+            if not (isinstance(values, list) and values
+                    and all(isinstance(row, list) for row in values)):
+                problems.add("HEATMAP_VALUES_REQUIRED", f"{key} 的 values 必须是非空二维数组")
+                continue
+            if mode == "monthly_return":
+                for r_index, row in enumerate(values):
+                    if not (1 <= len(row) <= 12):
+                        problems.add("HEATMAP_DIMENSION_MISMATCH",
+                                     f"{key} 第 {r_index + 1} 行月度值长度 {len(row)} 不在 1-12 之间")
+                        break
+            else:
+                x_labels = props.get("xLabels")
+                y_labels = props.get("yLabels")
+                if not (isinstance(x_labels, list) and x_labels
+                        and isinstance(y_labels, list) and y_labels):
+                    problems.add("HEATMAP_DIMENSION_MISMATCH",
+                                 f"{key} 的 matrix 模式必须提供非空 xLabels 与 yLabels")
+                    continue
+                if len(values) != len(y_labels):
+                    problems.add("HEATMAP_DIMENSION_MISMATCH",
+                                 f"{key} 的 values 行数 {len(values)} 与 yLabels 数 {len(y_labels)} 不一致")
+                for r_index, row in enumerate(values):
+                    if len(row) != len(x_labels):
+                        problems.add("HEATMAP_DIMENSION_MISMATCH",
+                                     f"{key} 第 {r_index + 1} 行长度 {len(row)} 与 xLabels 数 {len(x_labels)} 不一致")
+                        break
+
+
+def _check_snapshot_budget(spec, problems):
+    """单页 snapshots JSON 字节预算（合计 > 800KB 报 SNAPSHOT_BUDGET_EXCEEDED）。"""
+    snapshots = spec.get("snapshots")
+    if not isinstance(snapshots, dict) or not snapshots:
+        return
+    size = len(json.dumps(snapshots, ensure_ascii=False, default=str).encode("utf-8"))
+    if size > SNAPSHOT_BUDGET_BYTES:
+        problems.add("SNAPSHOT_BUDGET_EXCEEDED",
+                     f"snapshots 合计 {size}B 超过 {SNAPSHOT_BUDGET_BYTES}B 预算")
+
+
 def validate_spec(spec, *, receipts=None, expected_title=None, required_roles=None):
     """hybrid-v1 spec 静态质量门禁；纯确定性校验，单次 <50ms。
 
@@ -579,7 +916,7 @@ def validate_spec(spec, *, receipts=None, expected_title=None, required_roles=No
         problems.add("ROOT_REQUIRED", "缺少 root 根区块 ID")
     elif root not in elements:
         problems.add("ROOT_NOT_IN_ELEMENTS", f"root={root!r} 不在 elements 中")
-    notes.extend(_check_graph(spec, problems))
+    notes.extend(_check_graph(spec, problems, enabled_r6=enabled_r6_components()))
     _check_data_sources(spec, problems)
     _receipts_roles = [str(r) for r in ((receipts or {}).get("roles") or [])] \
         if isinstance(receipts, dict) else []
@@ -587,6 +924,10 @@ def validate_spec(spec, *, receipts=None, expected_title=None, required_roles=No
     available_roles = list(dict.fromkeys(_receipts_roles + required_role_ids))
     _check_live_bindings(spec, problems, available_roles, required_role_ids)
     _check_charts(spec, problems, receipts)
+    _check_r6_components(spec, problems)
+    _check_valuation_gauges(spec, problems)
+    _check_tab_groups(spec, problems)
+    _check_snapshot_budget(spec, problems)
     _check_research_contract(spec, problems, expected_title, notes)
     _check_custom_slots(spec, problems)
     _check_anti_padding(spec, problems)

@@ -5947,7 +5947,7 @@ def _classify_existing_page_intent(query):
 #   URL 行 + PAGE_INTERPRET_PROMPT / WORKSPACE_PAGE_EDIT_PROMPT / REFERENCE_ASK_EDIT_PROMPT /
 #   LEGACY_ASK_EDIT_PROMPT / PREVIOUS_PAGE_EDIT_PROMPT / LEGACY_PAGE_EDIT_PROMPT，
 #   以及元素批注上下文（第 N 条批注的选区 / [页面元素上下文] 证据行）。
-# - claw-backend src/delivery-recovery-prompt.js deliveryRecoveryPrompt（交付恢复回合提示）。
+# - 宿主后端交付恢复提示 deliveryRecoveryPrompt（交付恢复回合提示）。
 # 这些文本包含"复制成用户自己的活页""新建独立活页""原页保持不动"等路由敏感词，
 # 直接拿去 _classify_existing_page_intent 会把服务端判定 can_update_in_place=True 的
 # 自有活页误判成 copy/fork 并落盘 routing-credential.json，造成多轮会话死锁。

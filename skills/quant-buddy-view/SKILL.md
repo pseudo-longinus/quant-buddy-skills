@@ -4,7 +4,7 @@ slug: quant-buddy-view
 displayName: QuantBuddy 宽宝活页
 summary: 将量化分析与多媒体成果一键生成可分享的 QuantBuddy 活页与实时看板，支持实时数据绑定、自适应多端展示与持续原位更新。
 author: guanzhao
-version: 0.8.50
+version: 0.8.52
 description: |
   将量化分析或已有 JPG/PNG、HTML、PDF 发布为 Quant Buddy 可分享活页或实时看板，支持创建、更新、复用、验收和公开链接交付。适用于个股画像、估值财务、指数异动、多因子筛选、商品日报、模板、分享壳及卡片等页面。
   国内期货期权页面支持部分商品、国内股指及部分 ETF 期权（见 guides/cn-index-options.md）；日频槽位行情经 QBS 验证后用公式包绑定，完整期权链与槽位分钟用 Data Grant。
@@ -13,7 +13,7 @@ description: |
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 0.8.50
+  version: 0.8.52
   author: guanzhao
   category: quant-finance
   tags: [quant, dashboard, formula-package, static-page, publish, visualization]
@@ -43,11 +43,11 @@ runtimeRequirements: {python: "3.8+", packages: [tree-sitter, PyMuPDF]}
 1. **单一 A 股简单综合分析**（无定制/额外指标/对比/多标的）：先按 [先答后建页](guides/answer-first.md) 完成 QBS 验证并发送完整非终止业务首答，再同轮 `static_page.py new_asset_page '{"task_id":...,"asset":"贵州茅台","user_query":...,"reply_mode":"page_followup"}'`（固定快页，自动生成前五章与 Grant）；宿主开启 `page_first_fast` 时页面 API 是主路径，页面 ready 先展示页面与前五章，Agent 补综合观察。
 2. **已有文件转活页** → 见下方专节（静态托管优先，高于查数与范式路由）。
 3. **已有页面解读 / 原位修改 / 恢复 V1** → 见下方「新会话路由」与专章锚点。
-4. **新建 `unmatched` 自建研究页（两步直出 V1）**：QBS 完整首答后执行 **`static_page.py prepare_bespoke`**（不建进度页；产出含签名凭证 build_context）→ 写中间内容片段（固定外框自动接管页头/页尾/内核/凭证）→ **`static_page.py ship_bespoke`**（装配编译+五视口验收+直出 v1+公网冒烟+预填回复；本地验收失败远端 0 写入）。**`prepare_bespoke` 按题型分层路由：看板型研究（筛选/对比/财报/盯盘/基差/市场状态/日历/复盘）默认写 `spec.json` 传 `ship_bespoke {"spec_file":...}` 走 `hybrid-v1` 直通发布（见 [hybrid-v1 规范](workflows/hybrid-v1-spec.md)），连续失败 2 次或极端交互无法表达才回退 `html_file`；策略复刻/归因、交互压力测试/模拟器/教育实验室、开放深度专题返 `bespoke` 手写 `content.html`。**详见 [tools/static_page.md](tools/static_page.md)、[bespoke 指南](guides/bespoke-page.md)；旧版本无这两个子命令时按下方新会话路由手写整页 + `upload`。**严禁 `verify_page` 返回 `code:0` 后再自写截图或反复微调；严禁翻读 `scripts/` 源码。**
+4. **新建 `unmatched` 自建研究页（两步直出 V1）**：QBS 完整首答后执行 **`static_page.py prepare_bespoke`**（不建进度页；产出含签名凭证 build_context）→ 写中间内容片段（固定外框自动接管页头/页尾/内核/凭证）→ **`static_page.py ship_bespoke`**（装配编译+五视口验收+直出 v1+公网冒烟+预填回复；本地验收失败远端 0 写入）。**`prepare_bespoke` 按题型分层路由：看板型研究（筛选/对比/财报/盯盘/基差/市场状态/日历/复盘）默认写 `spec.json` 传 `ship_bespoke {"spec_file":...}` 走 `hybrid-v1` 直通发布（见 [hybrid-v1 规范](workflows/hybrid-v1-spec.md)），连续失败 2 次或极端交互无法表达才回退 `html_file`；策略复刻/归因、交互压力测试/模拟器/教育实验室、开放深度专题返 `bespoke` 手写 `content.html`。**详见 [tools/static_page.md](tools/static_page.md)、[bespoke 指南](guides/bespoke-page.md)；旧版本无这两个子命令时按下方新会话路由手写整页 + `upload`。**严禁 `verify_page` 返回 `code:0` 后再自写截图或反复微调。**
 
 ## 已有文件转活页（静态托管优先）
 
-用户提供已有文件要求转活页/公开分享时按语义触发。先读 [workflows/existing-file-static-first.md](workflows/existing-file-static-first.md)：`file_prepare` 保存原件并生成承载 HTML 与持久发布参数 → `snapshot_only` 发布 → 公网验收 → **下一次工具调用前先发链接给用户**，`file_confirm_delivery` 确认后再继续已授权增强；复合需求也不能先研究再发布。普通通道带图片语义会被 `EXISTING_FILE_ROUTE_REQUIRED` 硬拦截。只读分析、明确不发布不触发。
+用户提供已有文件要求转活页/公开分享时按语义触发。先读 [workflows/existing-file-static-first.md](workflows/existing-file-static-first.md)：`file_prepare` 保存原件并生成发布参数 → `snapshot_only` 发布 → 公网验收 → **下一次工具调用前先发链接给用户**，`file_confirm_delivery` 确认后再继续已授权增强；复合需求也不能先研究再发布。普通通道带图片语义会被 `EXISTING_FILE_ROUTE_REQUIRED` 硬拦截。只读分析、明确不发布不触发。
 
 ## 新会话路由（固定页面与已有URL）
 
@@ -96,7 +96,7 @@ runtimeRequirements: {python: "3.8+", packages: [tree-sitter, PyMuPDF]}
 ## 低频专章路由锚点（详文下沉，按需读取）
 
 - **已有 URL 写权限分流细则、fork/Compose 参数合同、`fork_prepare 返回 publish_command 后` 的发布收敛（禁止读取 `scripts/*.py`、进度页不得长期停留 running、公网验收成功后下一步必须是最终回复）** → [workflows/new-session-paradigm-routing.md](workflows/new-session-paradigm-routing.md)
-- 实时看板端到端（legacy 页 `LEGACY_PAGE / NO_RENDER_JS_MARKER` 结构升级已授权、下载原页→verify_page→update→公网验收）→ [dashboard-end-to-end](workflows/dashboard-end-to-end.md)、[edit-existing-chart](workflows/edit-existing-chart.md)；恢复 V1 与计划恢复 → [page-version-restore](workflows/page-version-restore.md)、[planned-delivery-recovery](workflows/planned-delivery-recovery.md)
+- 实时看板端到端（legacy 页升级、下载原页→verify_page→update→公网验收）→ [dashboard-end-to-end](workflows/dashboard-end-to-end.md)、[edit-existing-chart](workflows/edit-existing-chart.md)；恢复 V1 与计划恢复 → [page-version-restore](workflows/page-version-restore.md)、[planned-delivery-recovery](workflows/planned-delivery-recovery.md)
 - 计费提醒与选股附公司信息（`llm_billing:true` 时紧邻最终链接展示完整 `billing_notice`）→ [guides/asset-info.md](guides/asset-info.md)
 - 期权页面 → [cn-index-options](guides/cn-index-options.md)；分钟覆盖与连续期货 → [minute-data-coverage](references/minute-data-coverage.md)、[continuous-futures](references/continuous-futures.md)
 - Compose 参数交接（`intent_profile` 一次写完整、`borrow_plan.modules`、`COMPOSE_BORROW_PLAN_REQUIRED` 按返回示例重试）与 Presentation Mode → [compose-presentation](guides/compose-presentation.md)、[tools/static_page.md](tools/static_page.md)

@@ -364,7 +364,7 @@ class TraceContextError(ValueError):
 def host_delivery_policy():
     """G4: the host-computed delivery policy (single live-intent source).
 
-    claw-backend computes the policy once at task entry and injects it as
+    The host backend computes the policy once at task entry and injects it as
     QB_DELIVERY_POLICY. Returns None when absent/invalid so callers keep their
     local inference (R7: new Skill must tolerate an old backend)."""
     raw = str(os.environ.get("QB_DELIVERY_POLICY")

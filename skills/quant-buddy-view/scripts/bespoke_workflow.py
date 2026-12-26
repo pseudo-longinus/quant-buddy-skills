@@ -119,6 +119,107 @@ def hybrid_skip_local_verify():
     return os.environ.get("QBV_HYBRID_SKIP_LOCAL_VERIFY", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+# ── R6-A：回测/多资产场景按需注入金融组件提示（防 Token 膨胀：默认不带，命中场景
+# 且组件未被 QB_HYBRID_DISABLED_COMPONENTS 禁用时才在 prepare_bespoke payload 附带） ──
+_R6_BACKTEST_QUERY_RE = re.compile(r"回测|策略|净值|定投|夏普|最大回撤|年化|基准对比|多资产", re.I)
+_R6_HEATMAP_QUERY_RE = re.compile(r"月度收益|相关性|热力|矩阵|日历", re.I)
+# R6-B：TabGroup（多视图/多合约切换）/ ValuationGauge（估值水位/分位/ERP）场景正则
+_R6_TABGROUP_QUERY_RE = re.compile(
+    r"多视图|视图切换|标签页|多合约|分市场|分指数|分板块|分品种|切换对比|多空切换|多方案|持有期|工作台|\b(?:IM|IC|IF|IH)\b",
+    re.I,
+)
+_R6_VALUATION_QUERY_RE = re.compile(
+    r"估值|分位|ERP|股债性价比|贵不贵|估值温度|水位计|温度计|历史水位|PE[\s_-]*TTM|PB[\s_-]*MRQ|市盈率|市净率",
+    re.I,
+)
+_R6_COMPONENT_HINTS = {
+    "BacktestChart": (
+        "type=BacktestChart：回测曲线工作台。encode.x 必须为 ≥20 个真实交易日 YYYY-MM-DD，"
+        "encode.y 为 {系列名: 净值数组}；props.benchmark 指基准系列名；"
+        "controls.ranges 窗口档位统一文案「YYYY至今 / 近3年 / 近5年 / 全历史」"
+        "（YTD 动态取最新年份、样本不足自动置灰；1Y 仅显式包含时展示）；"
+        "切换窗口绩效条实时重算（区间收益/年化/最大回撤/相对基准超额，可选夏普 props.rf）；"
+        "线性/对数只作用主图、回撤副图恒线性；收益率模式或切片含非正值自动禁对数。"
+        "极简骨架（快照 series 键名与 $ref 均可中文，直接套用）："
+        '{"type":"BacktestChart","props":{"dataSource":"snap_bt","benchmark":"买入持有基准",'
+        '"encode":{"x":{"$ref":"series.dates"},"y":{"策略净值":{"$ref":"series.策略净值"},'
+        '"买入持有基准":{"$ref":"series.买入持有基准"}}},'
+        '"controls":{"ranges":["YTD","3Y","5Y","ALL"],"defaultRange":"5Y","defaultScale":"linear"},'
+        '"metrics":["ret","annRet","maxDD","excess"]}}'
+        "；snapshots 快照 series 键名与 $ref 点路径一致即可；"
+        "defaultRange 样本不足（如 5Y 仅 4.99 年）运行时自动回退 ALL，不会空图。"
+    ),
+    "HeatmapChart": (
+        "type=HeatmapChart：月度收益日历（mode=monthly_return，行=年份、列=1月..12月+全年，"
+        "全年列缺省自动按月复利）或通用矩阵（mode=matrix，xLabels/yLabels/values，"
+        "colorScale=diverging|sequential）。红涨绿跌克制色阶，缺失值渲染 —。"
+        "极简骨架（直接套用）："
+        '{"type":"HeatmapChart","props":{"title":"相关性矩阵","mode":"matrix",'
+        '"xLabels":["策略","沪深300"],"yLabels":["策略","沪深300"],'
+        '"values":[[1.0,0.82],[0.82,1.0]],"colorScale":"diverging"}}'
+        "；月度日历用 mode=monthly_return，values 每行固定 12 个月（全年列自动算）。"
+    ),
+    "TabGroup": (
+        "type=TabGroup：声明式多视图/条件切换容器（单页 ≤2 组）。props.tabs 为 2-5 项，"
+        "每项含非空唯一 id、非空 label（可带 badge 短标）与非空 children 数组"
+        "（区块 ref，可带 layout.span）；defaultTab 省略取第 1 个 tab，声明则必须命中 tabs[].id；"
+        "variant=tabs|segmented。核心结论卡与每个 LIVE 数据源的绑定区块必须放默认 Tab 或 "
+        "TabGroup 外（TAB_GROUP_SUMMARY_HIDDEN / TAB_GROUP_LIVE_HIDDEN 静态拦截）；"
+        "严禁 TabGroup 嵌套 TabGroup；切 Tab 自动重绘图表、LIVE 刷新保留当前选中 Tab。"
+        "极简骨架（直接套用）："
+        '{"type":"TabGroup","props":{"defaultTab":"im","tabs":['
+        '{"id":"im","label":"中证1000(IM)","children":[{"ref":"blk_im_chart","layout":{"span":12}}]},'
+        '{"id":"ic","label":"中证500(IC)","children":["blk_ic_chart"]}]}}'
+    ),
+    "ValuationGauge": (
+        "type=ValuationGauge：标准估值历史水位温度计（估值/分位/ERP 场景一律优先使用，"
+        "勿用 CustomSlot 手画温度计，也无需为切 3Y/5Y/10Y/ALL 估值窗回退手写 html_file）。"
+        "encode.dates / encode.values 须等长且 ≥20 个合法 YYYY-MM-DD 交易日、≥5 个有效数值"
+        "（可 $ref 绑定快照；允许负值如 ERP）；controls.windows 只能从 3Y/5Y/10Y/ALL 中选"
+        "（样本不足自动置灰标注，defaultWindow 不足自动回退 ALL）；current 可选（$ref 绑定最新值，"
+        "缺失或非有限时渲染 — 绝不填 0），LIVE 刷新后自动重算历史分位；P10/P25/P50/P75/P90 "
+        "线性插值，五段分位色带+当前分位指针。搭配 QuantChart(preset=\"pe_trend\") 可自动叠加均值与 P20/P80 分位带并切窗重算。"
+        "极简骨架（直接套用）："
+        '{"type":"ValuationGauge","props":{"title":"估值历史水位（PE-TTM）","dataSource":"snap_val",'
+        '"metricLabel":"PE(TTM)","unit":"倍","current":{"$ref":"current.pe"},'
+        '"encode":{"dates":{"$ref":"history.dates"},"values":{"$ref":"history.pe"}},'
+        '"controls":{"windows":["3Y","5Y","10Y","ALL"],"defaultWindow":"5Y"}}}'
+    ),
+}
+
+# 回测/策略类页面必须用 comparison-dense 蓝图（含 PivotCompareTable/QuantChart 硬合同）；
+# screener-split 强制要求 RankedScreenerTable 主榜，回测页误用必撞 SCREENER_RANK_TABLE_REQUIRED。
+_R6_LAYOUT_VARIANT_HINT = (
+    '回测/策略/定投/净值对比页请设 theme.layoutVariant="comparison-dense"'
+    "（勿用 screener-split——该蓝图仅用于盘中选股榜，且强制要求 RankedScreenerTable 主榜）。"
+)
+
+
+def r6_component_hints(user_query="", title="", env=None):
+    """按题型语义返回精简 R6 组件提示 dict（无命中或全部禁用时返回 None）。"""
+    text = " ".join(part for part in (str(user_query or ""), str(title or "")) if part)
+    if not text:
+        return None
+    source = os.environ if env is None else env
+    try:
+        import hybrid_spec_validator as HSV
+        enabled = HSV.enabled_r6_components(source)
+    except Exception:
+        return None
+    hints = {}
+    if "BacktestChart" in enabled and _R6_BACKTEST_QUERY_RE.search(text):
+        # R6-A：回测场景同时给 layoutVariant 红线提示（实测多个回测会话误用 screener-split）
+        hints["BacktestChart"] = _R6_COMPONENT_HINTS["BacktestChart"] + "；" + _R6_LAYOUT_VARIANT_HINT
+    if "HeatmapChart" in enabled and _R6_HEATMAP_QUERY_RE.search(text):
+        hints["HeatmapChart"] = _R6_COMPONENT_HINTS["HeatmapChart"]
+    # R6-B：多视图切换 / 估值水位场景
+    if "TabGroup" in enabled and _R6_TABGROUP_QUERY_RE.search(text):
+        hints["TabGroup"] = _R6_COMPONENT_HINTS["TabGroup"] + "；" + _R6_LAYOUT_VARIANT_HINT
+    if "ValuationGauge" in enabled and _R6_VALUATION_QUERY_RE.search(text):
+        hints["ValuationGauge"] = _R6_COMPONENT_HINTS["ValuationGauge"] + "；" + _R6_LAYOUT_VARIANT_HINT
+    return hints or None
+
+
 # ── R5-v23 方案 A：按题型分层路由（hybrid-v1 vs 自由手写 bespoke） ─────────
 # v20 曾把所有未命中固定模板的新研究页一刀切引导到 hybrid-v1，导致策略复刻/
 # 归因实验室、交互式压力测试/情景模拟、开放式深度专题被压扁在固定十原语卡片
@@ -1333,6 +1434,8 @@ def prepare(params):
     engine_choice = recommend_page_engine(user_query, title, scope_kind=scope_kind, params=params)
     engine_is_hybrid = engine_choice["recommended_engine"] == "hybrid-v1"
     hybrid_recommended = hybrid_enabled() and deferred_page_creation and engine_is_hybrid
+    # R6-A：回测/多资产场景按需附带金融组件提示（组件被禁用或未命中场景时为 None）
+    r6_hints = r6_component_hints(user_query, title) if hybrid_recommended else None
     hybrid_variant = (
         "screener-split" if scope_kind in ("market", "market_screen") else "comparison-dense"
     )
@@ -1388,6 +1491,7 @@ def prepare(params):
                 },
                 "runtime_snippet": "优先走 hybrid-v1（workflows/hybrid-v1-spec.md），凭证由编译器自动注入 window.__QB_CREDENTIALS__ 按 credentialRole 绑定，无需手写 HTML/JS。",
                 "engine_recommendation": {"recommended_engine": "hybrid-v1", "reason": engine_choice["reason"]},
+                **({"r6_component_hints": r6_hints} if r6_hints else {}),
             }
             if hybrid_recommended
             else {
