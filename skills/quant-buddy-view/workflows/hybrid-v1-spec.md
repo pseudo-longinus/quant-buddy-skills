@@ -1,11 +1,11 @@
 # hybrid-v1 声明式规格直通发布（结构化研究与看板题型默认通道）
 
-> **R6 组件索引**：`prepare_bespoke` 命中回测、净值、定投、多资产、相关性、月度收益、多视图切换、估值水位等场景时，payload 会附带 `r6_component_hints`，按其写 spec。**BacktestChart**＝回测曲线工作台（窗口统一文案 `YYYY至今 / 近3年 / 近5年 / 全历史` + 线性/对数 + 同窗绩效条 + 回撤副图，`encode.x` ≥20 个真实交易日）；**HeatmapChart**＝月度收益日历（`monthly_return`）或通用矩阵（`matrix`）；**TabGroup**＝多视图切换容器（单页 ≤2 组，`tabs` 2–5 项，核心结论卡与 LIVE 数据源绑定区块须在默认 Tab 或容器外）；**ValuationGauge**＝估值历史水位温度计（`encode.dates/values` 等长 ≥20 交易日，窗口 `3Y/5Y/10Y/ALL`，样本不足自动置灰，`current` 缺失渲染 — 不填 0）。被 `QB_HYBRID_DISABLED_COMPONENTS` 禁用时改用 QuantChart/PivotCompareTable 表达。
+> **R6 组件索引**：`prepare_bespoke` 命中回测、热力、多视图、估值、盯盘信号、情景剧本等场景时，payload 附带 `r6_component_hints` 提示。**BacktestChart**＝回测曲线工作台（时间窗口/线性对数切换 + 同窗绩效条 + 回撤副图，`encode.x` ≥20 个真实交易日）；**HeatmapChart**＝月度收益日历（`monthly_return`）或通用矩阵（`matrix`）；**TabGroup**＝多视图切换容器（单页 ≤2 组，`tabs` 2–5 项，结论卡与 LIVE 绑定区块须在默认 Tab 或容器外）；**ValuationGauge**＝估值历史水位温度计（`encode.dates/values` 等长 ≥20 交易日，窗口 `3Y/5Y/10Y/ALL`，`current` 缺失渲染 —）；**SignalBoard**＝分层信号监控板（盯盘信号，每条必填 status/asOf/lag）；**ScenarioMatrix**＝情景决策矩阵（盘前多路径剧本）。被 `QB_HYBRID_DISABLED_COMPONENTS` 禁用时改用 QuantChart/PivotCompareTable 表达。
 
 新建 `unmatched` 自建研究页按**题型分层路由**（R5-v23 方案 A），`prepare_bespoke` 按题意返回引擎建议：
 
 - **看板题型默认 `hybrid-v1`**：选股筛选、多股/多资产对比、财报估值、盯盘/信号监测、期货基差、市场状态、事件日历、常规复盘等——不手写 HTML/CSS/JS，把本轮已验证数据填入下方模板落盘 `spec.json`，调 `static_page.py ship_bespoke {"task_id":...,"turn_id":...,"title":...,"spec_file":"output/qbv_draft/spec.json"}` 一次直通发布（<50ms 门禁 → SSR → 直出 v1 → 公网冒烟）；仅校验连续失败 2 次或极端交互无法表达时回退 `html_file`（legacy-html）。
-- **深度专题与交互实验室直接 `bespoke`**（`engine_recommendation.recommended_engine="bespoke"`，勿塞原语网格）：① 策略复刻与多维归因/仓位反推/换手前沿研究；② 交互式压力测试、参数模拟器、投资者教育互动实验室（滑块、场景切换、实时重算）；③ 长历史深度事件研究/专题深度研报（自定义叙事、多视角、定制可视化）。直接写 `content.html` 传 `html_file`（见 [bespoke 指南](../guides/bespoke-page.md)）。
+- **深度专题与交互实验室直接 `bespoke`**（engine_recommendation 推荐 bespoke，勿塞原语网格）：① 策略复刻与多维归因/仓位反推/换手前沿研究；② 交互式压力测试、参数模拟器、投资者教育互动实验室（滑块、场景切换、实时重算）；③ 长历史深度事件研究/专题深度研报（自定义叙事、多视角、定制可视化）。直接写 `content.html` 传 `html_file`（见 [bespoke 指南](../guides/bespoke-page.md)）。
 
 > **红线**：严禁翻读 `scripts/` 或 `tests/`；写好的 `spec.json` 直接传 `ship_bespoke.spec_file`。快照数字必须来自本轮真实取数；`ResearchHeader.props.title` 必须与 `ship_bespoke.title` 完全一致。
 > **自动适配 LIVE 响应**：适配器自动识别 `fast_query`（`results.{资产}.{字段}`）与公式包（`outputs`），按 `code`/`name` 刷新 `rows` 与观察日、保留未覆盖的 `series`；`dataSources` 填 `credentialRole`、`snapshots` 填本轮已验证 `rows`/`series` 即可。

@@ -9,7 +9,7 @@
 - 对比类：结论 + KPI + 相对净值/估值背离双主图，可选 `ValuationGauge` 或 1 个 `CustomSlot`（性价比象限卡）。
 - 估值/基本面类：结论 + KPI + 标准 `ValuationGauge` 历史分位温度计（支持 `3Y/5Y/10Y/ALL` 切窗与 LIVE 重算分位，勿再用 `CustomSlot` 手画温度计）+ `QuantChart(preset="pe_trend")` 分位带趋势图。
 - 事件/周期类：结论 + CustomSlot 关键节点时间轴 + 区间收益主图。
-- 选股/监控类：结论 + 筛选概况 KPI + 评分横条图与 TopN 主榜并排。
+- 选股/监控类：结论 + 筛选概况 KPI + 评分横条图与 TopN 主榜并排；盯盘/混合口径信号优先用标准 `SignalBoard`，盘前剧本/多路径应对优先用标准 `ScenarioMatrix`（勿用 `CustomSlot` 手拼静态表格）。
 
 ## 2.5 首屏结论样式禁止全站千篇一律
 

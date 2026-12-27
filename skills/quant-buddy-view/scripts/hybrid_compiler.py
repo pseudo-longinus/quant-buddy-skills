@@ -728,6 +728,115 @@ def _ssr_valuation_gauge(props):
     return "".join(parts)
 
 
+# ── R6-C：SignalBoard / ScenarioMatrix SSR（DOM 结构与 runtime COMPONENTS 一致） ──
+_SIG_STATUS = {"bullish": "偏多", "bearish": "偏空", "neutral": "中性",
+               "warning": "警示", "triggered": "已触发", "watching": "观察中"}
+_SIG_LAGS = {"LIVE": "实时", "T0": "当日", "T-1": "T-1", "T+1": "T+1", "PERIOD": "报告期"}
+_SCENARIO_CELLS = (("trigger", "触发条件"), ("path", "推演路径"),
+                   ("action", "应对焦点"), ("invalidation", "失效边界"))
+_SCENARIO_TONES = ("bullish", "base", "bearish", "warning")
+
+
+def _sig_value_text(value, digits=None):
+    """与 runtime sigText 同口径：null/空串/布尔/非有限数一律 —，数值走 fmt_number。"""
+    if value is None or value == "" or isinstance(value, bool):
+        return "—"
+    number = _finite(value)
+    if number is not None and str(value).strip() != "":
+        return fmt_number(number, digits)
+    return _esc(value)
+
+
+def _sig_groups(props):
+    """与 runtime sigGroups 同口径：groups 分组优先，扁平 items 视为单组。"""
+    raw = props.get("groups")
+    if isinstance(raw, list) and raw:
+        out = []
+        for group in raw:
+            group = group if isinstance(group, dict) else {}
+            items = group.get("items") if isinstance(group.get("items"), list) else []
+            out.append((str(group.get("title") or "") or None, items))
+        return out
+    flat = props.get("items") if isinstance(props.get("items"), list) else []
+    return [(None, flat)]
+
+
+def _ssr_signal_board(props):
+    parts = ['<div class="qbh-signal-board">']
+    if props.get("subtitle"):
+        parts.append(f'<p class="qbh-sig-sub">{_esc(props["subtitle"])}</p>')
+    for title, items in _sig_groups(props):
+        if title:
+            parts.append(f'<div class="qbh-sig-group-title">{_esc(title)}</div>')
+        parts.append('<div class="qbh-sig-list">')
+        for raw in items:
+            item = raw if isinstance(raw, dict) else {}
+            status = item.get("status")
+            status = status if isinstance(status, str) and status in _SIG_STATUS else "neutral"
+            digits = item.get("digits")
+            value_html = _sig_value_text(item.get("value"), digits)
+            lag = item.get("lag")
+            lag_label = _SIG_LAGS.get(lag) if isinstance(lag, str) else None
+            lag_html = _esc(lag_label if lag_label else (str(lag) if lag else ""))
+            parts.append(f'<div class="qbh-sig-item qbh-sig-item-{status}">'
+                         '<div class="qbh-sig-top">'
+                         f'<span class="qbh-sig-label">{_esc(item.get("label") or "—")}</span>'
+                         f'<span class="qbh-sig-status qbh-sig-st-{status}" data-qb-sig-status="{status}">'
+                         '<span class="qbh-sig-dot"></span>'
+                         f'<span class="qbh-sig-status-label">'
+                         f'{_esc(item.get("statusLabel") or _SIG_STATUS[status])}</span></span></div>'
+                         '<div class="qbh-sig-value-row">'
+                         f'<span class="qbh-sig-value" data-qb-sig-value="">{value_html}</span>'
+                         + (f'<span class="qbh-sig-unit">{_esc(item["unit"])}</span>' if item.get("unit") else "")
+                         + '</div>'
+                         '<div class="qbh-sig-meta">'
+                         f'<span class="qbh-sig-lag">{lag_html}</span>'
+                         + (f'<span class="qbh-sig-asof" data-qb-sig-asof="">{_esc(item["asOf"])}</span>'
+                            if item.get("asOf") else "")
+                         + (f'<span class="qbh-sig-threshold">阈值 {_sig_value_text(item.get("threshold"), digits)}</span>'
+                            if item.get("threshold") not in (None, "") else "")
+                         + '</div>'
+                         + (f'<p class="qbh-sig-note">{_esc(item["note"])}</p>' if item.get("note") else "")
+                         + '</div>')
+        parts.append("</div>")
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def _ssr_scenario_matrix(props):
+    parts = ['<div class="qbh-scenario-matrix">']
+    if props.get("subtitle"):
+        parts.append(f'<p class="qbh-sm-sub">{_esc(props["subtitle"])}</p>')
+    if props.get("baselineNote"):
+        parts.append('<p class="qbh-sm-baseline"><span class="qbh-sm-baseline-label">基准假设</span>'
+                     f'{_esc(props["baselineNote"])}</p>')
+    parts.append('<div class="qbh-sm-matrix" data-qb-sm-matrix="">'
+                 '<div class="qbh-sm-heads">'
+                 + "".join(f'<span class="qbh-sm-head">{label}</span>'
+                           for label in ("情景", "触发条件", "推演路径", "应对焦点", "失效边界"))
+                 + "</div>")
+    for raw in props.get("scenarios") if isinstance(props.get("scenarios"), list) else []:
+        scenario = raw if isinstance(raw, dict) else {}
+        tone = scenario.get("tone")
+        tone = tone if isinstance(tone, str) and tone in _SCENARIO_TONES else "base"
+        hit = scenario.get("currentHit") is True
+        card = f'<div class="qbh-sm-card qbh-sm-tone-{tone}{" qbh-sm-hit-card" if hit else ""}" data-qb-sm-scenario="">'
+        card += f'<div class="qbh-sm-name-row"><span class="qbh-sm-name">{_esc(scenario.get("name") or "—")}</span>'
+        if scenario.get("tag"):
+            card += f'<span class="qbh-sm-tag">{_esc(scenario["tag"])}</span>'
+        if scenario.get("probability"):
+            card += f'<span class="qbh-sm-prob">{_esc(scenario["probability"])}</span>'
+        if hit:
+            card += '<span class="qbh-sm-hit">当前命中</span>'
+        card += "</div>"
+        for field, label in _SCENARIO_CELLS:
+            card += (f'<div class="qbh-sm-cell"><span class="qbh-sm-cell-label">{label}</span>'
+                     f'<span class="qbh-sm-cell-text">{_sig_value_text(scenario.get(field))}</span></div>')
+        parts.append(card + "</div>")
+    parts.append("</div></div>")
+    return "".join(parts)
+
+
 def _ssr_accordion_detail(props):
     open_attr = ' open=""' if props.get("open") is True else ""
     body = []
@@ -769,6 +878,8 @@ _SSR_BY_TYPE = {
     "BacktestChart": _ssr_backtest_chart,
     "HeatmapChart": _ssr_heat_table,
     "ValuationGauge": _ssr_valuation_gauge,
+    "SignalBoard": _ssr_signal_board,
+    "ScenarioMatrix": _ssr_scenario_matrix,
     "AccordionDetail": _ssr_accordion_detail,
     "CustomSlot": _ssr_custom_slot,
 }

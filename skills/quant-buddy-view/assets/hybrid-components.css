@@ -546,6 +546,132 @@ html[data-qb-page-style="financial_terminal"] .qbh-vg-current { color: #e6edf3; 
 html[data-qb-page-style="financial_terminal"] .qbh-vg-rank { color: #ff9d6b; background: #2a1a16; }
 html[data-qb-page-style="financial_terminal"] .qbh-vg-zone { color: #c9d4de; background: #141a21; }
 
+/* ---------- R6-C：SignalBoard 分层信号监控板 ---------- */
+.qbh-signal-board { min-width: 0; max-width: 100%; }
+.qbh-sig-sub { margin: 0 0 8px; font-size: 13px; color: var(--qbh-gray); min-width: 0; }
+.qbh-sig-group-title {
+  margin: 8px 0 6px; font-size: 13px; font-weight: 600; color: var(--qbh-navy);
+  min-width: 0; overflow-wrap: anywhere;
+}
+.qbh-sig-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; min-width: 0; max-width: 100%; }
+.qbh-sig-item {
+  background: var(--qbh-card); border: 1px solid var(--qbh-border);
+  border-radius: 6px; padding: 8px 12px;
+  display: flex; flex-direction: column; gap: 3px;
+  min-width: 0; max-width: 100%; box-sizing: border-box;
+}
+.qbh-sig-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.qbh-sig-label { font-size: 13px; font-weight: 600; color: var(--qbh-ink); min-width: 0; overflow-wrap: anywhere; }
+.qbh-sig-status {
+  display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto;
+  padding: 1px 8px; border-radius: 999px;
+  font-size: 11.5px; line-height: 1.6; font-weight: 600; white-space: nowrap;
+}
+.qbh-sig-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
+.qbh-sig-st-bullish { background: #FBEAE7; color: #C2410C; }
+.qbh-sig-st-bullish .qbh-sig-dot { background: #C2410C; }
+.qbh-sig-st-bearish { background: #E7F3EA; color: var(--qbh-green); }
+.qbh-sig-st-bearish .qbh-sig-dot { background: var(--qbh-green); }
+.qbh-sig-st-neutral { background: var(--qbh-chip); color: var(--qbh-ink-soft); }
+.qbh-sig-st-neutral .qbh-sig-dot { background: var(--qbh-navy-soft); }
+.qbh-sig-st-warning { background: var(--qbh-orange-soft); color: var(--qbh-orange); }
+.qbh-sig-st-warning .qbh-sig-dot { background: var(--qbh-orange); }
+.qbh-sig-st-triggered { background: var(--qbh-navy); color: #FFFFFF; }
+.qbh-sig-st-triggered .qbh-sig-dot { background: #FFFFFF; }
+.qbh-sig-st-watching { background: var(--qbh-chip); color: var(--qbh-gray); }
+.qbh-sig-st-watching .qbh-sig-dot { background: var(--qbh-gray); }
+.qbh-sig-value-row { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.qbh-sig-value {
+  font-size: 21px; line-height: 1.25; font-weight: 700; color: var(--qbh-navy);
+  font-variant-numeric: tabular-nums; min-width: 0; max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.qbh-sig-unit { font-size: 12px; color: var(--qbh-gray); flex: 0 0 auto; }
+.qbh-sig-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.qbh-sig-lag {
+  flex: 0 0 auto; padding: 0 6px; border-radius: 3px;
+  font-size: 11px; font-weight: 600; line-height: 1.7;
+  background: var(--qbh-chip); color: var(--qbh-ink-soft); white-space: nowrap;
+}
+.qbh-sig-asof { font-size: 11.5px; color: var(--qbh-gray); font-variant-numeric: tabular-nums; min-width: 0; }
+.qbh-sig-threshold { font-size: 11.5px; color: var(--qbh-ink-soft); min-width: 0; overflow-wrap: anywhere; }
+.qbh-sig-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--qbh-gray); min-width: 0; }
+
+/* ---------- R6-C：ScenarioMatrix 情景决策矩阵 ---------- */
+.qbh-scenario-matrix { min-width: 0; max-width: 100%; }
+.qbh-sm-sub { margin: 0 0 6px; font-size: 13px; color: var(--qbh-gray); min-width: 0; }
+.qbh-sm-baseline { margin: 0 0 8px; font-size: 12.5px; line-height: 1.55; color: var(--qbh-ink-soft); min-width: 0; overflow-wrap: anywhere; }
+.qbh-sm-baseline-label {
+  margin-right: 6px; padding: 0 7px; border-radius: 3px;
+  font-size: 11.5px; font-weight: 600; line-height: 1.7;
+  background: var(--qbh-chip); color: var(--qbh-navy); white-space: nowrap;
+}
+.qbh-sm-matrix { min-width: 0; max-width: 100%; }
+.qbh-sm-heads, .qbh-sm-card {
+  display: grid; grid-template-columns: 1.05fr 1.15fr 1.4fr 1.25fr 1.25fr;
+  gap: 10px; min-width: 0; max-width: 100%;
+}
+.qbh-sm-heads { padding: 0 12px 6px; }
+.qbh-sm-head {
+  font-size: 12px; font-weight: 600; color: var(--qbh-gray);
+  border-bottom: 1px solid var(--qbh-border); padding: 0 0 5px;
+  white-space: nowrap;
+}
+.qbh-sm-card {
+  background: var(--qbh-card); border: 1px solid var(--qbh-border);
+  border-radius: 6px; padding: 10px 12px; margin: 0 0 8px;
+  box-sizing: border-box;
+}
+.qbh-sm-tone-bullish { border-left: 3px solid #C2410C; }
+.qbh-sm-tone-bearish { border-left: 3px solid var(--qbh-green); }
+.qbh-sm-tone-warning { border-left: 3px solid var(--qbh-orange); }
+.qbh-sm-hit-card { border-color: var(--qbh-navy-soft); box-shadow: 0 1px 3px rgba(30, 58, 95, 0.10); }
+.qbh-sm-name-row {
+  grid-column: 1 / -1;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin: 0 0 2px; min-width: 0;
+}
+.qbh-sm-name { font-size: 14px; font-weight: 700; color: var(--qbh-navy); min-width: 0; overflow-wrap: anywhere; }
+.qbh-sm-tag {
+  flex: 0 0 auto; padding: 0 7px; border-radius: 3px;
+  font-size: 11px; font-weight: 600; line-height: 1.7;
+  background: var(--qbh-chip); color: var(--qbh-ink-soft); white-space: nowrap;
+}
+.qbh-sm-prob { font-size: 11.5px; color: var(--qbh-gray); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.qbh-sm-hit {
+  flex: 0 0 auto; margin-left: auto; padding: 0 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; line-height: 1.8;
+  background: var(--qbh-navy); color: #FFFFFF; white-space: nowrap;
+}
+.qbh-sm-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.qbh-sm-cell-label {
+  font-size: 11px; font-weight: 600; color: var(--qbh-gray);
+  display: none; min-width: 0;
+}
+.qbh-sm-cell-text { font-size: 13px; line-height: 1.55; color: var(--qbh-ink); min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 768px) {
+  .qbh-sm-heads { display: none; }
+  .qbh-sm-card { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .qbh-sm-cell-label { display: inline; }
+  .qbh-sig-list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 360px) {
+  .qbh-sig-item { padding: 8px 10px; }
+  .qbh-sig-value { font-size: 19px; }
+  .qbh-sm-card { padding: 8px 10px; }
+}
+/* 暗黑终端风格：R6-C 组件色板随主题切换 */
+html[data-qb-page-style="financial_terminal"] .qbh-sig-st-bullish { background: #2d1619; color: #ff7676; }
+html[data-qb-page-style="financial_terminal"] .qbh-sig-st-bullish .qbh-sig-dot { background: #ff7676; }
+html[data-qb-page-style="financial_terminal"] .qbh-sig-st-bearish { background: #122720; color: #54d8a0; }
+html[data-qb-page-style="financial_terminal"] .qbh-sig-st-bearish .qbh-sig-dot { background: #54d8a0; }
+html[data-qb-page-style="financial_terminal"] .qbh-sig-st-triggered { background: #26333f; color: #e6edf3; }
+html[data-qb-page-style="financial_terminal"] .qbh-sig-st-triggered .qbh-sig-dot { background: #efc472; }
+html[data-qb-page-style="financial_terminal"] .qbh-sig-value { color: #e6edf3; }
+html[data-qb-page-style="financial_terminal"] .qbh-sm-name { color: #e6edf3; }
+html[data-qb-page-style="financial_terminal"] .qbh-sm-hit { background: #26333f; color: #e6edf3; }
+html[data-qb-page-style="financial_terminal"] .qbh-sm-hit-card { border-color: #d9ae5b; }
+
 /* ---------- 官网预设风格（QB_HOST_PAGE_STYLE / page_style，page_style.py 注入） ----------
    html[data-qb-page-style=...] 选择器由 page_style.apply 加在 <html> 根标记上，
    compile_bespoke_page 的 .qb-bespoke-main 选择器隔离只前缀裸 body/header/footer/

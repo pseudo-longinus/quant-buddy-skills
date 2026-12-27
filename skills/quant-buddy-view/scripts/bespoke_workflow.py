@@ -132,6 +132,15 @@ _R6_VALUATION_QUERY_RE = re.compile(
     r"估值|分位|ERP|股债性价比|贵不贵|估值温度|水位计|温度计|历史水位|PE[\s_-]*TTM|PB[\s_-]*MRQ|市盈率|市净率",
     re.I,
 )
+# R6-C：SignalBoard（盯盘/混合口径信号监控）/ ScenarioMatrix（盘前剧本/多路径推演）场景正则
+_R6_SIGNAL_QUERY_RE = re.compile(
+    r"盯盘|信号|监测|监控|异动|突破|基差|升水|贴水|盘中|预警|触发|混合口径",
+    re.I,
+)
+_R6_SCENARIO_QUERY_RE = re.compile(
+    r"情景|剧本|推演|多路径|路径矩阵|应对策略|应对方案|盘前|失效边界|证伪",
+    re.I,
+)
 _R6_COMPONENT_HINTS = {
     "BacktestChart": (
         "type=BacktestChart：回测曲线工作台。encode.x 必须为 ≥20 个真实交易日 YYYY-MM-DD，"
@@ -185,6 +194,35 @@ _R6_COMPONENT_HINTS = {
         '"encode":{"dates":{"$ref":"history.dates"},"values":{"$ref":"history.pe"}},'
         '"controls":{"windows":["3Y","5Y","10Y","ALL"],"defaultWindow":"5Y"}}}'
     ),
+    "SignalBoard": (
+        "type=SignalBoard：分层信号监控板（盯盘/盘中预警/混合口径信号一律优先使用，"
+        "勿用 CustomSlot 手拼静态信号表）。props.groups 为 1-4 组（每组 {title?, items:[]}）"
+        "或扁平 items（视为单组），全部信号 1-16 条；每条必填 label（业务信号名，禁裸内部字段名）、"
+        "status（bullish/bearish/neutral/warning/triggered/watching，默认渲染 偏多/偏空/中性/警示/"
+        "已触发/观察中 克制色点胶囊，可用 statusLabel 自定义中文状态词）、asOf（非空数据观察日）、"
+        "lag（LIVE/T0/T-1/T+1/PERIOD，渲染 实时/当日/T-1/T+1/报告期 时滞标签）；"
+        "value 可数值/字符串/$ref（null 或缺失渲染 — 绝不填 0），可选 digits/unit/threshold/note。"
+        "带 dataSource 时支持 LIVE 刷新与头部 LIVE/SNAPSHOT 徽章。"
+        "极简骨架（快照键名与 $ref 均可中文，直接套用）："
+        '{"type":"SignalBoard","props":{"title":"盯盘信号","dataSource":"snap_sig","groups":[{"title":"基差信号",'
+        '"items":[{"label":"螺纹基差率","value":{"$ref":"rows.0.基差率"},"digits":2,"unit":"%",'
+        '"status":"warning","lag":"LIVE","asOf":"2026-12-26","threshold":"升水超 2%","note":"按主力合约口径"}]}}]}'
+    ),
+    "ScenarioMatrix": (
+        "type=ScenarioMatrix：条件→路径→应对/失效边界 情景决策矩阵（盘前剧本/多路径推演/应对方案"
+        "一律优先使用，勿用 CustomSlot 手拼静态表格）。props.scenarios 为 2-5 条，每条必填 "
+        "name（情景名）、trigger（触发条件）、path（推演路径）、action（应对焦点）、invalidation"
+        "（失效/证伪边界），均可字符串或 $ref；可选 tone（bullish/base/bearish/warning，默认 base）、"
+        "tag/probability 短标签（如「主情景」）、currentHit=true 高亮并标注「当前命中」；"
+        "props.baselineNote 写基准假设，带 dataSource 支持 LIVE 刷新。桌面 5 列矩阵，窄屏自动堆叠卡片。"
+        "极简骨架（直接套用）："
+        '{"type":"ScenarioMatrix","props":{"title":"盘前三路径剧本","dataSource":"snap_sc",'
+        '"baselineNote":"以隔夜外盘平稳为基准","scenarios":[{"name":"乐观突破","tone":"bullish",'
+        '"tag":"主情景","currentHit":true,"trigger":"放量突破前高","path":"回踩不破后延续",'
+        '"action":"顺势持有观察量能","invalidation":"缩量滞涨跌回区间"},{"name":"防守回撤",'
+        '"tone":"bearish","trigger":"跌破关键支撑","path":"反抽确认后下探",'
+        '"action":"只观察不接飞刀","invalidation":"快速收复支撑位"}]}}'
+    ),
 }
 
 # 回测/策略类页面必须用 comparison-dense 蓝图（含 PivotCompareTable/QuantChart 硬合同）；
@@ -217,6 +255,11 @@ def r6_component_hints(user_query="", title="", env=None):
         hints["TabGroup"] = _R6_COMPONENT_HINTS["TabGroup"] + "；" + _R6_LAYOUT_VARIANT_HINT
     if "ValuationGauge" in enabled and _R6_VALUATION_QUERY_RE.search(text):
         hints["ValuationGauge"] = _R6_COMPONENT_HINTS["ValuationGauge"] + "；" + _R6_LAYOUT_VARIANT_HINT
+    # R6-C：盯盘/信号监控 / 盘前剧本多路径推演场景
+    if "SignalBoard" in enabled and _R6_SIGNAL_QUERY_RE.search(text):
+        hints["SignalBoard"] = _R6_COMPONENT_HINTS["SignalBoard"]
+    if "ScenarioMatrix" in enabled and _R6_SCENARIO_QUERY_RE.search(text):
+        hints["ScenarioMatrix"] = _R6_COMPONENT_HINTS["ScenarioMatrix"]
     return hints or None
 
 
@@ -230,7 +273,9 @@ _BESPOKE_ENGINE_PATTERNS = (
     (r"复刻|归因|反推|换手率前沿|换手前沿|前沿研究|brinson",
      "策略复刻/多维归因/仓位反推等开放式前沿研究需要自定义叙事与定制可视化"),
     # ② 交互式压力测试 / 杠杆参数模拟器 / 投资者教育互动实验室
-    (r"压力测试|压力情景|情景模拟|情景推演|情景分析|沙盘|模拟器|敏感性分析|滑块|"
+    #    （R6-C：结构化多路径情景剧本改由 hybrid-v1 的 ScenarioMatrix 承接，
+    #     仅保留压力测试/沙盘/模拟器等强交互题型）
+    (r"压力测试|压力情景|情景模拟|沙盘|模拟器|敏感性分析|滑块|"
      r"互动实验室|交互实验室|交互式|投资者教育|教育互动",
      "交互式压力测试/参数模拟器/教育实验室需要滑块、场景切换与实时重算，超出固定原语表达力"),
     # ③ 开放式长历史深度事件研究 / 专题深度研报

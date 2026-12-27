@@ -35,10 +35,12 @@ COMPONENT_TYPES = {
     "ResearchHeader", "SectionGrid", "ExecSummaryCard", "ThesisList", "KpiStrip",
     "PivotCompareTable", "RankedScreenerTable", "QuantChart", "AccordionDetail",
     "CustomSlot", "BacktestChart", "HeatmapChart", "TabGroup", "ValuationGauge",
+    "SignalBoard", "ScenarioMatrix",
 }
-# R6-A/R6-B 金融组件按需开关：默认启用；路由/校验层可用环境变量随时禁用单个组件
+# R6-A/R6-B/R6-C 金融组件按需开关：默认启用；路由/校验层可用环境变量随时禁用单个组件
 # （QB_HYBRID_DISABLED_COMPONENTS="HeatmapChart" 逗号分隔）而无需回滚代码。
-DEFAULT_ENABLED_R6_COMPONENTS = {"BacktestChart", "HeatmapChart", "TabGroup", "ValuationGauge"}
+DEFAULT_ENABLED_R6_COMPONENTS = {"BacktestChart", "HeatmapChart", "TabGroup", "ValuationGauge",
+                                 "SignalBoard", "ScenarioMatrix"}
 
 
 def enabled_r6_components(env=None):
@@ -64,6 +66,15 @@ TAB_GROUP_MIN_TABS = 2
 TAB_GROUP_MAX_TABS = 5
 VALUATION_MIN_DATES = 20
 VALUATION_MIN_VALUES = 5
+# R6-C：SignalBoard / ScenarioMatrix 门禁常量
+SIGNAL_BOARD_MAX_GROUPS = 4
+SIGNAL_BOARD_MAX_ITEMS = 16
+SIGNAL_LAGS = ("LIVE", "T0", "T-1", "T+1", "PERIOD")
+SIGNAL_STATUSES = ("bullish", "bearish", "neutral", "warning", "triggered", "watching")
+SCENARIO_MIN_COUNT = 2
+SCENARIO_MAX_COUNT = 5
+SCENARIO_TONES = ("bullish", "base", "bearish", "warning")
+SCENARIO_REQUIRED_FIELDS = ("name", "trigger", "path", "action", "invalidation")
 # R6-A P0：$ref 段允许中文/字母/数字/_/$/-（Python3 \w 默认 Unicode 含中文，显式补 -），
 # 与 hybrid-runtime.js parseSegments 的 /^[\p{L}\p{N}_$-]+$/u 保持完全同口径。
 _PATH_SEG_RE = re.compile(r"^[\w$-]+$", re.UNICODE)
@@ -152,6 +163,13 @@ FIX_HINTS = {
     "TAB_GROUP_LIVE_HIDDEN": "每个 LIVE 数据源必须至少有一个绑定区块位于默认可见区域（TabGroup 外或默认 Tab 内）；严禁把某个 LIVE 数据源全部藏进非默认 Tab。",
     "VALUATION_ENCODE_INVALID": "ValuationGauge 的 encode.dates 与 encode.values 须等长、≥20 个合法 YYYY-MM-DD 交易日且 ≥5 个有效有限数值（允许负值如 ERP，跳过 null/NaN）。",
     "VALUATION_WINDOW_INVALID": "ValuationGauge 的 controls.windows 只能从 3Y / 5Y / 10Y / ALL 中选。",
+    "SIGNAL_BOARD_ITEMS_INVALID": "SignalBoard.props 须提供 groups（1-4 组，每组 {title?, items:[]}）或扁平 items（视为单组），全部信号条目总数 1-16 条。",
+    "SIGNAL_BOARD_ASOF_REQUIRED": "SignalBoard 每条信号必须携带非空 asOf（数据观察日字符串或可解析为非空字符串的 $ref），严禁缺省。",
+    "SIGNAL_BOARD_LAG_INVALID": "SignalBoard 每条信号必须携带 lag 且只能从 LIVE / T0 / T-1 / T+1 / PERIOD 中选（渲染为 实时 / 当日 / T-1 / T+1 / 报告期）。",
+    "SIGNAL_BOARD_STATUS_INVALID": "SignalBoard 每条信号必须携带 status 且只能从 bullish / bearish / neutral / warning / triggered / watching 中选（可用 statusLabel 自定义中文状态词）。",
+    "SCENARIO_MATRIX_ITEMS_INVALID": "ScenarioMatrix.props.scenarios 必须是 2-5 项数组（每条一个情景）。",
+    "SCENARIO_MATRIX_FIELDS_REQUIRED": "ScenarioMatrix 每条情景必须含非空 name / trigger / path / action / invalidation（触发条件 / 推演路径 / 应对焦点 / 失效边界缺一不可，可为字符串或可解析为非空字符串的 $ref）。",
+    "SCENARIO_MATRIX_TONE_INVALID": "ScenarioMatrix 的 tone 只能从 bullish / base / bearish / warning 中选（省略默认 base）。",
 }
 
 
@@ -485,7 +503,8 @@ def _check_research_contract(spec, problems, expected_title, notes=None):
     if layout == "screener-split" and "RankedScreenerTable" not in types:
         problems.add("SCREENER_RANK_TABLE_REQUIRED", "screener-split 蓝图缺少 RankedScreenerTable 主榜")
     if layout == "comparison-dense" and not ({"PivotCompareTable", "QuantChart", "BacktestChart",
-                                              "HeatmapChart", "ValuationGauge", "TabGroup"} & types):
+                                              "HeatmapChart", "ValuationGauge", "TabGroup",
+                                              "SignalBoard", "ScenarioMatrix"} & types):
         problems.add("COMPARISON_PIVOT_REQUIRED", "comparison-dense 蓝图缺少 PivotCompareTable 或 QuantChart")
     # 表头裸内部字段名
     for key, node in elements.items():
@@ -772,6 +791,118 @@ def _check_valuation_gauges(spec, problems):
                              f"（只能从 {'/'.join(IBM.VALUATION_WINDOWS)} 中选）")
 
 
+def _sig_groups(props):
+    """SignalBoard 归一化分组：groups（1..4）或扁平 items（视为单组）。
+
+    返回 (groups, ok)；groups 为 [(title_or_None, items_list)]。
+    """
+    raw_groups = props.get("groups")
+    if raw_groups is not None:
+        if not isinstance(raw_groups, list) or not raw_groups:
+            return [], False
+        out = []
+        for group in raw_groups:
+            group = group if isinstance(group, dict) else {}
+            items = group.get("items") if isinstance(group.get("items"), list) else []
+            out.append((str(group.get("title") or "") or None, items))
+        return out, True
+    flat = props.get("items")
+    if not isinstance(flat, list):
+        return [], False
+    return [(None, flat)], True
+
+
+def _sig_text(spec, props, item, key):
+    """SignalBoard/ScenarioMatrix 字段解析：字符串或按 dataSource 快照解析的 $ref。
+
+    返回 (文本或 None, 是否 $ref)。$ref 解析失败或解析为空 → (None, True)。
+    """
+    raw = item.get(key)
+    if isinstance(raw, dict) and isinstance(raw.get("$ref"), str):
+        data = _snapshot_for(spec, str(props.get("dataSource") or ""))
+        resolved = resolve_path(data, raw["$ref"]) if data is not None else None
+        if resolved is None or not isinstance(resolved, (str, int, float)) \
+                or not str(resolved).strip():
+            return None, True
+        return str(resolved), True
+    if not isinstance(raw, str) or not raw.strip():
+        return None, False
+    return raw, False
+
+
+def _check_signal_boards(spec, problems):
+    """R6-C SignalBoard 静态门禁：分组/数量 / asOf / lag / status / 裸内部字段名。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    for key, node in elements.items():
+        if not isinstance(node, dict) or node.get("type") != "SignalBoard":
+            continue
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        groups, ok = _sig_groups(props)
+        total = sum(len(items) for _, items in groups)
+        if not ok or not (1 <= len(groups) <= SIGNAL_BOARD_MAX_GROUPS) \
+                or not (1 <= total <= SIGNAL_BOARD_MAX_ITEMS):
+            problems.add("SIGNAL_BOARD_ITEMS_INVALID",
+                         f"{key} 的分组结构非法（groups 须 1-{SIGNAL_BOARD_MAX_GROUPS} 组或扁平 items，"
+                         f"信号总数 1-{SIGNAL_BOARD_MAX_ITEMS} 条，当前 {total} 条）")
+            continue
+        for _, items in groups:
+            for item in items:
+                item = item if isinstance(item, dict) else {}
+                label = str(item.get("label") or "").strip()
+                if not label:
+                    problems.add("SIGNAL_BOARD_ITEMS_INVALID",
+                                 f"{key} 存在缺非空 label（业务信号名）的信号条目")
+                elif label.lower() in INTERNAL_FIELD_HEADERS:
+                    problems.add("INTERNAL_FIELD_HEADER",
+                                 f"{key} 信号名裸内部字段名 {label!r}；改成业务信号名（如「基差升水幅度」）")
+                as_of, _ = _sig_text(spec, props, item, "asOf")
+                if as_of is None:
+                    problems.add("SIGNAL_BOARD_ASOF_REQUIRED",
+                                 f"{key} 信号 {label!r} 缺非空 asOf（数据观察日）")
+                lag = item.get("lag")
+                if not (isinstance(lag, str) and lag in SIGNAL_LAGS):
+                    problems.add("SIGNAL_BOARD_LAG_INVALID",
+                                 f"{key} 信号 {label!r} 的 lag={lag!r} 非法"
+                                 f"（只能从 {'/'.join(SIGNAL_LAGS)} 中选）")
+                status = item.get("status")
+                if not (isinstance(status, str) and status in SIGNAL_STATUSES):
+                    problems.add("SIGNAL_BOARD_STATUS_INVALID",
+                                 f"{key} 信号 {label!r} 的 status={status!r} 非法"
+                                 f"（只能从 {'/'.join(SIGNAL_STATUSES)} 中选）")
+
+
+def _check_scenario_matrices(spec, problems):
+    """R6-C ScenarioMatrix 静态门禁：情景数量 / 四要素 / tone 白名单。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    for key, node in elements.items():
+        if not isinstance(node, dict) or node.get("type") != "ScenarioMatrix":
+            continue
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        scenarios = props.get("scenarios")
+        if not (isinstance(scenarios, list)
+                and SCENARIO_MIN_COUNT <= len(scenarios) <= SCENARIO_MAX_COUNT):
+            problems.add("SCENARIO_MATRIX_ITEMS_INVALID",
+                         f"{key} 的 scenarios 必须是 {SCENARIO_MIN_COUNT}-{SCENARIO_MAX_COUNT} 项数组"
+                         f"（当前 {len(scenarios) if isinstance(scenarios, list) else '非数组'}）")
+            continue
+        for scenario in scenarios:
+            scenario = scenario if isinstance(scenario, dict) else {}
+            name = str(scenario.get("name") or "").strip()
+            missing = []
+            for field in SCENARIO_REQUIRED_FIELDS:
+                text, _ = _sig_text(spec, props, scenario, field)
+                if text is None:
+                    missing.append(field)
+            if missing or not name:
+                problems.add("SCENARIO_MATRIX_FIELDS_REQUIRED",
+                             f"{key} 情景 {name or '?'} 缺非空字段：{', '.join(missing or ['name'])}")
+            tone = scenario.get("tone")
+            if tone is not None and not (isinstance(tone, str) and tone in SCENARIO_TONES):
+                problems.add("SCENARIO_MATRIX_TONE_INVALID",
+                             f"{key} 情景 {name} 的 tone={tone!r} 非法"
+                             f"（只能从 {'/'.join(SCENARIO_TONES)} 中选）")
+
+
 def _check_r6_components(spec, problems):
     """R6-A 组件静态门禁（<50ms）：假回测拦截 / 对数非正拦截 / 热力图维度对齐。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
@@ -927,6 +1058,8 @@ def validate_spec(spec, *, receipts=None, expected_title=None, required_roles=No
     _check_r6_components(spec, problems)
     _check_valuation_gauges(spec, problems)
     _check_tab_groups(spec, problems)
+    _check_signal_boards(spec, problems)
+    _check_scenario_matrices(spec, problems)
     _check_snapshot_budget(spec, problems)
     _check_research_contract(spec, problems, expected_title, notes)
     _check_custom_slots(spec, problems)
