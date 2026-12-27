@@ -204,8 +204,10 @@ def export(task, turn, reply_text='', *, finalize_reply=False, plan_only=False):
                     result['page_delivery_required'] = True
                     result.update(_written_preview(state, effective_task, turn, page))
                     write = state.get('last_write') or {}
-                    if write.get('status') in ('pending','unknown','confirmed','rejected'):
+                    if (bool(turn) and str(write.get('turn_id') or '') == str(turn)
+                            and write.get('status') in ('pending','unknown','confirmed','rejected')):
                         result['write_outcome'] = write['status']
+                        result['write_turn_id'] = str(turn)
                     good = state.get('last_good_version') or {}
                     if finalize_reply and reply_text and state.get('execution_status') != 'succeeded':
                         import static_page as SP
@@ -223,8 +225,10 @@ def export(task, turn, reply_text='', *, finalize_reply=False, plan_only=False):
                         projected = {'schema_version': 1, 'task_id': task, 'turn_id': turn, 'status': 'succeeded',
                                 'page_delivery_required': True, 'page_id': page,
                                 'result_url': _url(good['url']), 'version_no': good['version_no']}
-                        if write.get('status') == 'confirmed':
+                        if (write.get('status') == 'confirmed' and bool(turn)
+                                and str(write.get('turn_id') or '') == str(turn)):
                             projected['write_outcome'] = 'confirmed'
+                            projected['write_turn_id'] = str(turn)
                         if state.get('live_data_mode'):
                             projected['live_data_mode'] = state['live_data_mode']
                         if state.get('degraded_live_fallback') is True and state.get('live_data_mode') in ('verified_snapshot', 'researched_static'):
@@ -283,8 +287,10 @@ def export(task, turn, reply_text='', *, finalize_reply=False, plan_only=False):
         execution = state.get('execution_status')
         public = state.get('delivery_state')
         write = state.get('last_write') or {}
-        if write.get('status') in ('pending','unknown','confirmed','rejected'):
+        if (bool(turn) and str(write.get('turn_id') or '') == str(turn)
+                and write.get('status') in ('pending','unknown','confirmed','rejected')):
             result['write_outcome']=write['status']
+            result['write_turn_id']=str(turn)
         remote = write.get('remote') or {}
         result.update(_written_preview(state, task, turn, plan['target_page_id']))
         result['status'] = ('failed' if execution == 'failed' else 'waiting_input' if execution == 'waiting_input'

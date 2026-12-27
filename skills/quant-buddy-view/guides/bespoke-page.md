@@ -39,6 +39,14 @@ function drawPrice(option, rows) {
 
 双源均失败时自动展示完整数据表；数据无效或绘图抛错显示失败，不能冒充降级成功。重复 render 会处置旧实例，旧请求不能覆盖新数据。编译与 upload/update 入口均检查 `ECHARTS_RUNTIME_REQUIRED`，`allow_placeholders` 不豁免；历史页面不会被批量改写，维护时显式迁移图表。没有 ECharts 的静态 SVG/Canvas 不受影响。
 
+## 多 Tab / 折叠面板内的图表规范
+
+图表放进页签面板或 `<details>` 折叠区时，验收器会模拟真实用户点击展开复验，随后恢复默认页签与折叠状态；页面必须让这一交互真实可用：
+
+- **提供可寻址的触发控件**：每个页签面板用可点击的 `button`/`[role="tab"]` 切换，面板与按钮通过 `data-qb-tab-id`/`data-qb-tab-panel`（官方 TabGroup 形态）、`aria-controls`、`data-tab`/`data-target`/`href="#面板id"` 等任一方式关联；`<details>` 用标准 `<summary>`。禁止把图表留在没有任何交互入口的 `display:none` 容器里——用户点不开，验收也会报 `隐藏容器无可用切换入口`。
+- **激活回调里补渲染与尺寸**：懒渲染页签在切换回调中调用 `QBCharts.render` 重画；初始已在隐藏面板里渲染过的图表，在激活回调里调用 `chart.resize()`（或监听 `window` 的 `resize` 事件）确保展开后画布宽高 > 0。验收器点击触发按钮后只会派发一次浏览器 `resize` 事件，不会替页面改样式或重画。
+- **状态可还原**：切换实现只依赖标准属性切换（`hidden`、`aria-selected`、激活类名），不要在点击外触发副作用，保证复验后默认页签能恢复激活、其余页签恢复隐藏。
+
 ## 正文图片
 
 bespoke 页面不得直接引用本地路径、HTTP 图片或其他 page_id 的托管图片。先 `image_upload`，再使用绝对 `https://pages.quantbuddy.cn/pages/assets/{当前 page_id}/{asset_id}.webp`。每个 `<img>` 明确写 `width`、`height`、有意义的 `alt` 和稳定布局尺寸；首屏或 `[data-qb-poster-target]` 内图片禁止 lazy，正文下方图片可使用 `loading="lazy" decoding="async"`。

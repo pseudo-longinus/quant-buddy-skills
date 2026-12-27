@@ -66,7 +66,19 @@ VERIFY_FIX_HINTS = {
     "MARKDOWN_RESIDUE": "正文残留 **加粗** 或 Markdown 表格符号：正文节点加 data-qb-text-format=\"plain\" 或改写为 HTML。",
     "PRESET_H1_NOT_IN_MAIN": "预设活页的主标题须位于 <main> 正文内，使预设样式实际生效。",
     "INTERACTIVITY_MISSING": "页面缺可交互图表：用 QBCharts.render + QB_CHART_RUNTIME 接入，并配同数据完整表格。",
+    "CHART_DRAWING_MISSING": "图表画布宽高为 0 或不可见：若图表位于多 Tab 页签或 <details> 折叠面板内，须提供可点击的 Tab 按钮或 <summary>（带 data-qb-tab-id/data-qb-tab-panel、aria-controls 或 data-tab 等可寻址属性），并在切换激活回调中调用 QBCharts.render 重画或 chart.resize() 确保展开后画布宽高 > 0；禁止把图表留在没有任何交互入口的 display:none 容器中。",
+    "CHART_PRESENTATION_PENDING": "图表长期停留在加载态：确认取数回调最终调用了 QBCharts.render；若图表在多 Tab/折叠面板内，必须在页签激活回调中触发渲染，不要让面板停留在 pending。",
+    "CHART_INSTANCE_OR_SERIES_MISSING": "图表实例缺失或 series 无有效数值：确认 QBCharts.render 的实例与容器正确绑定（不要复用旧实例），option.series 含有限数值；数据为空时先修正取数或回退数据表。",
+    "CHART_PRESENTATION_FAILED": "图表渲染抛错：按面板 data-qb-render-error 的异常信息修正 option/draw 回调后重跑 ship_bespoke；不要把渲染失败伪装成成功。",
 }
+
+# 已知验收问题码前缀：problem 行文本里出现大写 DOM ID/选择器干扰时，
+# 仍能可靠提取标准错误码（与 VERIFY_FIX_HINTS 覆盖面同步维护）。
+KNOWN_PROBLEM_CODE_PREFIXES = (
+    "CHART_", "FALLBACK_", "PANEL_", "FIRST_SCREEN_", "LONG_TABLE_", "RANK_",
+    "FACTOR_", "DESIGN_", "TABLE_", "TITLE_", "MODULE_", "BODY_",
+    "INTERACTIVITY_", "METRIC_", "FULL_WIDTH_", "MARKDOWN_", "PRESET_",
+)
 
 HTML_CHECKLIST = {
     "required_placeholders": [
@@ -531,13 +543,18 @@ def _ship_hybrid(params, task, turn, build_context):
             gate_error = "HYBRID_COMPILE_FAILED"
     if not gate.get("ok"):
         attempts = _record_hybrid_spec_failure(task)
-        problems = [_compact_text(str(item), 200) for item in (gate.get("problems") or [])[:10]]
+        raw_problems = gate.get("problems") or []
+        problems = [_compact_text(str(item), 200) for item in raw_problems[:32]]
+        problem_totals = {"problems_total": len(raw_problems)}
+        if len(raw_problems) > 32:
+            problem_totals["problems_truncated"] = len(raw_problems) - 32
         if attempts < HYBRID_FALLBACK_AFTER:
             return {
                 "code": 1, "step": "ship_bespoke", "error": gate_error,
                 "message": "hybrid-v1 spec 校验未通过（第 1 次）；按 problems/fix_hints 修正 spec.json 后重跑 ship_bespoke。",
                 "task_id": task,
                 "problems": problems,
+                **problem_totals,
                 "fix_hints": gate.get("fix_hints") or {},
                 "elapsed_ms": gate.get("elapsed_ms"),
                 "hybrid_attempt": attempts, "hybrid_fallback_after": HYBRID_FALLBACK_AFTER,
@@ -556,6 +573,7 @@ def _ship_hybrid(params, task, turn, build_context):
             "message": "hybrid-v1 规格校验连续失败 2 次；为不阻塞交付，请改写 content.html 片段并传 html_file 走 legacy-html 通道。",
             "task_id": task,
             "problems": problems,
+            **problem_totals,
             "fix_hints": gate.get("fix_hints") or {},
             "hybrid_attempt": attempts, "hybrid_fallback_after": HYBRID_FALLBACK_AFTER,
             "next_action": {"command": "ship_bespoke",
@@ -1726,11 +1744,19 @@ def read_build_context(task):
 
 
 def _problem_codes(entries):
+    """Extract known standard problem codes, tolerating uppercase DOM ids or
+    selectors in the same line. Prefer every token that is a documented fix
+    hint or starts with a known code prefix; fall back to the last uppercase
+    token only when a line matches none of them."""
     codes = []
     for entry in entries or []:
         found = re.findall(r"[A-Z][A-Z0-9_]{4,}", str(entry or ""))
-        if found and found[-1] not in codes:
-            codes.append(found[-1])
+        known = [token for token in found
+                 if token in VERIFY_FIX_HINTS or token.startswith(KNOWN_PROBLEM_CODE_PREFIXES)]
+        picked = known or found[-1:]
+        for code in picked:
+            if code not in codes:
+                codes.append(code)
     return codes
 
 
@@ -1739,7 +1765,10 @@ def _hints_for(codes):
 
 
 def _ship_verify_failure(task, turn, page_id, verify, compiled_file, params):
-    problems = [_compact_text(str(item), 200) for item in (verify.get("problems") or [])[:10]]
+    raw_problems = verify.get("problems") or []
+    # 完整回传上限 32 条；超过时用 problems_total/problems_truncated 标注总量，
+    # 保证 mobile390 首屏设计项和 mobile320 图表错误不被静默截断。
+    problems = [_compact_text(str(item), 200) for item in raw_problems[:32]]
     codes = _problem_codes(problems)
     warnings_summary = verify.get("warnings_summary") if isinstance(verify.get("warnings_summary"), list) else []
     attempts = _record_ship_failure(task, page_id, verify.get("code"))
@@ -1751,6 +1780,7 @@ def _ship_verify_failure(task, turn, page_id, verify, compiled_file, params):
         "task_id": task, "page_id": page_id,
         "compiled_file": compiled_file,
         "problems": problems,
+        "problems_total": len(raw_problems),
         "fix_hints": _hints_for(codes),
         "warnings_summary": warnings_summary[:8],
         "verify_report_file": str(verify.get("report_file") or ""),
@@ -1759,6 +1789,8 @@ def _ship_verify_failure(task, turn, page_id, verify, compiled_file, params):
         "fix_hint": "每次修复聚焦 problems 里的具体项；这是第 %d 次失败，最多再修复 %d 次。" % (
             attempts, max(0, 3 - attempts)),
     }
+    if len(raw_problems) > 32:
+        out["problems_truncated"] = len(raw_problems) - 32
     if attempts >= 3 and params.get("allow_fallback", True):
         out["fallback_exit"] = {
             "command": "always_deliver",
