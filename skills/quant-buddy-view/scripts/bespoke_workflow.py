@@ -153,6 +153,15 @@ _R6_SCENARIO_QUERY_RE = re.compile(
     r"情景|剧本|推演|多路径|路径矩阵|应对策略|应对方案|盘前|失效边界|证伪",
     re.I,
 )
+# R6-D：EventStudyChart（事件研究 T=0 对齐统计）/ KlineChart（K 线与价位/信号点标注）场景正则
+_R6_EVENT_STUDY_QUERY_RE = re.compile(
+    r"T=0|事件对齐|事件窗口|历次.*后|公告后|财报后|加息后|降准后|胜率分布",
+    re.I,
+)
+_R6_KLINE_QUERY_RE = re.compile(
+    r"K线|日K|均线|支撑位|阻力位|压力位|突破点|价位标注|技术形态|query_kline",
+    re.I,
+)
 _R6_COMPONENT_HINTS = {
     "BacktestChart": (
         "type=BacktestChart：回测曲线工作台。encode.x 必须为 ≥20 个真实交易日 YYYY-MM-DD，"
@@ -235,6 +244,42 @@ _R6_COMPONENT_HINTS = {
         '"tone":"bearish","trigger":"跌破关键支撑","path":"反抽确认后下探",'
         '"action":"只观察不接飞刀","invalidation":"快速收复支撑位"}]}}'
     ),
+    "EventStudyChart": (
+        "type=EventStudyChart：事件研究 T=0 对齐统计图（历次公告/财报/加息/降准后按事件日对齐"
+        "的累计收益统计一律优先使用，勿用 CustomSlot 手画多线图凑数）。encode.offsets 为严格升序"
+        "整数事件窗（长度 ≥3 且必须含 0，如 [-5,-4,...,0,...,20]）；encode.samples 为非空样本数组"
+        "（每条 {label:\"事件标签\", values:[...]}，values 与 offsets 等长、为相对 T=0 的累计收益%，"
+        "缺失为 null，可 $ref 绑定快照）。自动计算并强制展示样本数 N 与各 T+K 档位胜率条"
+        "（winHorizons 默认 [1,5,20,60]，自动过滤窗口内档位）；N<5 强制渲染小样本风险提示条；"
+        "N>50 时淡线自动裁剪至 30 条，中位数线与 P25-P75 分位带始终绘制；缺失档位渲染 — 绝不填 0。"
+        "极简骨架（快照键名与 $ref 均可中文，直接套用）："
+        '{"type":"EventStudyChart","props":{"title":"历次降准后走势","dataSource":"snap_es","unit":"%",'
+        '"encode":{"offsets":[-5,-4,-3,-2,-1,0,1,2,3,5,10,20],'
+        '"samples":[{"label":"2024-09-24 降准","values":{"$ref":"事件样本.0.values"}},'
+        '{"label":"2025-03-16 降息","values":[-1.2,-0.8,-0.3,0.5,1.1,2.2,3.0,2.4,1.8,3.2,4.5,3.9]}]},'
+        '"winHorizons":[1,5,20]}}'
+    ),
+    "KlineChart": (
+        "type=KlineChart：K 线与价位/信号标注图（个股日 K、均线、支撑/阻力位、买卖/突破信号点标注"
+        "一律优先使用，勿用 CustomSlot 手画蜡烛图）。encode.dates 为 ≥10 个升序日期"
+        "（兼容 YYYY-MM-DD 与 YYYYMMDD，展示统一 YYYY-MM-DD）；open/high/low/close 为等长全正数组"
+        "（每根满足 low≤min(open,close) 且 high≥max(open,close)）；volume 可选（等长非负含 null，"
+        "自动渲染红涨绿跌成交量副图）；ma 可选（{\"MA5\":[...],\"MA20\":[...]} 均线叠加主图）。"
+        "levels 最多 8 条价位参考线（{price,label,kind:resistance|support|pivot} 红绿橙虚线），"
+        "markers 最多 16 个信号点（{date,label,price?,kind:buy|sell|breakout|event}，缺 price 自动取"
+        "该日 high/close）；controls.ranges 支持 60D/120D/250D/ALL 切窗（样本不足自动置灰标注）、"
+        "defaultScale 线性/对数（仅主图，副图恒线性）。绑定 query_kline 数据授权后零配置自动 LIVE 刷新"
+        "（LIVE dataSource 可填 \"asset\":\"600519.SH\"，省略时自动取 ResearchHeader 首标的）。"
+        "极简骨架（直接套用）："
+        '{"type":"KlineChart","props":{"title":"近一年日K与关键价位","dataSource":"snap_kl",'
+        '"encode":{"dates":{"$ref":"kline.dates"},"open":{"$ref":"kline.open"},'
+        '"high":{"$ref":"kline.high"},"low":{"$ref":"kline.low"},"close":{"$ref":"kline.close"},'
+        '"volume":{"$ref":"kline.volume"},"ma":{"MA5":{"$ref":"kline.ma.MA5"},"MA20":{"$ref":"kline.ma.MA20"}}},'
+        '"levels":[{"price":1520.0,"label":"前高/阻力位","kind":"resistance"},'
+        '{"price":1380.0,"label":"年内低点支撑","kind":"support"}],'
+        '"markers":[{"date":"2026-12-10","label":"放量突破","kind":"breakout"}],'
+        '"controls":{"ranges":["60D","120D","250D","ALL"],"defaultRange":"120D","defaultScale":"linear"}}}'
+    ),
 }
 
 # 回测/策略类页面必须用 comparison-dense 蓝图（含 PivotCompareTable/QuantChart 硬合同）；
@@ -272,6 +317,12 @@ def r6_component_hints(user_query="", title="", env=None):
         hints["SignalBoard"] = _R6_COMPONENT_HINTS["SignalBoard"]
     if "ScenarioMatrix" in enabled and _R6_SCENARIO_QUERY_RE.search(text):
         hints["ScenarioMatrix"] = _R6_COMPONENT_HINTS["ScenarioMatrix"]
+    # R6-D：事件研究 T=0 对齐 / K 线价位标注场景（事件窗切查与图表交互同回测类页面，
+    # 需 comparison-dense 蓝图承载，故与 BacktestChart/TabGroup 一样附版式红线提示）
+    if "EventStudyChart" in enabled and _R6_EVENT_STUDY_QUERY_RE.search(text):
+        hints["EventStudyChart"] = _R6_COMPONENT_HINTS["EventStudyChart"] + "；" + _R6_LAYOUT_VARIANT_HINT
+    if "KlineChart" in enabled and _R6_KLINE_QUERY_RE.search(text):
+        hints["KlineChart"] = _R6_COMPONENT_HINTS["KlineChart"] + "；" + _R6_LAYOUT_VARIANT_HINT
     return hints or None
 
 
@@ -1642,6 +1693,7 @@ def _enforce_compact(result, budget=MAX_RESULT_BYTES):
                      "public_url", "title", "plan_hash", "plan_revision", "target_scope",
                      "live_data_mode", "route_receipt_file", "context_file", "receipts_reused",
                      "credentials", "hybrid_v1", "deferred_page_creation", "next_action", "compact_notice",
+                     "r6_component_hints",
                      "published", "verified", "compiled_file", "version_no", "status",
                      "result_url", "progress_url", "one_shot_upload", "reply",
                      "smoke_problems", "verify_report_file"}

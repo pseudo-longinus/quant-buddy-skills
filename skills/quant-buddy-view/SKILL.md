@@ -4,16 +4,14 @@ slug: quant-buddy-view
 displayName: QuantBuddy 宽宝活页
 summary: 将量化分析与多媒体成果一键生成可分享的 QuantBuddy 活页与实时看板，支持实时数据绑定、自适应多端展示与持续原位更新。
 author: guanzhao
-version: 0.8.54
+version: 0.8.55
 description: |
-  将量化分析或已有 JPG/PNG、HTML、PDF 发布为 Quant Buddy 可分享活页或实时看板，支持创建、更新、复用、验收和公开链接交付。适用于个股画像、估值财务、指数异动、多因子筛选、商品日报、模板、分享壳及卡片等页面。
-  国内期货期权页面支持部分商品、国内股指及部分 ETF 期权（见 guides/cn-index-options.md）；日频槽位行情经 QBS 验证后用公式包绑定，完整期权链与槽位分钟用 Data Grant。
-  用户提供 QuantBuddy 活页 URL 要求解读时也使用。显式调用 /quant-buddy-view、/qbv、qbv 或 QBV 且非纯咨询/代码维护/文档解释时，默认按可分享活页任务处理。
-  输入可唯一识别的 A 股名称、简称或代码，或简单要求单股综合分析（如"贵州茅台""600519"）均默认请求个股快页；宿主开启 page_first_fast 时取得 task_id 后立即并行 new_asset_page 与有限公开搜索；其它模式先经 QBS 验证并回复完整个股分析，再同轮 new_asset_page。WebAgent 宿主要求统一交付问答与活页时，一次性行情/估值/概念解释也在 QBS 首答后交接本技能；无此约定时一次性问题由 QBS 回答。复盘、监控、画图、回测、K线仍默认有活页意图；明确不要网页或只回复文字时不建页。
+  把量化分析结果，或用户已有的图片、HTML、PDF，发布成可公开分享、实时刷新的 QuantBuddy 活页或看板；也负责修改、复用、回滚已有活页，以及解读用户提供的活页链接。
+  用户要求生成页面、看板、复盘、监控、画图、K线或回测展示，提供活页 URL，或显式输入 /qbv、/quant-buddy-view 时使用；单只 A 股的个股快页由 quant-buddy-skill 完成分析后交接本技能。明确只要文字回复时不使用。
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 0.8.54
+  version: 0.8.55
   author: guanzhao
   category: quant-finance
   tags: [quant, dashboard, formula-package, static-page, publish, visualization]

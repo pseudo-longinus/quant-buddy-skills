@@ -837,6 +837,136 @@ def _ssr_scenario_matrix(props):
     return "".join(parts)
 
 
+# ── R6-D：EventStudyChart / KlineChart SSR（DOM 结构与 runtime COMPONENTS 一致） ──
+_KL_RANGES_VALID = ("60D", "120D", "250D", "ALL")
+_KL_RANGE_DAYS = {"60D": 60, "120D": 120, "250D": 250}
+
+
+def _js_fixed(value, digits):
+    """与 JS toFixed 同口径（None → '—'，正数带 + 的场景由调用方处理）。"""
+    number = _finite(value)
+    if number is None:
+        return "—"
+    return f"{number:.{int(digits)}f}"
+
+
+def _ssr_event_study_chart(props):
+    """EventStudyChart SSR：样本数 N / 小样本警示 / T+K 胜率条直出（JS 同口径）。"""
+    st = IBM.compute_event_study_stats(
+        (props.get("encode") or {}).get("offsets") if isinstance(props.get("encode"), dict) else None,
+        (props.get("encode") or {}).get("samples") if isinstance(props.get("encode"), dict) else None,
+        props.get("winHorizons"))
+    unit = "%" if props.get("unit") is None else str(props.get("unit"))
+    parts = []
+    if props.get("readHint"):
+        parts.append(f'<p class="qbh-read-hint">{_esc(props["readHint"])}</p>')
+    parts.append('<div class="qbh-es">')
+    parts.append('<div class="qbh-es-head">'
+                 f'<span class="qbh-es-n" data-qb-es-n="">样本数 N = {st["sampleCount"]}</span>'
+                 f'<span class="qbh-es-unit">单位：{_esc(unit)}</span></div>')
+    if st["smallSample"]:
+        parts.append('<p class="qbh-es-warn" data-qb-es-small-sample="">'
+                     "样本数不足 5，统计结论谨慎参考</p>")
+    if props.get("subtitle"):
+        parts.append(f'<p class="qbh-es-sub">{_esc(props["subtitle"])}</p>')
+    if st["horizons"]:
+        parts.append('<div class="qbh-es-winbar" data-qb-es-winbar="">')
+        for hz in st["horizons"]:
+            win_rate = "—" if hz["winRate"] is None else f"{hz['winRate']:.1f}%"
+            median = "—" if hz["median"] is None else \
+                ("+" if hz["median"] > 0 else "") + f"{hz['median']:.2f}%"
+            parts.append(f'<div class="qbh-es-win" data-qb-es-win="{_esc_attr(hz["key"])}">'
+                         f'<span class="qbh-es-win-key">{_esc(hz["key"])}</span>'
+                         f'<span class="qbh-es-win-val">胜率 {win_rate}</span>'
+                         f'<span class="qbh-es-win-med">中位 {median}</span>'
+                         f'<span class="qbh-es-win-n">有效 {hz["validCount"]}</span></div>')
+        parts.append("</div>")
+    parts.append("</div>")
+    offsets = st["offsets"]
+    if not offsets or not st["sampleCount"]:
+        parts.append('<p class="qbh-es-note">缺少可用的事件窗口或样本数据，无法渲染事件研究图。</p>')
+        return "".join(parts)
+    parts.append('<div class="qbh-chart" data-qb-chart=""></div>')
+    return "".join(parts)
+
+
+def _ssr_kline_chart(props):
+    """KlineChart SSR：最新收盘 / 截至 / 区间控制条（默认窗口态）与图表容器直出。"""
+    encode = props.get("encode") if isinstance(props.get("encode"), dict) else {}
+    dates_raw = encode.get("dates") if isinstance(encode.get("dates"), list) else []
+    dates = [IBM.normalize_date(d) for d in dates_raw]
+    cols = {}
+    for name in ("open", "high", "low", "close"):
+        arr = encode.get(name)
+        cols[name] = [_finite(v) for v in arr] if isinstance(arr, list) else None
+    n = len(dates)
+    ok = (n and all(d is not None for d in dates)
+          and all(cols[name] is not None and len(cols[name]) == n
+                  for name in ("open", "high", "low", "close"))
+          and all(v is not None and v > 0
+                  for name in ("open", "high", "low", "close") for v in cols[name]))
+    parts = []
+    if props.get("readHint"):
+        parts.append(f'<p class="qbh-read-hint">{_esc(props["readHint"])}</p>')
+    parts.append('<div class="qbh-kl">')
+    if props.get("subtitle"):
+        parts.append(f'<p class="qbh-kl-sub">{_esc(props["subtitle"])}</p>')
+    if not ok:
+        parts.append("</div>")
+        parts.append('<p class="qbh-kl-note">缺少可用的 K 线数据，无法渲染 K 线图。</p>')
+        return "".join(parts)
+    controls = props.get("controls") if isinstance(props.get("controls"), dict) else {}
+    ranges = []
+    for r in (controls.get("ranges") if isinstance(controls.get("ranges"), list)
+              and controls.get("ranges") else list(_KL_RANGES_VALID)):
+        r = str(r)
+        if r in _KL_RANGES_VALID and r not in ranges:
+            ranges.append(r)
+    if not ranges:
+        ranges = ["ALL"]
+    days_of = _KL_RANGE_DAYS
+    insufficient = lambda r: r in days_of and n < days_of[r]  # noqa: E731
+    starts = {r: (0 if r == "ALL" else max(0, n - days_of.get(r, n))) for r in ranges}
+    scale = "log" if str(controls.get("defaultScale") or "") == "log" else "linear"
+    default = str(controls.get("defaultRange") or "")
+    if not default or default not in starts or insufficient(default):
+        default = "ALL"
+        for r in ranges:
+            if not insufficient(r):
+                default = r
+                break
+    start = starts[default]
+    os_, cs_ = cols["open"][start:], cols["close"][start:]
+    log_off = any(v is not None and v <= 0 for v in os_) or any(v is not None and v <= 0 for v in cs_)
+    if log_off:
+        scale = "linear"
+    last_close = cs_[-1] if cs_ else None
+    parts.append('<div class="qbh-kl-head">'
+                 f'<span class="qbh-kl-close" data-qb-kl-close="">最新收盘 '
+                 f'{fmt_number(last_close, 2)}</span>'
+                 + (f'<span class="qbh-kl-unit">{_esc(props["unit"])}</span>' if props.get("unit") else "")
+                 + f'<span class="qbh-kl-asof" data-qb-kl-asof="">截至 {dates[-1] or "—"}</span></div>')
+    parts.append('<div class="qbh-kl-controls" data-qb-kl-controls="">'
+                 '<div class="qbh-kl-group" data-qb-kl-ranges="" role="group" aria-label="K线窗口">')
+    for r in ranges:
+        active = r == default and not insufficient(r)
+        cls = "qbh-kl-btn" + (" qbh-kl-btn-active" if active else "")
+        disabled = ' disabled=""' if insufficient(r) else ""
+        title = f' title="样本不足 {days_of[r]} 根"' if insufficient(r) else ""
+        label = "全部" if r == "ALL" else r.replace("D", "日")
+        parts.append(f'<button type="button" class="{cls}" data-qb-kl-range="{r}"{disabled}{title}>{label}</button>')
+    parts.append('</div><div class="qbh-kl-group" data-qb-kl-scales="" role="group" aria-label="坐标轴">')
+    log_cls = "qbh-kl-btn qbh-kl-scale-btn" + (" qbh-kl-btn-off" if log_off else
+                                               (" qbh-kl-btn-active" if scale == "log" else ""))
+    log_title = "价格序列含非正值，已停用对数轴" if log_off else "切换为对数坐标"
+    linear_cls = "qbh-kl-btn qbh-kl-scale-btn" + (" qbh-kl-btn-active" if (log_off or scale != "log") else "")
+    parts.append(f'<button type="button" class="{linear_cls}" data-qb-kl-scale="linear">线性</button>'
+                 f'<button type="button" class="{log_cls}" data-qb-kl-scale="log" title="{_esc_attr(log_title)}">对数</button>')
+    parts.append("</div></div></div>")
+    parts.append('<div class="qbh-chart" data-qb-chart=""></div>')
+    return "".join(parts)
+
+
 def _ssr_accordion_detail(props):
     open_attr = ' open=""' if props.get("open") is True else ""
     body = []
@@ -880,6 +1010,8 @@ _SSR_BY_TYPE = {
     "ValuationGauge": _ssr_valuation_gauge,
     "SignalBoard": _ssr_signal_board,
     "ScenarioMatrix": _ssr_scenario_matrix,
+    "EventStudyChart": _ssr_event_study_chart,
+    "KlineChart": _ssr_kline_chart,
     "AccordionDetail": _ssr_accordion_detail,
     "CustomSlot": _ssr_custom_slot,
 }
@@ -1056,7 +1188,7 @@ function boot() {
     /* R6-B：TabGroup / ValuationGauge / QuantChart / BacktestChart 需运行时换装；
        TabGroup 是容器，必须先换装顶层（按 DOM 深度排序），已被父级替换脱离
        文档的后代旧节点（isConnected=false）直接跳过，避免重复替换。 */
-    var swapTypes = {TabGroup: 1, ValuationGauge: 1, QuantChart: 1, BacktestChart: 1};
+    var swapTypes = {TabGroup: 1, ValuationGauge: 1, QuantChart: 1, BacktestChart: 1, EventStudyChart: 1, KlineChart: 1};
     var domDepth = function (el) {
       var d = 0;
       while (el && el.parentNode) { d++; el = el.parentNode; }

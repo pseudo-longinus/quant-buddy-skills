@@ -440,3 +440,78 @@ def compute_valuation_stats(dates, values, window_key="ALL", current=_CURRENT_UN
     out["rankPct"] = rank_percentile(srt, cur)
     out["zone"] = pick_zone(zone_list, out["rankPct"])
     return out
+
+
+# ── R6-D：事件研究 T=0 对齐统计与 K 线日期规范化（与 hybrid-runtime.js 同口径） ──
+ES_DEFAULT_HORIZONS = (1, 5, 20, 60)
+
+
+def normalize_date(value):
+    """YYYY-MM-DD 或 YYYYMMDD → 规范 YYYY-MM-DD；非法返回 None（JS normDate 同口径）。"""
+    text = str(value if value is not None else "").strip()
+    if len(text) == 8 and text.isdigit():
+        text = f"{text[:4]}-{text[4:6]}-{text[6:8]}"
+    return text if is_valid_date(text) else None
+
+
+def compute_event_study_stats(offsets, samples, horizons=None):
+    """事件研究 T=0 对齐统计（JS computeEventStudyStats 同口径，<1e-9 精度对照）。
+
+    offsets：严格升序整数数组（静态门禁保证含 0、长度 ≥3）。
+    samples：[{label, values}]，values 与 offsets 等长（相对 T=0 的累计收益 %，允许 null）。
+    horizons：可选正整数数组，默认 (1,5,20,60)，自动过滤出存在于 offsets 中的档位。
+
+    返回 dict：
+    - sampleCount（有效样本 N）、smallSample（N < 5）；
+    - bands[i] = {offset, median, p25, p75}：每个 offset 位置分位（percentile 线性
+      插值口径，跳过 null/非有限值；无有效值时三项均 None）；
+    - horizons：命中的 T+K 档位 {key: "T+K", horizon, validCount, winRate, median,
+      mean}；winRate 为 value>0 占比（0..100）；无有效值时 validCount=0 且
+      winRate/median/mean 均为 None（渲染 — 绝不填 0）。
+    """
+    offs = []
+    for o in (offsets if isinstance(offsets, list) else []):
+        number = _finite(o)
+        offs.append(int(number) if number is not None else o)
+    rows = []
+    for s in (samples if isinstance(samples, list) else []):
+        if isinstance(s, dict) and isinstance(s.get("values"), list):
+            rows.append([_finite(v) for v in s["values"]])
+    hz_raw = horizons if isinstance(horizons, list) and horizons else list(ES_DEFAULT_HORIZONS)
+    bands = []
+    for i, off in enumerate(offs):
+        vs = []
+        for row in rows:
+            number = row[i] if i < len(row) else None
+            if number is not None:
+                vs.append(number)
+        vs.sort()
+        bands.append({"offset": off, "median": percentile(vs, 50),
+                      "p25": percentile(vs, 25), "p75": percentile(vs, 75)})
+    horizons_out = []
+    seen = set()
+    for h in hz_raw:
+        number = _finite(h)
+        key = int(number) if number is not None else None
+        if key is None or key <= 0 or key in seen:
+            continue
+        seen.add(key)
+        idx = offs.index(key) if key in offs else -1
+        if idx < 0:
+            continue
+        vs = []
+        for row in rows:
+            number = row[idx] if idx < len(row) else None
+            if number is not None:
+                vs.append(number)
+        item = {"key": f"T+{key}", "horizon": key, "validCount": len(vs),
+                "winRate": None, "median": None, "mean": None}
+        if vs:
+            wins = sum(1 for v in vs if v > 0)
+            item["winRate"] = wins / len(vs) * 100.0
+            vs.sort()
+            item["median"] = percentile(vs, 50)
+            item["mean"] = sum(vs) / len(vs)
+        horizons_out.append(item)
+    return {"sampleCount": len(rows), "smallSample": len(rows) < 5,
+            "offsets": offs, "bands": bands, "horizons": horizons_out}

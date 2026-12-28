@@ -1,6 +1,6 @@
 # hybrid-v1 声明式规格直通发布（结构化研究与看板题型默认通道）
 
-> **R6 组件索引**：`prepare_bespoke` 命中回测、热力、多视图、估值、盯盘信号、情景剧本等场景时，payload 附带 `r6_component_hints` 提示。**BacktestChart**＝回测曲线工作台（时间窗口/线性对数切换 + 同窗绩效条 + 回撤副图，`encode.x` ≥20 个真实交易日）；**HeatmapChart**＝月度收益日历（`monthly_return`）或通用矩阵（`matrix`）；**TabGroup**＝多视图切换容器（单页 ≤2 组，`tabs` 2–5 项，结论卡与 LIVE 绑定区块须在默认 Tab 或容器外）；**ValuationGauge**＝估值历史水位温度计（`encode.dates/values` 等长 ≥20 交易日，窗口 `3Y/5Y/10Y/ALL`，`current` 缺失渲染 —）；**SignalBoard**＝分层信号监控板（盯盘信号，每条必填 status/asOf/lag）；**ScenarioMatrix**＝情景决策矩阵（盘前多路径剧本）。被 `QB_HYBRID_DISABLED_COMPONENTS` 禁用时改用 QuantChart/PivotCompareTable 表达。
+> **R6 组件索引**：`prepare_bespoke` 命中下列场景时 payload 附带 `r6_component_hints` 提示。**BacktestChart**＝回测工作台（窗口/对数切换 + 同窗绩效条 + 回撤副图）；**HeatmapChart**＝月度收益日历（`monthly_return`）或通用矩阵（`matrix`）；**TabGroup**＝多视图切换容器（单页 ≤2 组，结论卡与 LIVE 绑定区块须在默认 Tab 或容器外）；**ValuationGauge**＝估值历史水位温度计（窗口 `3Y/5Y/10Y/ALL`，`current` 缺失渲染 —）；**SignalBoard**＝分层信号监控板（盯盘信号，每条必填 status/asOf/lag）；**ScenarioMatrix**＝情景决策矩阵（盘前多路径剧本）；**EventStudyChart**＝事件研究 T=0 对齐统计（offsets 升序含 0，N 与小样本警示强制直出）；**KlineChart**＝K 线与价位/信号点标注（`query_kline` LIVE 零配置刷新）。被 `QB_HYBRID_DISABLED_COMPONENTS` 禁用时改用 QuantChart/PivotCompareTable 表达。
 
 新建 `unmatched` 自建研究页按**题型分层路由**（R5-v23 方案 A），`prepare_bespoke` 按题意返回引擎建议：
 

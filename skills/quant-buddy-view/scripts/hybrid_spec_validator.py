@@ -35,12 +35,12 @@ COMPONENT_TYPES = {
     "ResearchHeader", "SectionGrid", "ExecSummaryCard", "ThesisList", "KpiStrip",
     "PivotCompareTable", "RankedScreenerTable", "QuantChart", "AccordionDetail",
     "CustomSlot", "BacktestChart", "HeatmapChart", "TabGroup", "ValuationGauge",
-    "SignalBoard", "ScenarioMatrix",
+    "SignalBoard", "ScenarioMatrix", "EventStudyChart", "KlineChart",
 }
-# R6-A/R6-B/R6-C 金融组件按需开关：默认启用；路由/校验层可用环境变量随时禁用单个组件
+# R6-A/R6-B/R6-C/R6-D 金融组件按需开关：默认启用；路由/校验层可用环境变量随时禁用单个组件
 # （QB_HYBRID_DISABLED_COMPONENTS="HeatmapChart" 逗号分隔）而无需回滚代码。
 DEFAULT_ENABLED_R6_COMPONENTS = {"BacktestChart", "HeatmapChart", "TabGroup", "ValuationGauge",
-                                 "SignalBoard", "ScenarioMatrix"}
+                                 "SignalBoard", "ScenarioMatrix", "EventStudyChart", "KlineChart"}
 
 
 def enabled_r6_components(env=None):
@@ -75,6 +75,12 @@ SCENARIO_MIN_COUNT = 2
 SCENARIO_MAX_COUNT = 5
 SCENARIO_TONES = ("bullish", "base", "bearish", "warning")
 SCENARIO_REQUIRED_FIELDS = ("name", "trigger", "path", "action", "invalidation")
+# R6-D：EventStudyChart / KlineChart 门禁常量
+ES_MIN_OFFSETS = 3
+KLINE_MIN_DATES = 10
+KLINE_MAX_LEVELS = 8
+KLINE_MAX_MARKERS = 16
+KLINE_RANGES = ("60D", "120D", "250D", "ALL")
 # R6-A P0：$ref 段允许中文/字母/数字/_/$/-（Python3 \w 默认 Unicode 含中文，显式补 -），
 # 与 hybrid-runtime.js parseSegments 的 /^[\p{L}\p{N}_$-]+$/u 保持完全同口径。
 _PATH_SEG_RE = re.compile(r"^[\w$-]+$", re.UNICODE)
@@ -170,6 +176,11 @@ FIX_HINTS = {
     "SCENARIO_MATRIX_ITEMS_INVALID": "ScenarioMatrix.props.scenarios 必须是 2-5 项数组（每条一个情景）。",
     "SCENARIO_MATRIX_FIELDS_REQUIRED": "ScenarioMatrix 每条情景必须含非空 name / trigger / path / action / invalidation（触发条件 / 推演路径 / 应对焦点 / 失效边界缺一不可，可为字符串或可解析为非空字符串的 $ref）。",
     "SCENARIO_MATRIX_TONE_INVALID": "ScenarioMatrix 的 tone 只能从 bullish / base / bearish / warning 中选（省略默认 base）。",
+    "EVENT_STUDY_ENCODE_INVALID": "EventStudyChart.encode.offsets 必须为严格升序整数数组（长度 ≥3 且必须包含 0）；encode.samples 须为非空数组且每条 values 与 offsets 等长。",
+    "KLINE_ENCODE_INVALID": "KlineChart.encode 需 dates（≥10 个升序合法日期，兼容 YYYYMMDD）与等长 open/high/low/close（全为正数；每根满足 low ≤ min(open,close) 且 high ≥ max(open,close)）；volume/ma 可选但须与 dates 等长。",
+    "KLINE_LEVELS_INVALID": "KlineChart.levels 最多 8 条，每条须含正数 price（价位参考线）。",
+    "KLINE_MARKERS_INVALID": "KlineChart.markers 最多 16 条，每条须含合法 date 与非空 label（信号点标注）。",
+    "KLINE_RANGE_INVALID": "KlineChart.controls.ranges 只能从 60D/120D/250D/ALL 中选。",
 }
 
 
@@ -504,7 +515,8 @@ def _check_research_contract(spec, problems, expected_title, notes=None):
         problems.add("SCREENER_RANK_TABLE_REQUIRED", "screener-split 蓝图缺少 RankedScreenerTable 主榜")
     if layout == "comparison-dense" and not ({"PivotCompareTable", "QuantChart", "BacktestChart",
                                               "HeatmapChart", "ValuationGauge", "TabGroup",
-                                              "SignalBoard", "ScenarioMatrix"} & types):
+                                              "SignalBoard", "ScenarioMatrix", "EventStudyChart",
+                                              "KlineChart"} & types):
         problems.add("COMPARISON_PIVOT_REQUIRED", "comparison-dense 蓝图缺少 PivotCompareTable 或 QuantChart")
     # 表头裸内部字段名
     for key, node in elements.items():
@@ -903,6 +915,153 @@ def _check_scenario_matrices(spec, problems):
                              f"（只能从 {'/'.join(SCENARIO_TONES)} 中选）")
 
 
+def _check_event_studies(spec, problems):
+    """R6-D EventStudyChart 静态门禁：offsets 严格升序整数含 0 且长度 ≥3、samples 非空等长。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    for key, node in elements.items():
+        if not isinstance(node, dict) or node.get("type") != "EventStudyChart":
+            continue
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        encode = props.get("encode") if isinstance(props.get("encode"), dict) else {}
+        data = _snapshot_for(spec, str(props.get("dataSource") or ""))
+        encode_r = _deref(encode, data) if data is not None else encode
+        offsets = encode_r.get("offsets") if isinstance(encode_r, dict) else None
+        ok_offsets = isinstance(offsets, list) and len(offsets) >= ES_MIN_OFFSETS
+        if ok_offsets:
+            prev = None
+            for o in offsets:
+                number = _num(o)
+                if number is None or number != int(number):
+                    ok_offsets = False
+                    break
+                value = int(number)
+                if prev is not None and value <= prev:
+                    ok_offsets = False
+                    break
+                prev = value
+            else:
+                ok_offsets = ok_offsets and any(o == 0 or _num(o) == 0 for o in offsets)
+        samples = encode_r.get("samples") if isinstance(encode_r, dict) else None
+        ok_samples = isinstance(samples, list) and bool(samples)
+        if ok_samples:
+            for s in samples:
+                values = s.get("values") if isinstance(s, dict) else None
+                if not isinstance(values, list) or len(values) != len(offsets or []):
+                    ok_samples = False
+                    break
+        if not ok_offsets or not ok_samples:
+            problems.add("EVENT_STUDY_ENCODE_INVALID",
+                         f"{key} 的 encode.offsets / encode.samples 非法"
+                         f"（offsets 须 ≥{ES_MIN_OFFSETS} 个严格升序整数且含 0，"
+                         "samples 非空且每条 values 与 offsets 等长）")
+
+
+def _num(value):
+    """数值解析：bool/NaN/inf 一律 None（与 IBM._finite 同口径，避免循环导入直接复用）。"""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _kline_encode(spec, node):
+    """KlineChart encode 解析（$ref 按 dataSource 快照解引用），返回 (props_r, encode_r)。"""
+    props = node.get("props") if isinstance(node.get("props"), dict) else {}
+    encode = props.get("encode") if isinstance(props.get("encode"), dict) else {}
+    data = _snapshot_for(spec, str(props.get("dataSource") or ""))
+    if data is not None:
+        props = _deref(props, data)
+        encode = props.get("encode") if isinstance(props.get("encode"), dict) else {}
+    return props, encode
+
+
+def _check_kline_charts(spec, problems):
+    """R6-D KlineChart 静态门禁：日期/OHLC 结构、levels、markers、ranges 档位白名单。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    for key, node in elements.items():
+        if not isinstance(node, dict) or node.get("type") != "KlineChart":
+            continue
+        props, encode = _kline_encode(spec, node)
+        dates_raw = encode.get("dates") if isinstance(encode.get("dates"), list) else []
+        dates = [IBM.normalize_date(d) for d in dates_raw]
+        ok_dates = all(d is not None for d in dates) and len(dates) >= KLINE_MIN_DATES
+        if ok_dates and any(dates[i] <= dates[i - 1] for i in range(1, len(dates))):
+            ok_dates = False
+        cols = {}
+        for name in ("open", "high", "low", "close"):
+            arr = encode.get(name)
+            cols[name] = [v for v in arr] if isinstance(arr, list) else None
+        ok_cols = ok_dates and all(cols[name] is not None and len(cols[name]) == len(dates)
+                                   for name in ("open", "high", "low", "close"))
+        if ok_cols:
+            for i in range(len(dates)):
+                values = {}
+                for name, arr in cols.items():
+                    number = _num(arr[i])
+                    if number is None or number <= 0:
+                        ok_cols = False
+                        break
+                    values[name] = number
+                if not ok_cols:
+                    break
+                if values["low"] > min(values["open"], values["close"]) or \
+                        values["high"] < max(values["open"], values["close"]):
+                    ok_cols = False
+                    break
+        volume = encode.get("volume")
+        if volume is not None:
+            if not isinstance(volume, list) or len(volume) != len(dates) or \
+                    any(v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)
+                                           or not math.isfinite(v) or v < 0) for v in volume):
+                problems.add("KLINE_ENCODE_INVALID", f"{key} 的 encode.volume 须与 dates 等长的非负数组（允许 null）")
+        ma = encode.get("ma")
+        if ma is not None:
+            if not isinstance(ma, dict) or not ma or \
+                    any(not isinstance(v, list) or len(v) != len(dates) for v in ma.values()):
+                problems.add("KLINE_ENCODE_INVALID", f"{key} 的 encode.ma 须为非空 {{名称: 与 dates 等长数组}} 字典")
+        if not ok_dates or not ok_cols:
+            problems.add("KLINE_ENCODE_INVALID",
+                         f"{key} 的 encode 非法：dates 需 ≥{KLINE_MIN_DATES} 个严格升序合法日期"
+                         "（兼容 YYYYMMDD），open/high/low/close 与 dates 等长且全为正数"
+                         "（每根满足 low ≤ min(open,close) 且 high ≥ max(open,close)）")
+        levels = props.get("levels")
+        if levels is not None:
+            ok_levels = isinstance(levels, list) and len(levels) <= KLINE_MAX_LEVELS
+            if ok_levels:
+                for lv in levels:
+                    price = _num(lv.get("price")) if isinstance(lv, dict) else None
+                    if price is None or price <= 0:
+                        ok_levels = False
+                        break
+            if not ok_levels:
+                problems.add("KLINE_LEVELS_INVALID",
+                             f"{key} 的 levels 非法（最多 {KLINE_MAX_LEVELS} 条，每条须含正数 price）")
+        markers = props.get("markers")
+        if markers is not None:
+            ok_markers = isinstance(markers, list) and len(markers) <= KLINE_MAX_MARKERS
+            if ok_markers:
+                for mk in markers:
+                    label = str(mk.get("label") or "").strip() if isinstance(mk, dict) else ""
+                    if not label or IBM.normalize_date(mk.get("date")) is None:
+                        ok_markers = False
+                        break
+            if not ok_markers:
+                problems.add("KLINE_MARKERS_INVALID",
+                             f"{key} 的 markers 非法（最多 {KLINE_MAX_MARKERS} 条，"
+                             "每条须含合法 date 与非空 label）")
+        controls = props.get("controls") if isinstance(props.get("controls"), dict) else {}
+        ranges = controls.get("ranges")
+        if ranges is not None:
+            if not (isinstance(ranges, list) and ranges
+                    and all(isinstance(r, str) and r in KLINE_RANGES for r in ranges)):
+                problems.add("KLINE_RANGE_INVALID",
+                             f"{key} 的 controls.ranges={ranges!r} 非法"
+                             f"（只能从 {'/'.join(KLINE_RANGES)} 中选）")
+
+
 def _check_r6_components(spec, problems):
     """R6-A 组件静态门禁（<50ms）：假回测拦截 / 对数非正拦截 / 热力图维度对齐。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
@@ -1060,6 +1219,8 @@ def validate_spec(spec, *, receipts=None, expected_title=None, required_roles=No
     _check_tab_groups(spec, problems)
     _check_signal_boards(spec, problems)
     _check_scenario_matrices(spec, problems)
+    _check_event_studies(spec, problems)
+    _check_kline_charts(spec, problems)
     _check_snapshot_budget(spec, problems)
     _check_research_contract(spec, problems, expected_title, notes)
     _check_custom_slots(spec, problems)
