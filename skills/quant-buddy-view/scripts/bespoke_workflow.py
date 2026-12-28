@@ -131,11 +131,11 @@ def hybrid_skip_local_verify():
     return os.environ.get("QBV_HYBRID_SKIP_LOCAL_VERIFY", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
-# ── R6-A：回测/多资产场景按需注入金融组件提示（防 Token 膨胀：默认不带，命中场景
+# ── 回测/多资产场景按需注入金融组件提示（防 Token 膨胀：默认不带，命中场景
 # 且组件未被 QB_HYBRID_DISABLED_COMPONENTS 禁用时才在 prepare_bespoke payload 附带） ──
 _R6_BACKTEST_QUERY_RE = re.compile(r"回测|策略|净值|定投|夏普|最大回撤|年化|基准对比|多资产", re.I)
 _R6_HEATMAP_QUERY_RE = re.compile(r"月度收益|相关性|热力|矩阵|日历", re.I)
-# R6-B：TabGroup（多视图/多合约切换）/ ValuationGauge（估值水位/分位/ERP）场景正则
+# TabGroup（多视图/多合约切换）/ ValuationGauge（估值水位/分位/ERP）场景正则
 _R6_TABGROUP_QUERY_RE = re.compile(
     r"多视图|视图切换|标签页|多合约|分市场|分指数|分板块|分品种|切换对比|多空切换|多方案|持有期|工作台|\b(?:IM|IC|IF|IH)\b",
     re.I,
@@ -144,7 +144,7 @@ _R6_VALUATION_QUERY_RE = re.compile(
     r"估值|分位|ERP|股债性价比|贵不贵|估值温度|水位计|温度计|历史水位|PE[\s_-]*TTM|PB[\s_-]*MRQ|市盈率|市净率",
     re.I,
 )
-# R6-C：SignalBoard（盯盘/混合口径信号监控）/ ScenarioMatrix（盘前剧本/多路径推演）场景正则
+# SignalBoard（盯盘/混合口径信号监控）/ ScenarioMatrix（盘前剧本/多路径推演）场景正则
 _R6_SIGNAL_QUERY_RE = re.compile(
     r"盯盘|信号|监测|监控|异动|突破|基差|升水|贴水|盘中|预警|触发|混合口径",
     re.I,
@@ -153,13 +153,19 @@ _R6_SCENARIO_QUERY_RE = re.compile(
     r"情景|剧本|推演|多路径|路径矩阵|应对策略|应对方案|盘前|失效边界|证伪",
     re.I,
 )
-# R6-D：EventStudyChart（事件研究 T=0 对齐统计）/ KlineChart（K 线与价位/信号点标注）场景正则
+# EventStudyChart（事件研究 T=0 对齐统计）/ KlineChart（K 线与价位/信号点标注）场景正则
 _R6_EVENT_STUDY_QUERY_RE = re.compile(
     r"T=0|事件对齐|事件窗口|历次.*后|公告后|财报后|加息后|降准后|胜率分布",
     re.I,
 )
 _R6_KLINE_QUERY_RE = re.compile(
     r"K线|日K|均线|支撑位|阻力位|压力位|突破点|价位标注|技术形态|query_kline",
+    re.I,
+)
+# ScatterQuadrant（性价比象限/风险收益前沿散点）场景正则
+_R6_SCATTER_QUERY_RE = re.compile(
+    r"性价比|四象限|象限|风险收益|有效前沿|前沿曲线|估值.{0,6}盈利|盈利.{0,6}估值|"
+    r"PE.{0,4}ROE|ROE.{0,4}PE|PB.{0,4}ROE|ROE.{0,4}PB|散点|气泡",
     re.I,
 )
 _R6_COMPONENT_HINTS = {
@@ -280,6 +286,27 @@ _R6_COMPONENT_HINTS = {
         '"markers":[{"date":"2026-12-10","label":"放量突破","kind":"breakout"}],'
         '"controls":{"ranges":["60D","120D","250D","ALL"],"defaultRange":"120D","defaultScale":"linear"}}}'
     ),
+    "ScatterQuadrant": (
+        "type=ScatterQuadrant：性价比四象限/风险收益散点图（估值×盈利性价比、PE-ROE、PB-ROE、"
+        "风险收益前沿、气泡散点一律优先使用，勿用 CustomSlot 手画散点凑数）。encode.points 为 3-120 个"
+        "{name,x,y,size?,group?,highlight?,note?}（个别点 x/y 缺失或非有限值自动跳过并在脚注标注跳过数，"
+        "绝不填 0；有效坐标点须 ≥3；size 为正数映射气泡半径，缺失回退默认点径）；"
+        "xAxis/yAxis 必填 label，可选 unit/format(number|pct|multiple)/inverse（如估值越低越靠右）/"
+        "divider（有限数值 | \"median\" 默认 | \"mean\"，自动绘制分界参考线并按象限统计分布）；"
+        "quadrants 可选四象限语义标签 {topRight?,topLeft?,bottomRight?,bottomLeft?}；"
+        "sizeAxis 可选气泡大小语义说明；frontier 可选前沿/基准折线（≥2 个有效点）；props.asOf 必填"
+        "数据口径日期；highlight 标的常驻名称标签，group 自动生成可筛选图例；带 dataSource 支持 LIVE 刷新。"
+        "极简骨架（中文键名 $ref，直接套用，快照 rows 数组每项含 名称/市盈率/ROE 字段）："
+        '{"type":"ScatterQuadrant","props":{"title":"白酒龙头估值×盈利性价比","asOf":"2026-12-26",'
+        '"dataSource":"snap_sq","xAxis":{"label":"市盈率PE","unit":"倍","format":"number","inverse":true,"divider":"median"},'
+        '"yAxis":{"label":"ROE","unit":"%","format":"number","divider":"median"},'
+        '"quadrants":{"topRight":"低估值×高盈利","topLeft":"高估值×高盈利",'
+        '"bottomRight":"低估值×低盈利","bottomLeft":"高估值×低盈利"},'
+        '"encode":{"points":[{"name":{"$ref":"rows.0.名称"},"x":{"$ref":"rows.0.市盈率"},'
+        '"y":{"$ref":"rows.0.ROE"},"group":"白酒","highlight":true},'
+        '{"name":{"$ref":"rows.1.名称"},"x":{"$ref":"rows.1.市盈率"},"y":{"$ref":"rows.1.ROE"},"group":"白酒"}]}}}'
+        "；注意 rows.0 的 group/highlight 等附加字段也可直接写常量。"
+    ),
 }
 
 # 回测/策略类页面必须用 comparison-dense 蓝图（含 PivotCompareTable/QuantChart 硬合同）；
@@ -303,26 +330,29 @@ def r6_component_hints(user_query="", title="", env=None):
         return None
     hints = {}
     if "BacktestChart" in enabled and _R6_BACKTEST_QUERY_RE.search(text):
-        # R6-A：回测场景同时给 layoutVariant 红线提示（实测多个回测会话误用 screener-split）
+        # 回测场景同时给 layoutVariant 红线提示（实测多个回测会话误用 screener-split）
         hints["BacktestChart"] = _R6_COMPONENT_HINTS["BacktestChart"] + "；" + _R6_LAYOUT_VARIANT_HINT
     if "HeatmapChart" in enabled and _R6_HEATMAP_QUERY_RE.search(text):
         hints["HeatmapChart"] = _R6_COMPONENT_HINTS["HeatmapChart"]
-    # R6-B：多视图切换 / 估值水位场景
+    # 多视图切换 / 估值水位场景
     if "TabGroup" in enabled and _R6_TABGROUP_QUERY_RE.search(text):
         hints["TabGroup"] = _R6_COMPONENT_HINTS["TabGroup"] + "；" + _R6_LAYOUT_VARIANT_HINT
     if "ValuationGauge" in enabled and _R6_VALUATION_QUERY_RE.search(text):
         hints["ValuationGauge"] = _R6_COMPONENT_HINTS["ValuationGauge"] + "；" + _R6_LAYOUT_VARIANT_HINT
-    # R6-C：盯盘/信号监控 / 盘前剧本多路径推演场景
+    # 盯盘/信号监控 / 盘前剧本多路径推演场景
     if "SignalBoard" in enabled and _R6_SIGNAL_QUERY_RE.search(text):
         hints["SignalBoard"] = _R6_COMPONENT_HINTS["SignalBoard"]
     if "ScenarioMatrix" in enabled and _R6_SCENARIO_QUERY_RE.search(text):
         hints["ScenarioMatrix"] = _R6_COMPONENT_HINTS["ScenarioMatrix"]
-    # R6-D：事件研究 T=0 对齐 / K 线价位标注场景（事件窗切查与图表交互同回测类页面，
+    # 事件研究 T=0 对齐 / K 线价位标注场景（事件窗切查与图表交互同回测类页面，
     # 需 comparison-dense 蓝图承载，故与 BacktestChart/TabGroup 一样附版式红线提示）
     if "EventStudyChart" in enabled and _R6_EVENT_STUDY_QUERY_RE.search(text):
         hints["EventStudyChart"] = _R6_COMPONENT_HINTS["EventStudyChart"] + "；" + _R6_LAYOUT_VARIANT_HINT
     if "KlineChart" in enabled and _R6_KLINE_QUERY_RE.search(text):
         hints["KlineChart"] = _R6_COMPONENT_HINTS["KlineChart"] + "；" + _R6_LAYOUT_VARIANT_HINT
+    # 性价比象限/风险收益散点场景（对比/研究类版式，附 comparison-dense 红线提示）
+    if "ScatterQuadrant" in enabled and _R6_SCATTER_QUERY_RE.search(text):
+        hints["ScatterQuadrant"] = _R6_COMPONENT_HINTS["ScatterQuadrant"] + "；" + _R6_LAYOUT_VARIANT_HINT
     return hints or None
 
 
@@ -336,7 +366,7 @@ _BESPOKE_ENGINE_PATTERNS = (
     (r"复刻|归因|反推|换手率前沿|换手前沿|前沿研究|brinson",
      "策略复刻/多维归因/仓位反推等开放式前沿研究需要自定义叙事与定制可视化"),
     # ② 交互式压力测试 / 杠杆参数模拟器 / 投资者教育互动实验室
-    #    （R6-C：结构化多路径情景剧本改由 hybrid-v1 的 ScenarioMatrix 承接，
+    #    （结构化多路径情景剧本改由 hybrid-v1 的 ScenarioMatrix 承接，
     #     仅保留压力测试/沙盘/模拟器等强交互题型）
     (r"压力测试|压力情景|情景模拟|沙盘|模拟器|敏感性分析|滑块|"
      r"互动实验室|交互实验室|交互式|投资者教育|教育互动",
@@ -1548,7 +1578,7 @@ def prepare(params):
     engine_choice = recommend_page_engine(user_query, title, scope_kind=scope_kind, params=params)
     engine_is_hybrid = engine_choice["recommended_engine"] == "hybrid-v1"
     hybrid_recommended = hybrid_enabled() and deferred_page_creation and engine_is_hybrid
-    # R6-A：回测/多资产场景按需附带金融组件提示（组件被禁用或未命中场景时为 None）
+    # 回测/多资产场景按需附带金融组件提示（组件被禁用或未命中场景时为 None）
     r6_hints = r6_component_hints(user_query, title) if hybrid_recommended else None
     hybrid_variant = (
         "screener-split" if scope_kind in ("market", "market_screen") else "comparison-dense"

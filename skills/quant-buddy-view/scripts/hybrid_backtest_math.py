@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R6-A：回测窗口切片 / 多序列对齐 / 窗口绩效的 Python 参考实现。
+"""回测窗口切片 / 多序列对齐 / 窗口绩效的 Python 参考实现。
 
 与 assets/hybrid-runtime.js 导出的 QBHybrid.sliceWindow / alignSeries /
 computeWindowMetrics / formatYtdLabel 保持 <1e-9 相对精度一致（由
@@ -26,7 +26,7 @@ import math
 
 WINDOW_KEYS = ("YTD", "1Y", "3Y", "5Y", "10Y", "ALL")
 WINDOW_LABELS = {"1Y": "近1年", "3Y": "近3年", "5Y": "近5年", "10Y": "近10年", "ALL": "全历史"}
-# R6-B：ValuationGauge 估值水位统计窗口档位
+# ValuationGauge 估值水位统计窗口档位
 VALUATION_WINDOWS = ("3Y", "5Y", "10Y", "ALL")
 VALUATION_ZONE_DEFAULTS = (
     {"max": 20, "label": "低估区间", "tone": "low"},
@@ -324,7 +324,7 @@ def fmt_ratio(value, digits=2):
     return f"{sign}{number:.{digits}f}"
 
 
-# ── R6-B：估值水位统计（ValuationGauge / JS computeValuationStats 同口径） ──
+# ── 估值水位统计（ValuationGauge / JS computeValuationStats 同口径） ──
 def percentile(sorted_values, p):
     """线性插值分位数：idx = (n - 1) * p / 100。空序列返回 None。"""
     n = len(sorted_values)
@@ -378,7 +378,7 @@ def pick_zone(zones, rank_pct):
             "tone": str(chosen.get("tone") or "mid")}
 
 
-# R6-B：current「未提供」与「显式提供但非有限」的区分哨兵（与 JS undefined/null 同口径）
+# current「未提供」与「显式提供但非有限」的区分哨兵（与 JS undefined/null 同口径）
 _CURRENT_UNSET = object()
 
 
@@ -442,7 +442,7 @@ def compute_valuation_stats(dates, values, window_key="ALL", current=_CURRENT_UN
     return out
 
 
-# ── R6-D：事件研究 T=0 对齐统计与 K 线日期规范化（与 hybrid-runtime.js 同口径） ──
+# ── 事件研究 T=0 对齐统计与 K 线日期规范化（与 hybrid-runtime.js 同口径） ──
 ES_DEFAULT_HORIZONS = (1, 5, 20, 60)
 
 
@@ -515,3 +515,66 @@ def compute_event_study_stats(offsets, samples, horizons=None):
         horizons_out.append(item)
     return {"sampleCount": len(rows), "smallSample": len(rows) < 5,
             "offsets": offs, "bands": bands, "horizons": horizons_out}
+
+
+def scatter_divider(values, divider=None):
+    """ScatterQuadrant 轴分界值：有限数值直接用；"mean" 取算术均值；
+    缺省/"median" 取线性插值中位数（percentile 50）。空序列或非法输入返回 None。
+
+    与 hybrid-runtime.js 的 sqDivider 同口径（JS percentileOf 线性插值一致）。"""
+    if divider is not None and not isinstance(divider, bool):
+        try:
+            number = float(divider)
+        except (TypeError, ValueError):
+            number = None
+        if number is not None and math.isfinite(number):
+            return number
+    vals = [v for v in (_finite(x) for x in (values or [])) if v is not None]
+    if not vals:
+        return None
+    if divider == "mean":
+        return sum(vals) / len(vals)
+    vals.sort()
+    return percentile(vals, 50)
+
+
+def compute_scatter_quadrant_stats(encode, x_axis=None, y_axis=None):
+    """ScatterQuadrant 统计参考实现（JS computeScatterQuadrant 同口径，<1e-9 对照）。
+
+    encode.points 每项 {name, x, y, size?, group?, highlight?, note?}：
+    非空 name 且 x/y 均为有限数值才计入 valid，否则计入 skipped（绝不填 0）；
+    encode.frontier 仅保留 x/y 均有限的点。象限归属用严格大于/小于（等于分界线
+    归左/下），inverse=true 时方向反转。返回 {"valid", "skipped", "frontier",
+    "xd", "yd", "counts"}。"""
+    enc = encode if isinstance(encode, dict) else {}
+    x_axis = x_axis if isinstance(x_axis, dict) else {}
+    y_axis = y_axis if isinstance(y_axis, dict) else {}
+    valid, skipped = [], 0
+    for p in enc.get("points") if isinstance(enc.get("points"), list) else []:
+        p = p if isinstance(p, dict) else {}
+        name = str(p.get("name") or "").strip()
+        x, y = _finite(p.get("x")), _finite(p.get("y"))
+        if not name or x is None or y is None:
+            skipped += 1
+            continue
+        valid.append({"name": name, "x": x, "y": y, "size": _finite(p.get("size")),
+                      "group": str(p.get("group") or ""),
+                      "highlight": p.get("highlight") is True,
+                      "note": str(p.get("note") or "")})
+    frontier = []
+    for f in enc.get("frontier") if isinstance(enc.get("frontier"), list) else []:
+        f = f if isinstance(f, dict) else {}
+        x, y = _finite(f.get("x")), _finite(f.get("y"))
+        if x is not None and y is not None:
+            frontier.append({"x": x, "y": y, "label": str(f.get("label") or "")})
+    xd = scatter_divider([p["x"] for p in valid], x_axis.get("divider"))
+    yd = scatter_divider([p["y"] for p in valid], y_axis.get("divider"))
+    counts = {"topRight": 0, "topLeft": 0, "bottomRight": 0, "bottomLeft": 0}
+    inv_x = x_axis.get("inverse") is True
+    inv_y = y_axis.get("inverse") is True
+    for p in valid:
+        right = p["x"] < xd if inv_x else p["x"] > xd
+        top = p["y"] < yd if inv_y else p["y"] > yd
+        counts[("top" if top else "bottom") + ("Right" if right else "Left")] += 1
+    return {"valid": valid, "skipped": skipped, "frontier": frontier,
+            "xd": xd, "yd": yd, "counts": counts}

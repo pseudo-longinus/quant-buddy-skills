@@ -1,11 +1,11 @@
 # hybrid-v1 声明式规格直通发布（结构化研究与看板题型默认通道）
 
-> **R6 组件索引**：`prepare_bespoke` 命中下列场景时 payload 附带 `r6_component_hints` 提示。**BacktestChart**＝回测工作台（窗口/对数切换 + 同窗绩效条 + 回撤副图）；**HeatmapChart**＝月度收益日历（`monthly_return`）或通用矩阵（`matrix`）；**TabGroup**＝多视图切换容器（单页 ≤2 组，结论卡与 LIVE 绑定区块须在默认 Tab 或容器外）；**ValuationGauge**＝估值历史水位温度计（窗口 `3Y/5Y/10Y/ALL`，`current` 缺失渲染 —）；**SignalBoard**＝分层信号监控板（盯盘信号，每条必填 status/asOf/lag）；**ScenarioMatrix**＝情景决策矩阵（盘前多路径剧本）；**EventStudyChart**＝事件研究 T=0 对齐统计（offsets 升序含 0，N 与小样本警示强制直出）；**KlineChart**＝K 线与价位/信号点标注（`query_kline` LIVE 零配置刷新）。被 `QB_HYBRID_DISABLED_COMPONENTS` 禁用时改用 QuantChart/PivotCompareTable 表达。
+> **R6 组件索引**：`prepare_bespoke` 命中下列场景时 payload 附带 `r6_component_hints` 提示。**BacktestChart**＝回测工作台（窗口/对数切换 + 同窗绩效条 + 回撤副图）；**HeatmapChart**＝月度收益日历（`monthly_return`）或通用矩阵（`matrix`）；**TabGroup**＝多视图切换容器（单页 ≤2 组，结论卡与 LIVE 绑定区块须在默认 Tab 或容器外）；**ValuationGauge**＝估值历史水位温度计（窗口 `3Y/5Y/10Y/ALL`，`current` 缺失渲染 —）；**SignalBoard**＝分层信号监控板（盯盘信号，每条必填 status/asOf/lag）；**ScenarioMatrix**＝情景决策矩阵（盘前多路径剧本）；**EventStudyChart**＝事件研究 T=0 对齐统计（offsets 升序含 0，N 与小样本警示强制直出）；**KlineChart**＝K 线与价位/信号点标注（`query_kline` LIVE 零配置刷新）；**ScatterQuadrant**＝性价比象限/风险收益散点（分界参考线 + 四象限分布，可叠前沿折线）。被 `QB_HYBRID_DISABLED_COMPONENTS` 禁用时改用 QuantChart/PivotCompareTable 表达。
 
 新建 `unmatched` 自建研究页按**题型分层路由**（R5-v23 方案 A），`prepare_bespoke` 按题意返回引擎建议：
 
-- **看板题型默认 `hybrid-v1`**：选股筛选、多股/多资产对比、财报估值、盯盘/信号监测、期货基差、市场状态、事件日历、常规复盘等——不手写 HTML/CSS/JS，把本轮已验证数据填入下方模板落盘 `spec.json`，调 `static_page.py ship_bespoke {"task_id":...,"turn_id":...,"title":...,"spec_file":"output/qbv_draft/spec.json"}` 一次直通发布（<50ms 门禁 → SSR → 直出 v1 → 公网冒烟）；仅校验连续失败 2 次或极端交互无法表达时回退 `html_file`（legacy-html）。
-- **深度专题与交互实验室直接 `bespoke`**（engine_recommendation 推荐 bespoke，勿塞原语网格）：① 策略复刻与多维归因/仓位反推/换手前沿研究；② 交互式压力测试、参数模拟器、投资者教育互动实验室（滑块、场景切换、实时重算）；③ 长历史深度事件研究/专题深度研报（自定义叙事、多视角、定制可视化）。直接写 `content.html` 传 `html_file`（见 [bespoke 指南](../guides/bespoke-page.md)）。
+- **看板题型默认 `hybrid-v1`**：选股筛选、多股/多资产对比、财报估值、盯盘/信号监测、期货基差、市场状态、事件日历、常规复盘等——不手写 HTML/CSS/JS，把本轮已验证数据填入下方模板落盘 `spec.json`，调 `static_page.py ship_bespoke {"task_id":...,"turn_id":...,"title":...,"spec_file":"output/qbv_draft/spec.json"}` 一次直通发布（门禁 → SSR → 直出 v1 → 公网冒烟）；仅校验连续失败 2 次或极端交互无法表达时回退 `html_file`（legacy-html）。
+- **深度专题与交互实验室直接 `bespoke`**（engine 建议 bespoke，勿塞原语网格）：① 策略复刻与多维归因/仓位反推/换手前沿研究；② 交互式压力测试、参数模拟器、投资者教育互动实验室（滑块、场景切换、实时重算）；③ 长历史深度事件研究/专题深度研报（自定义叙事、多视角、定制可视化）。直接写 `content.html` 传 `html_file`（见 [bespoke 指南](../guides/bespoke-page.md)）。
 
 > **红线**：严禁翻读 `scripts/` 或 `tests/`；写好的 `spec.json` 直接传 `ship_bespoke.spec_file`。快照数字必须来自本轮真实取数；`ResearchHeader.props.title` 必须与 `ship_bespoke.title` 完全一致。
 > **自动适配 LIVE 响应**：适配器自动识别 `fast_query`（`results.{资产}.{字段}`）与公式包（`outputs`），按 `code`/`name` 刷新 `rows` 与观察日、保留未覆盖的 `series`；`dataSources` 填 `credentialRole`、`snapshots` 填本轮已验证 `rows`/`series` 即可。
@@ -14,14 +14,14 @@
 
 - `theme`：预设 `preset`（`clean-white`/`slate-terminal`/`emerald-value`/`crimson-macro`/`research-warm-navy`，默认纯白）或自定义 hex：`bg`（默认纯白）、`primary`、`accent`。
 - `dataSources.<key>`：`mode` 为 `"LIVE"`/`"SNAPSHOT"`；`LIVE` 必填 `credentialRole`（= `prepare_bespoke` 返回的 role_id）、`asOf`（YYYY-MM-DD）和 `fallbackSnapshotRef`（→ `snapshots` 同名快照自动降级）；计划要求的每个 role_id 必须绑到某个 LIVE 数据源（漏绑静态拦截）。
-- `$ref`：点分路径引用当前区块 `dataSource` 对应快照字段（如 `rows.0.close`、`series.dates`、`series.策略净值`），每段允许中文/字母/数字/`_`/`$`/`-`（原型污染键 `__proto__`/`constructor`/`prototype` 仍被拦截），也支持直接填已验证常量数组/数值。
+- `$ref`：点分路径引用当前区块 `dataSource` 对应快照字段（如 `rows.0.close`、`series.dates`、`series.策略净值`），每段允许中文/字母/数字/`_`/`$`/`-`（原型污染键仍被拦截），也支持直接填已验证常量数组/数值。
 - `QuantChart.props.preset` 仅限 5 种：`nav_drawdown_dual`（净值+回撤双轴）、`bar_compare`（对比柱）、`pe_trend`（估值趋势+均值线）、`line_multi`（多折线）、`score_bar`（评分横条，自动降序）。`encode.y` 必须是 `{系列名: 数组或 $ref}` 对象。
 - 表头 `label` 必须用中文业务列名，禁止裸内部字段名（`asset`/`close`/`pct_chg`/`ts_code` 等）。
-- `RankedScreenerTable.props.rows` 可省略：缺省时自动回退 `dataSource` 快照 `rows`；列值可解析为数字按数值/进度条渲染，非空字符串（多/空、行业等）按文本渲染，`null`/空串渲染 `—`；快照也无 `rows` 会被 `RANK_TABLE_ROWS_MISSING` 拦截。
+- `RankedScreenerTable.props.rows` 可省略：缺省时自动回退 `dataSource` 快照 `rows`；列值可解析为数字按数值/进度条渲染，非空字符串按文本渲染，`null`/空串渲染 `—`；快照也无 `rows` 会被 `RANK_TABLE_ROWS_MISSING` 拦截。
 
 ## 反凑数铁律（静态校验 + 浏览器验收双重拦截）
 
-- **禁拆 1-item 重复单值 `KpiStrip` 凑 LIVE 绑定**：要绑定的模块直接把主 KPI 条/主图表 `dataSource` 指向该数据源；孤立单值条与主条指标重复、或标题含「读数速览」类凑数词会被 `KPI_STRIP_PADDING` 拦截。
+- **禁拆 1-item 重复单值 `KpiStrip` 凑 LIVE 绑定**：要绑定的模块直接把主 KPI 条/主图表 `dataSource` 指向该数据源；孤立单值条与主条指标重复时会被 `KPI_STRIP_PADDING` 拦截。
 - **禁同数据三连展示**：同一份小表不在相邻模块用 `bar_compare`+`RankedScreenerTable`+`PivotCompareTable` 重复灌版面。
 - **禁标题与数据量级不符**：宣称「近 N 个交易日」须给真实日频序列，否则标题写明「月度采样/关键节点」。
 
@@ -30,7 +30,7 @@
 - **首屏图文并茂**：同屏呈现「紧凑标题 + 一句话核心结论 + 主视觉 QuantChart 与关键指标/Top 榜单并排」。
 - **自主编排**：模板只是骨架；按核心矛盾自选首屏主图 preset、自设 12 栅格分栏（`7+5`/`8+4`/`6+6`），未指定官网风格时自选 `theme.preset`（默认纯白）。
 - **结论去同质化**：`ExecSummaryCard.variant` 按场景选（看板/监测 `minimal`、对比/财报 `banner`、策略/警示/市场状态 `callout`/`accent`），可设 `span: 5` 与主图并排，或用带 `data-qb-summary` 的 `CustomSlot` 承载。
-- **CustomSlot 专属锚点**：单页 ≤2 个；纯语义 HTML/内联 SVG（须带 `viewBox`）+ `var(--qbh-*)`，禁 `<script>`/`on*`/`<style>`；`html ≤6KB`、`css ≤2KB`（自动作用域隔离）。按场景做 1 个定制锚点；详见 [设计微指南](hybrid-design-guide.md)。
+- **CustomSlot 专属锚点**：单页 ≤2 个；纯语义 HTML/内联 SVG（须带 `viewBox`）+ `var(--qbh-*)`，禁 `<script>`/`on*`/`<style>`；`html ≤6KB`、`css ≤2KB`（自动作用域隔离）。详见 [设计微指南](hybrid-design-guide.md)。
 - **协同分流**：命中 `quantbuddy-page-playbook` 建议时优先按其组织首屏；超出原语的特殊交互改写 `content.html` 走 `html_file`，不强塞。
 
 ## 模板一：多股对比（`comparison-dense`）

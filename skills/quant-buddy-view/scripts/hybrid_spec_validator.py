@@ -35,12 +35,13 @@ COMPONENT_TYPES = {
     "ResearchHeader", "SectionGrid", "ExecSummaryCard", "ThesisList", "KpiStrip",
     "PivotCompareTable", "RankedScreenerTable", "QuantChart", "AccordionDetail",
     "CustomSlot", "BacktestChart", "HeatmapChart", "TabGroup", "ValuationGauge",
-    "SignalBoard", "ScenarioMatrix", "EventStudyChart", "KlineChart",
+    "SignalBoard", "ScenarioMatrix", "EventStudyChart", "KlineChart", "ScatterQuadrant",
 }
-# R6-A/R6-B/R6-C/R6-D 金融组件按需开关：默认启用；路由/校验层可用环境变量随时禁用单个组件
+# ////金融组件按需开关：默认启用；路由/校验层可用环境变量随时禁用单个组件
 # （QB_HYBRID_DISABLED_COMPONENTS="HeatmapChart" 逗号分隔）而无需回滚代码。
 DEFAULT_ENABLED_R6_COMPONENTS = {"BacktestChart", "HeatmapChart", "TabGroup", "ValuationGauge",
-                                 "SignalBoard", "ScenarioMatrix", "EventStudyChart", "KlineChart"}
+                                 "SignalBoard", "ScenarioMatrix", "EventStudyChart", "KlineChart",
+                                 "ScatterQuadrant"}
 
 
 def enabled_r6_components(env=None):
@@ -60,13 +61,13 @@ CUSTOM_SLOT_MAX_CSS_BYTES = 2048
 CHART_PRESETS = ("nav_drawdown_dual", "bar_compare", "pe_trend", "line_multi", "score_bar")
 BLOCK_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 BLK_PREFIX = "blk_"
-# R6-B：TabGroup / ValuationGauge 门禁常量
+# TabGroup / ValuationGauge 门禁常量
 TAB_GROUP_LIMIT = 2
 TAB_GROUP_MIN_TABS = 2
 TAB_GROUP_MAX_TABS = 5
 VALUATION_MIN_DATES = 20
 VALUATION_MIN_VALUES = 5
-# R6-C：SignalBoard / ScenarioMatrix 门禁常量
+# SignalBoard / ScenarioMatrix 门禁常量
 SIGNAL_BOARD_MAX_GROUPS = 4
 SIGNAL_BOARD_MAX_ITEMS = 16
 SIGNAL_LAGS = ("LIVE", "T0", "T-1", "T+1", "PERIOD")
@@ -75,13 +76,19 @@ SCENARIO_MIN_COUNT = 2
 SCENARIO_MAX_COUNT = 5
 SCENARIO_TONES = ("bullish", "base", "bearish", "warning")
 SCENARIO_REQUIRED_FIELDS = ("name", "trigger", "path", "action", "invalidation")
-# R6-D：EventStudyChart / KlineChart 门禁常量
+# EventStudyChart / KlineChart 门禁常量
 ES_MIN_OFFSETS = 3
 KLINE_MIN_DATES = 10
 KLINE_MAX_LEVELS = 8
 KLINE_MAX_MARKERS = 16
 KLINE_RANGES = ("60D", "120D", "250D", "ALL")
-# R6-A P0：$ref 段允许中文/字母/数字/_/$/-（Python3 \w 默认 Unicode 含中文，显式补 -），
+# ScatterQuadrant（性价比象限/风险收益散点）门禁常量
+SQ_MIN_POINTS = 3
+SQ_MAX_POINTS = 120
+SQ_MIN_VALID = 3
+SQ_DIVIDERS = ("median", "mean")
+SQ_FORMATS = ("number", "pct", "multiple")
+# P0：$ref 段允许中文/字母/数字/_/$/-（Python3 \w 默认 Unicode 含中文，显式补 -），
 # 与 hybrid-runtime.js parseSegments 的 /^[\p{L}\p{N}_$-]+$/u 保持完全同口径。
 _PATH_SEG_RE = re.compile(r"^[\w$-]+$", re.UNICODE)
 _FORBIDDEN_SEGMENTS = {"__proto__", "constructor", "prototype"}
@@ -181,6 +188,8 @@ FIX_HINTS = {
     "KLINE_LEVELS_INVALID": "KlineChart.levels 最多 8 条，每条须含正数 price（价位参考线）。",
     "KLINE_MARKERS_INVALID": "KlineChart.markers 最多 16 条，每条须含合法 date 与非空 label（信号点标注）。",
     "KLINE_RANGE_INVALID": "KlineChart.controls.ranges 只能从 60D/120D/250D/ALL 中选。",
+    "SCATTER_PROPS_INVALID": "ScatterQuadrant 需非空 title / asOf / xAxis.label / yAxis.label；divider 只能是有限数值、\"median\"（默认）或 \"mean\"；format 只能从 number/pct/multiple 中选；quadrants（四象限标签）与 sizeAxis（气泡说明）为可选对象。",
+    "SCATTER_ENCODE_INVALID": "ScatterQuadrant.encode.points 须为 3-120 项数组（每项含非空 name 与有限 x/y；个别点坐标缺失自动跳过，但有效坐标点须 ≥3，绝不填 0）；encode.frontier 可选，若提供须为 ≥2 个有效有限坐标点的前沿/基准折线。",
 }
 
 
@@ -248,7 +257,7 @@ def _deref(value, data):
 def _children_of(node):
     """SectionGrid 的 children：props.children 优先，兼容元素级 children。
 
-    R6-B：TabGroup 的图遍历子节点来自 props.tabs[].children（贯通
+    TabGroup 的图遍历子节点来自 props.tabs[].children（贯通
     DANGLING_CHILD_REF / ORPHAN_NODE / CYCLE_DETECTED）。
     """
     if not isinstance(node, dict):
@@ -516,7 +525,7 @@ def _check_research_contract(spec, problems, expected_title, notes=None):
     if layout == "comparison-dense" and not ({"PivotCompareTable", "QuantChart", "BacktestChart",
                                               "HeatmapChart", "ValuationGauge", "TabGroup",
                                               "SignalBoard", "ScenarioMatrix", "EventStudyChart",
-                                              "KlineChart"} & types):
+                                              "KlineChart", "ScatterQuadrant"} & types):
         problems.add("COMPARISON_PIVOT_REQUIRED", "comparison-dense 蓝图缺少 PivotCompareTable 或 QuantChart")
     # 表头裸内部字段名
     for key, node in elements.items():
@@ -706,7 +715,7 @@ def _summary_block_ids(spec):
 
 
 def _check_tab_groups(spec, problems):
-    """R6-B TabGroup 静态门禁：数量 / tabs 结构 / 嵌套 / 结论与 LIVE 隐藏。"""
+    """TabGroup 静态门禁：数量 / tabs 结构 / 嵌套 / 结论与 LIVE 隐藏。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     group_keys = [k for k, node in elements.items()
                   if isinstance(node, dict) and node.get("type") == "TabGroup"]
@@ -759,7 +768,7 @@ def _check_tab_groups(spec, problems):
 
 
 def _check_valuation_gauges(spec, problems):
-    """R6-B ValuationGauge 静态门禁：encode 等长/最少交易日与有效值、窗口档位白名单。"""
+    """ValuationGauge 静态门禁：encode 等长/最少交易日与有效值、窗口档位白名单。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict) or node.get("type") != "ValuationGauge":
@@ -843,7 +852,7 @@ def _sig_text(spec, props, item, key):
 
 
 def _check_signal_boards(spec, problems):
-    """R6-C SignalBoard 静态门禁：分组/数量 / asOf / lag / status / 裸内部字段名。"""
+    """SignalBoard 静态门禁：分组/数量 / asOf / lag / status / 裸内部字段名。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict) or node.get("type") != "SignalBoard":
@@ -884,7 +893,7 @@ def _check_signal_boards(spec, problems):
 
 
 def _check_scenario_matrices(spec, problems):
-    """R6-C ScenarioMatrix 静态门禁：情景数量 / 四要素 / tone 白名单。"""
+    """ScenarioMatrix 静态门禁：情景数量 / 四要素 / tone 白名单。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict) or node.get("type") != "ScenarioMatrix":
@@ -916,7 +925,7 @@ def _check_scenario_matrices(spec, problems):
 
 
 def _check_event_studies(spec, problems):
-    """R6-D EventStudyChart 静态门禁：offsets 严格升序整数含 0 且长度 ≥3、samples 非空等长。"""
+    """EventStudyChart 静态门禁：offsets 严格升序整数含 0 且长度 ≥3、samples 非空等长。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict) or node.get("type") != "EventStudyChart":
@@ -979,7 +988,7 @@ def _kline_encode(spec, node):
 
 
 def _check_kline_charts(spec, problems):
-    """R6-D KlineChart 静态门禁：日期/OHLC 结构、levels、markers、ranges 档位白名单。"""
+    """KlineChart 静态门禁：日期/OHLC 结构、levels、markers、ranges 档位白名单。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict) or node.get("type") != "KlineChart":
@@ -1062,8 +1071,89 @@ def _check_kline_charts(spec, problems):
                              f"（只能从 {'/'.join(KLINE_RANGES)} 中选）")
 
 
+def _check_scatter_quadrants(spec, problems):
+    """ScatterQuadrant 静态门禁：必填字段 / divider / format 白名单、
+    points 3-120 且有效坐标点 ≥3、frontier 若传则有效点 ≥2（缺失坐标点跳过绝不填 0）。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    for key, node in elements.items():
+        if not isinstance(node, dict) or node.get("type") != "ScatterQuadrant":
+            continue
+        props, encode = _kline_encode(spec, node)
+        bad_props = not (str(props.get("title") or "").strip()
+                         and str(props.get("asOf") or "").strip())
+        for axis_name in ("xAxis", "yAxis"):
+            axis = props.get(axis_name) if isinstance(props.get(axis_name), dict) else {}
+            if not str(axis.get("label") or "").strip():
+                bad_props = True
+            divider = axis.get("divider")
+            if divider is not None and not (
+                    (isinstance(divider, (int, float)) and not isinstance(divider, bool)
+                     and math.isfinite(divider))
+                    or (isinstance(divider, str) and divider in SQ_DIVIDERS)):
+                bad_props = True
+            fmt = axis.get("format")
+            if fmt is not None and (not isinstance(fmt, str) or fmt not in SQ_FORMATS):
+                bad_props = True
+            inverse = axis.get("inverse")
+            if inverse is not None and not isinstance(inverse, bool):
+                bad_props = True
+        quadrants = props.get("quadrants")
+        if quadrants is not None:
+            if not isinstance(quadrants, dict):
+                bad_props = True
+            else:
+                for label in quadrants.values():
+                    if not str(label or "").strip():
+                        bad_props = True
+                        break
+        size_axis = props.get("sizeAxis")
+        if size_axis is not None and not (
+                isinstance(size_axis, dict) and str(size_axis.get("label") or "").strip()):
+            bad_props = True
+        height = props.get("height")
+        if height is not None and not (
+                isinstance(height, (int, float)) and not isinstance(height, bool)
+                and math.isfinite(height) and height > 0):
+            bad_props = True
+        if bad_props:
+            problems.add("SCATTER_PROPS_INVALID",
+                         f"{key} 的 props 非法：title / asOf / xAxis.label / yAxis.label 必填非空，"
+                         f"divider 只能是有限数值或 {'/'.join(SQ_DIVIDERS)}（默认 median），"
+                         f"format 只能从 {'/'.join(SQ_FORMATS)} 中选，quadrants/sizeAxis 可选")
+        points = encode.get("points") if isinstance(encode.get("points"), list) else None
+        ok_points = isinstance(points, list) and SQ_MIN_POINTS <= len(points) <= SQ_MAX_POINTS
+        valid_count = 0
+        if ok_points:
+            for p in points:
+                item = p if isinstance(p, dict) else {}
+                name = str(item.get("name") or "").strip()
+                x, y = _num(item.get("x")), _num(item.get("y"))
+                if name and x is not None and y is not None:
+                    valid_count += 1
+        if not ok_points or valid_count < SQ_MIN_VALID:
+            problems.add("SCATTER_ENCODE_INVALID",
+                         f"{key} 的 encode.points 非法：长度须 {SQ_MIN_POINTS}-{SQ_MAX_POINTS}"
+                         f"（当前 {len(points) if isinstance(points, list) else '非数组'}），"
+                         f"有效坐标点（非空 name 且 x/y 为有限数值）须 ≥{SQ_MIN_VALID}"
+                         f"（当前 {valid_count}；缺失坐标点运行时跳过并在脚注标明，绝不填 0）")
+        frontier = encode.get("frontier")
+        if frontier is not None:
+            ok_frontier = isinstance(frontier, list)
+            if ok_frontier:
+                frontier_valid = 0
+                for f in frontier:
+                    item = f if isinstance(f, dict) else {}
+                    if _num(item.get("x")) is not None and _num(item.get("y")) is not None:
+                        frontier_valid += 1
+                ok_frontier = frontier_valid >= 2
+            if not ok_frontier:
+                problems.add("SCATTER_ENCODE_INVALID",
+                             f"{key} 的 encode.frontier 非法：若提供须为 ≥2 个有效有限坐标点"
+                             "（每项 {x, y, label?}）")
+
+
 def _check_r6_components(spec, problems):
-    """R6-A 组件静态门禁（<50ms）：假回测拦截 / 对数非正拦截 / 热力图维度对齐。"""
+    """组件静态门禁（<50ms）：假回测拦截 / 对数非正拦截 / 热力图维度对齐。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict):
@@ -1221,6 +1311,7 @@ def validate_spec(spec, *, receipts=None, expected_title=None, required_roles=No
     _check_scenario_matrices(spec, problems)
     _check_event_studies(spec, problems)
     _check_kline_charts(spec, problems)
+    _check_scatter_quadrants(spec, problems)
     _check_snapshot_budget(spec, problems)
     _check_research_contract(spec, problems, expected_title, notes)
     _check_custom_slots(spec, problems)

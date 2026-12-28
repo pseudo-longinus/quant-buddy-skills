@@ -4,14 +4,14 @@ slug: quant-buddy-view
 displayName: QuantBuddy 宽宝活页
 summary: 将量化分析与多媒体成果一键生成可分享的 QuantBuddy 活页与实时看板，支持实时数据绑定、自适应多端展示与持续原位更新。
 author: guanzhao
-version: 0.8.55
+version: 0.8.56
 description: |
   把量化分析结果，或用户已有的图片、HTML、PDF，发布成可公开分享、实时刷新的 QuantBuddy 活页或看板；也负责修改、复用、回滚已有活页，以及解读用户提供的活页链接。
   用户要求生成页面、看板、复盘、监控、画图、K线或回测展示，提供活页 URL，或显式输入 /qbv、/quant-buddy-view 时使用；单只 A 股的个股快页由 quant-buddy-skill 完成分析后交接本技能。明确只要文字回复时不使用。
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 0.8.55
+  version: 0.8.56
   author: guanzhao
   category: quant-finance
   tags: [quant, dashboard, formula-package, static-page, publish, visualization]

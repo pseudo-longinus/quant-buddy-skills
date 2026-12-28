@@ -13,7 +13,7 @@ compile_hybrid_spec(spec, out_file=...)：
 SSR 与水合的一致性：mount() 检测到 SSR 已产出 [data-qb-block] 时跳过重渲染，
 只对 QuantChart / BacktestChart 区块用 QBHybrid.renderElement 原位替换（补
 __qbChartConfig 与交互绑定），随后 initCharts / hydrate 全部复用运行时既有链路。
-R6-A 起允许修改 assets/hybrid-runtime.js（BacktestChart/HeatmapChart 等）：
+起允许修改 assets/hybrid-runtime.js（BacktestChart/HeatmapChart 等）：
 修改运行时须同步维护本编译器 SSR 一致性与 tests/ 下的回归测试
 （JS 运行时与 scripts/hybrid_backtest_math.py 参考实现 <1e-9 精度对照）。
 """
@@ -322,7 +322,7 @@ def _ssr_quant_chart(props):
     return "".join(parts)
 
 
-# ── R6-A：BacktestChart / HeatmapChart SSR（DOM 结构与 runtime 组件一一对应） ──
+# ── BacktestChart / HeatmapChart SSR（DOM 结构与 runtime 组件一一对应） ──
 _BT_RANGES_ALL = ["YTD", "3Y", "5Y", "ALL"]
 _BT_RANGES_VALID = ("YTD", "1Y", "3Y", "5Y", "ALL")
 _BT_METRIC_LABELS = {"ret": "区间收益", "annRet": "年化收益", "maxDD": "最大回撤",
@@ -574,7 +574,7 @@ def _ssr_heat_table(props):
             f'<p class="qbh-heat-note" data-qb-heat-note="">{_esc(" · ".join(note_parts))}</p></div>')
 
 
-# ── R6-B：TabGroup / ValuationGauge SSR（DOM 结构与 runtime COMPONENTS 一致） ──
+# ── TabGroup / ValuationGauge SSR（DOM 结构与 runtime COMPONENTS 一致） ──
 def _tab_children_grid(spec, children):
     """Tab 内 children 渲染（与 runtime tabChildGrid 同构：ref/layout.span 12 栅格）。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
@@ -728,7 +728,7 @@ def _ssr_valuation_gauge(props):
     return "".join(parts)
 
 
-# ── R6-C：SignalBoard / ScenarioMatrix SSR（DOM 结构与 runtime COMPONENTS 一致） ──
+# ── SignalBoard / ScenarioMatrix SSR（DOM 结构与 runtime COMPONENTS 一致） ──
 _SIG_STATUS = {"bullish": "偏多", "bearish": "偏空", "neutral": "中性",
                "warning": "警示", "triggered": "已触发", "watching": "观察中"}
 _SIG_LAGS = {"LIVE": "实时", "T0": "当日", "T-1": "T-1", "T+1": "T+1", "PERIOD": "报告期"}
@@ -837,7 +837,7 @@ def _ssr_scenario_matrix(props):
     return "".join(parts)
 
 
-# ── R6-D：EventStudyChart / KlineChart SSR（DOM 结构与 runtime COMPONENTS 一致） ──
+# ── EventStudyChart / KlineChart SSR（DOM 结构与 runtime COMPONENTS 一致） ──
 _KL_RANGES_VALID = ("60D", "120D", "250D", "ALL")
 _KL_RANGE_DAYS = {"60D": 60, "120D": 120, "250D": 250}
 
@@ -967,6 +967,96 @@ def _ssr_kline_chart(props):
     return "".join(parts)
 
 
+# ── ScatterQuadrant SSR（DOM 结构与 runtime COMPONENTS 一致） ─────────
+def _sq_axis_cfg(props, name):
+    axis = props.get(name) if isinstance(props.get(name), dict) else {}
+    return axis
+
+
+def _sq_div_name(axis):
+    divider = axis.get("divider") if isinstance(axis, dict) else None
+    if divider is not None and not isinstance(divider, bool):
+        try:
+            number = float(divider)
+        except (TypeError, ValueError):
+            number = None
+        if number is not None and math.isfinite(number):
+            return "指定值"
+    return "均值" if divider == "mean" else "中位数"
+
+
+def _sq_ax_label(axis):
+    """轴语义名：label（unit）—— format=pct 时不重复拼 %。"""
+    if not isinstance(axis, dict):
+        return ""
+    label = str(axis.get("label") or "")
+    unit = str(axis.get("unit") or "")
+    return f"{label}（{unit}）" if unit else label
+
+
+def _sq_fmt(value, axis):
+    """轴值展示：pct → 值%；multiple → 值x；默认 → 值 单位（runtime sqFmt 同口径）。"""
+    number = _finite(value)
+    if number is None:
+        return "—"
+    fmt = str(axis.get("format") or "") if isinstance(axis, dict) else ""
+    unit = str(axis.get("unit") or "") if isinstance(axis, dict) else ""
+    if fmt == "pct":
+        return f"{number:,.2f}%"
+    if fmt == "multiple":
+        return f"{number:,.2f}x"
+    return f"{number:,.2f}" + (f" {unit}" if unit else "")
+
+
+def _ssr_scatter_quadrant(props):
+    """ScatterQuadrant SSR：口径日期 / 轴语义 / 四象限分布与分界值摘要 / 跳过脚注直出。"""
+    encode = props.get("encode") if isinstance(props.get("encode"), dict) else {}
+    st = IBM.compute_scatter_quadrant_stats(encode,
+                                            _sq_axis_cfg(props, "xAxis"),
+                                            _sq_axis_cfg(props, "yAxis"))
+    x_axis, y_axis = _sq_axis_cfg(props, "xAxis"), _sq_axis_cfg(props, "yAxis")
+    parts = []
+    if props.get("readHint"):
+        parts.append(f'<p class="qbh-read-hint">{_esc(props["readHint"])}</p>')
+    parts.append('<div class="qbh-sq" data-qb-scatter-quadrant="">')
+    if props.get("subtitle"):
+        parts.append(f'<p class="qbh-sq-sub">{_esc(props["subtitle"])}</p>')
+    if not st["valid"]:
+        parts.append("</div>")
+        parts.append('<p class="qbh-sq-note">缺少可用的散点数据，无法渲染象限图。</p>')
+        return "".join(parts)
+    head = ('<div class="qbh-sq-head">'
+            f'<span class="qbh-sq-asof" data-qb-sq-asof="">数据口径 {_esc(props.get("asOf") or "")}</span>'
+            f'<span class="qbh-sq-axis">横轴 {_esc(_sq_ax_label(x_axis))} · '
+            f'纵轴 {_esc(_sq_ax_label(y_axis))}</span></div>')
+    parts.append(head)
+    quadrants = props.get("quadrants") if isinstance(props.get("quadrants"), dict) else {}
+    quad_html = []
+    for key in ("topLeft", "topRight", "bottomLeft", "bottomRight"):
+        label = str(quadrants.get(key) or "").strip()
+        if label:
+            quad_html.append(f'<span class="qbh-sq-quad" data-qb-sq-quad="{key}">{_esc(label)}</span>')
+    if quad_html:
+        parts.append('<div class="qbh-sq-quads" data-qb-sq-quads="">' + "".join(quad_html) + "</div>")
+    summary = [f"有效标的 {len(st['valid'])}",
+               f"右上 {st['counts']['topRight']}", f"左上 {st['counts']['topLeft']}",
+               f"右下 {st['counts']['bottomRight']}", f"左下 {st['counts']['bottomLeft']}",
+               f"X 分界 {_sq_fmt(st['xd'], x_axis)}（{_sq_div_name(x_axis)}）",
+               f"Y 分界 {_sq_fmt(st['yd'], y_axis)}（{_sq_div_name(y_axis)}）"]
+    if len(st["frontier"]) >= 2:
+        summary.append(f"前沿 {len(st['frontier'])} 点")
+    parts.append(f'<p class="qbh-sq-summary" data-qb-sq-summary="">{_esc(" · ".join(summary))}</p>')
+    if st["skipped"]:
+        parts.append(f'<p class="qbh-sq-skip" data-qb-sq-skip="">'
+                     f'已跳过 {st["skipped"]} 个缺失坐标点的标的，未计入统计与图形</p>')
+    highlights = [p["name"] for p in st["valid"] if p["highlight"]]
+    if highlights:
+        parts.append(f'<p class="qbh-sq-hl" data-qb-sq-hl="">高亮：{_esc("、".join(highlights))}</p>')
+    parts.append("</div>")
+    parts.append('<div class="qbh-chart" data-qb-chart=""></div>')
+    return "".join(parts)
+
+
 def _ssr_accordion_detail(props):
     open_attr = ' open=""' if props.get("open") is True else ""
     body = []
@@ -1012,6 +1102,7 @@ _SSR_BY_TYPE = {
     "ScenarioMatrix": _ssr_scenario_matrix,
     "EventStudyChart": _ssr_event_study_chart,
     "KlineChart": _ssr_kline_chart,
+    "ScatterQuadrant": _ssr_scatter_quadrant,
     "AccordionDetail": _ssr_accordion_detail,
     "CustomSlot": _ssr_custom_slot,
 }
@@ -1140,7 +1231,7 @@ function chartTable(opt) {
   try {
     var series = (opt.series || []).filter(function (s) { return Array.isArray(s.data); });
     if (!series.length) return null;
-    /* R6-A P1：BacktestChart 双 grid 下 opt.xAxis 是数组，取第一支 x 轴 */
+    /* P1：BacktestChart 双 grid 下 opt.xAxis 是数组，取第一支 x 轴 */
     var x0 = Array.isArray(opt.xAxis) ? opt.xAxis[0] : opt.xAxis;
     var xData = x0 && Array.isArray(x0.data) ? x0.data : null;
     var yCats = !xData && opt.yAxis && Array.isArray(opt.yAxis.data) ? opt.yAxis.data : null;
@@ -1185,10 +1276,10 @@ function boot() {
     Array.prototype.forEach.call(root.querySelectorAll('[data-qb-block]'), function (el) {
       blocks[el.getAttribute('data-qb-block')] = el;
     });
-    /* R6-B：TabGroup / ValuationGauge / QuantChart / BacktestChart 需运行时换装；
+    /* TabGroup / ValuationGauge / QuantChart / BacktestChart 需运行时换装；
        TabGroup 是容器，必须先换装顶层（按 DOM 深度排序），已被父级替换脱离
        文档的后代旧节点（isConnected=false）直接跳过，避免重复替换。 */
-    var swapTypes = {TabGroup: 1, ValuationGauge: 1, QuantChart: 1, BacktestChart: 1, EventStudyChart: 1, KlineChart: 1};
+    var swapTypes = {TabGroup: 1, ValuationGauge: 1, QuantChart: 1, BacktestChart: 1, EventStudyChart: 1, KlineChart: 1, ScatterQuadrant: 1};
     var domDepth = function (el) {
       var d = 0;
       while (el && el.parentNode) { d++; el = el.parentNode; }
