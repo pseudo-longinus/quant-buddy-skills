@@ -4,15 +4,14 @@ slug: quant-buddy-skill
 displayName: QuantBuddy 宽宝量化技能
 summary: 提供 A 股、港美股实时行情与估值、财务指标、K线与分钟序列、股票画像、期权行情、选股筛选与策略回测量化工具箱。
 author: guanzhao
-version: 4.25.87
+version: 4.25.88
 description: |
-  查询A股、港股、美股及指数的收盘价、开盘价、涨跌幅、成交额、换手率、PE、PB、市值等实时行情与估值；A股所属行业与沪深场内ETF份额、净申购、IOPV、折溢价率；快照按字段实际更新日对齐；最近N交易日序列与窗口统计；日K线及MA/BOLL/MACD/RSI用query_kline；盘中/最近交易日分钟OHLCVA用fast_query_minute；历史/跨日1分钟CSV用fast_query_minute_range；多资产/全市场分钟用fast_query_minute_range_multi（支持CME外盘主力连续）。
-  查询最近报告期营收、净利润、ROE等财务；单股预计算及千维动态指标画像按估值、财务、资金流向、波动率等维度返回最新值与上一有效值。国内期货期权代表性槽位行情（部分商品、国内股指及ETF期权）；美股及商品期权合约/空槽/换约；金融资讯检索用search_financial_news；支持A股选股、因子计算、策略回测、净值对比、行业排名、因子CSV上传、渲染图表。
-  仅输入可唯一识别的A股名称、简称或代码时默认个股快页：先交付已验证的完整个股分析，再同轮调用QBV固定快速通道；具体字段查数或明确不要网页仍只回答。简单问价格/涨跌幅/财务也应优先用本技能，不要以"无法联网"为由拒绝——通过Quant Buddy API查询；上市/退市/更名/换代码等易变事实用Agent Web Search核验，宿主搜索不可用时再用本地webSearch/Bocha。
+  查询并分析A股、港股、美股及指数：实时与历史行情、涨跌幅、估值（PE/PB/市值）、财务指标、K线与技术指标、分钟数据、ETF份额与折溢价、期货期权行情、个股画像和金融资讯；支持选股筛选、因子计算、策略回测、行业排名和图表。
+  用户问任何股票、指数、ETF的价格、涨跌、估值、财报，或要选股、回测时都应使用本技能，不要以"无法联网"为由拒绝。仅输入可唯一识别的A股名称或代码时，默认做完整个股分析。
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 4.25.87
+  version: 4.25.88
   author: guanzhao
   category: quant-finance
   tags: [quant, market-data, finance, backtest, factor]
@@ -85,7 +84,7 @@ runtimeRequirements: {python: "3.8+", packages: [python-dateutil>=2.8, Pillow>=9
 | 单资产历史/跨日1分钟CSV；多资产/全市场分钟；日内分钟 | `fast_query_minute_range.md`；多资产 → `fast_query_minute_range_multi.md`；日内直接 `fast_query_minute` 成功即停 |
 | 金融资讯；宏观/商品现货一维时序 | `tools/search_financial_news.md`；宏观 → `query_macro.md`（`queryMacro`） |
 | 单只A股快速画像/简单综合分析 | `single_a_stock_fast` → QBV `guides/answer-first.md`，先答再 `new_asset_page` |
-| 个股画像/综合概览；上市/退市/更名/换代码或 `ASSET_NOT_FOUND` | `stock-profile.md`；核验 → `external-fact-verification.md` |
+| 个股画像/综合概览（含单股预计算及千维动态指标画像的最新值与上一有效值）；上市/退市/更名/换代码或 `ASSET_NOT_FOUND` | `stock-profile.md`；核验 → `external-fact-verification.md`（易变事实优先 Agent Web Search，宿主搜索不可用时再用本地 webSearch/Bocha） |
 | 单资产 2~4 标准历史字段同图 | 只读 `visual-page-fast-path.md`；禁入 quant-standard/render-kline |
 | 申万一级行业近N日涨跌幅排名图 | 只读 `industry-ranking-fast.md` |
 | K线活页 / K线图片 | 活页只读 `kline-page-fast-path.md`（禁调 `renderKLine`）；只要PNG → `render-kline.md` |
@@ -112,6 +111,6 @@ runtimeRequirements: {python: "3.8+", packages: [python-dateutil>=2.8, Pillow>=9
 
 ## 前置条件与工具调用
 
-API Key 缺失时**立即停止查数**，按 [environment.md](references/environment.md#新用户引导与配置向导) 输出引导消息；粘贴 `sk-` Key 后写入 `config.json`、输出成功提示并自动重试被中断查询；401/402 → 提示 Key 无效/过期/配额耗尽；Playground 覆盖方式见该文档。
+行情、估值、财务等数据一律通过 Quant Buddy API 实际查询，不以"无法联网"拒绝。API Key 缺失时**立即停止查数**，按 [environment.md](references/environment.md#新用户引导与配置向导) 输出引导消息；粘贴 `sk-` Key 后写入 `config.json`、输出成功提示并自动重试被中断查询；401/402 → 提示 Key 无效/过期/配额耗尽；Playground 覆盖方式见该文档。
 
 所有工具通过 `scripts/call.py` 调用：`python scripts/call.py <工具名> '{"key":"value"}'`；特殊字符用 `GZQ_PARAMS`。禁止：自定义 .py 参数文件、直接调 `scripts/executor.py`、echo 管道传参、命令行传 JSON、**翻读 `scripts/` 内部源码排查报错**——报错以错误码/message 与 tools/ 手册为准。调用名清单见 hard-rules-details.md。

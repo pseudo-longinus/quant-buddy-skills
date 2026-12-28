@@ -68,6 +68,7 @@ SOFT_WARNING_CODES = frozenset({
     "QBS_SUBRECEIPT_REUSED_OFFLINE",      # R3-A M7: 同任务同合同公式验证子收据离线复用（0 网络请求、0 重复 RU）
     "TASK_LEDGER_AUDIT_MATERIALIZED",     # R4-M1: audit.json 缺失时由 QBS task-ledger 自动物化真实台账审计
     "FALLBACK_VERIFIED_HTML_REUSED",      # R4-M1: always_deliver 复用已过五视口验收的完整编译页做静态快照（不退化成骨架页）
+    "FALLBACK_COMPILED_HTML_REUSED",      # R7: always_deliver 复用最近一次编译成功的完整页（未过五视口）做保底静态交付
     "ALWAYS_DELIVER_SNAPSHOT_FREEZE_FAILED",  # R5: 复用完整页冻结自检未通过（残留实时凭证/LIVE 声明），降级为确定性骨架快照页
 })
 

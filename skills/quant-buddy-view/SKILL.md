@@ -4,14 +4,14 @@ slug: quant-buddy-view
 displayName: QuantBuddy 宽宝活页
 summary: 将量化分析与多媒体成果一键生成可分享的 QuantBuddy 活页与实时看板，支持实时数据绑定、自适应多端展示与持续原位更新。
 author: guanzhao
-version: 0.8.56
+version: 0.8.57
 description: |
   把量化分析结果，或用户已有的图片、HTML、PDF，发布成可公开分享、实时刷新的 QuantBuddy 活页或看板；也负责修改、复用、回滚已有活页，以及解读用户提供的活页链接。
   用户要求生成页面、看板、复盘、监控、画图、K线或回测展示，提供活页 URL，或显式输入 /qbv、/quant-buddy-view 时使用；单只 A 股的个股快页由 quant-buddy-skill 完成分析后交接本技能。明确只要文字回复时不使用。
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 0.8.56
+  version: 0.8.57
   author: guanzhao
   category: quant-finance
   tags: [quant, dashboard, formula-package, static-page, publish, visualization]
@@ -41,7 +41,7 @@ runtimeRequirements: {python: "3.8+", packages: [tree-sitter, PyMuPDF]}
 1. **单一 A 股简单综合分析**（无定制/额外指标/对比/多标的）：先按 [先答后建页](guides/answer-first.md) 完成 QBS 验证并发送完整非终止业务首答，再同轮 `static_page.py new_asset_page '{"task_id":...,"asset":"贵州茅台","user_query":...,"reply_mode":"page_followup"}'`（固定快页，自动生成前五章与 Grant）；宿主开启 `page_first_fast` 时页面 API 是主路径，页面 ready 先展示页面与前五章，Agent 补综合观察。
 2. **已有文件转活页** → 见下方专节（静态托管优先，高于查数与范式路由）。
 3. **已有页面解读 / 原位修改 / 恢复 V1** → 见下方「新会话路由」与专章锚点。
-4. **新建 `unmatched` 自建研究页（两步直出 V1）**：QBS 完整首答后执行 **`static_page.py prepare_bespoke`**（不建进度页；产出含签名凭证 build_context）→ 写中间内容片段（固定外框自动接管页头/页尾/内核/凭证）→ **`static_page.py ship_bespoke`**（装配编译+五视口验收+直出 v1+公网冒烟+预填回复；本地验收失败远端 0 写入）。**`prepare_bespoke` 按题型分层路由：看板型研究（筛选/对比/财报/盯盘/基差/市场状态/日历/复盘）默认写 `spec.json` 传 `ship_bespoke {"spec_file":...}` 走 `hybrid-v1` 直通发布（见 [hybrid-v1 规范](workflows/hybrid-v1-spec.md)），连续失败 2 次或极端交互无法表达才回退 `html_file`；策略复刻/归因、交互压力测试/模拟器/教育实验室、开放深度专题返 `bespoke` 手写 `content.html`。**详见 [tools/static_page.md](tools/static_page.md)、[bespoke 指南](guides/bespoke-page.md)；旧版本无这两个子命令时按下方新会话路由手写整页 + `upload`。**严禁 `verify_page` 返回 `code:0` 后再自写截图或反复微调。**
+4. **新建 `unmatched` 自建研究页（两步直出 V1）**：QBS 完整首答后执行 **`static_page.py prepare_bespoke`**（不建进度页；产出含签名凭证 build_context）→ 写中间内容片段（固定外框自动接管页头/页尾/内核/凭证）→ **`static_page.py ship_bespoke`**（装配编译+五视口验收+直出 v1+公网冒烟+预填回复；本地验收失败远端 0 写入）。**`prepare_bespoke` 按题型分层路由：看板型研究（筛选/对比/财报/盯盘/基差/市场状态/日历/复盘）默认写 `spec.json` 传 `ship_bespoke {"spec_file":...}` 走 `hybrid-v1` 直通发布（见 [hybrid-v1 规范](workflows/hybrid-v1-spec.md)），连续失败 2 次或极端交互无法表达才回退 `html_file`；策略复刻/归因、交互压力测试/模拟器/教育实验室、开放深度专题返 `bespoke` 手写 `content.html`。无平台实时数据时可传 `live_data_mode:"researched_static"` 走 LLM+联网公开来源静态页直出（见 [联网兜底](guides/researched-static-fallback.md)）。**详见 [tools/static_page.md](tools/static_page.md)、[bespoke 指南](guides/bespoke-page.md)；旧版本无这两个子命令时按下方新会话路由手写整页 + `upload`。**严禁 `verify_page` 返回 `code:0` 后再自写截图或反复微调。**
 
 ## 已有文件转活页（静态托管优先）
 
@@ -78,7 +78,7 @@ runtimeRequirements: {python: "3.8+", packages: [tree-sitter, PyMuPDF]}
 
 1. **中文参数走 @file 或环境变量**（Windows 命令行 GBK 截断）；签名/凭证不打印给用户。
 2. **公式必须先验证再注册**：fork v2 由 `publish_workflow.py` 按 review 自动 `validate_package_set`，不得绕过 plan 单独注册；跨资产公式未审核或水位输出无明确算法与正整数窗口时发布器拒绝。
-3. **具体资产必须先验证再解释或路由**：按「Trace → `resolve_asset_data` → 最小验证 → 路由」顺序；不得按记忆推断可取数；字段缺失不得扩大为资产不可用。标的查无或主体无法唯一确认时，纯文字说明并索要准确名称/代码；宿主要求出页严禁为臆测关联标的建页。
+3. **具体资产必须先验证再解释或路由**：按「Trace → `resolve_asset_data` → 最小验证 → 路由」顺序；不得按记忆推断可取数；字段缺失不得扩大为资产不可用。指代不明/名称歧义无法确认是哪个主体时，纯文字说明并索要准确名称/代码，不为臆测关联标的建页；主体明确但 QBS 平台未收录/无数据（如未收录美股、新股、海外监管案例、宏观专题）或实时取数非系统级失败时，用户/宿主要求活页不得只回纯文字或交空壳页——用宿主 Web Search 取可溯源公开信息，走 `prepare_bespoke(live_data_mode:"researched_static")→ship_bespoke` 生成带 SNAPSHOT 角标与 `data-qb-sources` 来源区的静态活页（见 [联网兜底](guides/researched-static-fallback.md)）；401/402/配额等系统错误仍不出页。
 4. **`templates` 摘要必须覆盖全部候选**：`items_summary` 条目数必须等于 `item_count`（去重后真实数量），不得只看部分候选就判 `unmatched`；返回 `TEMPLATES_PERSIST_FAILED`/`TEMPLATES_RESPONSE_SHAPE_UNEXPECTED` 时如实说明候选未完整确认、暂缓路由判断，不得通过重复调用 `templates` 来补救；重试仅限明确瞬时网络失败且限一次。
 5. **普通建页前必须先查范式卡并显式确认路由**：`new_page` 校验完整候选并绑定路由；fork 必须声明 `borrow_mode`（inherit/inherit_augment/compose），一经判定不得改判 unmatched；`build_dashboard` 对 fork/inherit* 与新任务 unmatched 均禁整页构建，`emit:"panel_block"` 仅是局部产物；unmatched 整页一律模型手写 bespoke。
 6. **直接命中立即发链接**：`templates` 精确命中时，普通渠道的**下一条用户可见消息必须立即发送现成 `download_url/public_url`，中间不允许任何工具调用**；`delivery_policy.emit_intermediate_url=false`（`feishu-group`）禁止发送，直接 `direct_deliver` 补维度证据；只有 `agent_reply_contract.terminal=true && operation=direct_finalize` 才允许收口，`valid=true` 后立即最终回复且不再调用工具。

@@ -508,12 +508,90 @@ function normalizeGrantData(kind, data) {
       });
       if (seriesRows.length) return seriesRows;
     }
+    var cleanName = function (raw) {
+      var s = String(raw || '').trim();
+      return /[A-Za-z]_[A-Za-z]/.test(s) ? s.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim() : s;
+    };
+    var metricLabel = function (intent) {
+      var map = {
+        PE_TTM: '市盈率 (TTM)', PE_LYR: '市盈率 (LYR)', PS_TTM: '市销率 (TTM)',
+        PB: '市净率 (PB)', PB_MRQ: '市净率 (PB)', PCF_TTM: '市现率 (TTM)',
+        EV_EBITDA: 'EV/EBITDA', ROE: '净资产收益率 (ROE)', ROE_TTM: '净资产收益率 (ROE)',
+        DIVIDEND_YIELD: '股息率', MARKET_CAP: '总市值', CLOSE: '收盘价', PCT_CHG: '涨跌幅'
+      };
+      var key = String(intent || '').trim();
+      return map[key.toUpperCase()] || key;
+    };
+    var fixUnit = function (unit, ticker) {
+      var u = unit == null ? '' : String(unit).trim();
+      var tk = String(ticker || '').trim();
+      if (u === '元') {
+        if (/\.(?:O|N|A|US|NASDAQ|NYSE)$/i.test(tk)) return '美元';
+        if (/^(?:HK\d+)|\.HK$/i.test(tk)) return '港元';
+      }
+      return u;
+    };
+    var fmtSnapVal = function (val) {
+      if (val == null || val === '') return '—';
+      if (typeof val === 'number' && isFinite(val)) {
+        if (Math.abs(val) >= 1e4) return val.toLocaleString(undefined, {maximumFractionDigits: 2});
+        return (val % 1 !== 0) ? val.toFixed(2) : String(val);
+      }
+      return val;
+    };
+    if (results.length >= 2 && results.length <= 6) {
+      var assetCols = results.map(function (r) {
+        return {
+          label: cleanName(r.asset_name || r.ticker || r.asset_intent),
+          ticker: r.ticker || '',
+          fields: r.fields || []
+        };
+      });
+      var metricOrder = [], metricMap = new Map();
+      assetCols.forEach(function (a) {
+        a.fields.forEach(function (f) {
+          var key = String(f.intent || '').trim();
+          if (!key) return;
+          if (!metricMap.has(key)) {
+            metricOrder.push(key);
+            metricMap.set(key, {units: new Set(), dates: new Set(), cells: {}});
+          }
+          var entry = metricMap.get(key);
+          var u = fixUnit(f.unit, a.ticker);
+          if (u) entry.units.add(u);
+          var d = f.date ? fmtDate(f.date) : '';
+          if (d) entry.dates.add(d);
+          entry.cells[a.label] = {val: fmtSnapVal(f.value), unit: u, date: d};
+        });
+      });
+      var pivotRows = metricOrder.map(function (key) {
+        var entry = metricMap.get(key);
+        var units = Array.from(entry.units);
+        var dates = Array.from(entry.dates);
+        var uniformUnit = units.length === 1 ? units[0] : '';
+        var uniformDate = dates.length === 1 ? dates[0] : '';
+        var row = {'指标': metricLabel(key)};
+        assetCols.forEach(function (a) {
+          var c = entry.cells[a.label];
+          if (!c) { row[a.label] = '—'; return; }
+          var text = String(c.val);
+          if (!uniformUnit && c.unit && text !== '—') text += ' ' + c.unit;
+          if (!uniformDate && c.date && text !== '—') text += ' (' + c.date + ')';
+          row[a.label] = text;
+        });
+        row['单位'] = uniformUnit || (units.length ? units.join('/') : '—');
+        row['观察日'] = uniformDate || (dates.length ? '见各列' : '—');
+        return row;
+      });
+      if (pivotRows.length) return pivotRows;
+    }
     var multi = results.length > 1, rows = [];
     results.forEach(function (r) {
-      var name = r.asset_name || r.ticker || r.asset_intent;
+      var name = cleanName(r.asset_name || r.ticker || r.asset_intent);
       (r.fields || []).forEach(function (f) {
         var row = multi ? {'标的': name} : {};
-        row['指标'] = f.intent; row['值'] = f.value; row['单位'] = f.unit; row['日期'] = f.date;
+        row['指标'] = metricLabel(f.intent); row['值'] = fmtSnapVal(f.value);
+        row['单位'] = fixUnit(f.unit, r.ticker); row['日期'] = f.date;
         rows.push(row);
       });
     });
@@ -2203,14 +2281,100 @@ def _normalize_grant_data(kind, data):
                 series_rows.extend(by_date[date] for date in date_order)
             if series_rows:
                 return series_rows
+        def _clean_name(raw):
+            s = str(raw or "").strip()
+            return re.sub(r"\s+", " ", re.sub(r"_+", " ", s)).strip() if re.search(r"[A-Za-z]_[A-Za-z]", s) else s
+
+        def _metric_label(intent):
+            labels = {
+                "PE_TTM": "市盈率 (TTM)", "PE_LYR": "市盈率 (LYR)", "PS_TTM": "市销率 (TTM)",
+                "PB": "市净率 (PB)", "PB_MRQ": "市净率 (PB)", "PCF_TTM": "市现率 (TTM)",
+                "EV_EBITDA": "EV/EBITDA", "ROE": "净资产收益率 (ROE)", "ROE_TTM": "净资产收益率 (ROE)",
+                "DIVIDEND_YIELD": "股息率", "MARKET_CAP": "总市值", "CLOSE": "收盘价", "PCT_CHG": "涨跌幅",
+            }
+            key = str(intent or "").strip()
+            return labels.get(key.upper(), key)
+
+        def _fix_unit(unit, ticker):
+            u = "" if unit is None else str(unit).strip()
+            tk = str(ticker or "").strip()
+            if u == "元":
+                if re.search(r"\.(?:O|N|A|US|NASDAQ|NYSE)$", tk, re.I):
+                    return "美元"
+                if re.search(r"^(?:HK\d+)|\.HK$", tk, re.I):
+                    return "港元"
+            return u
+
+        def _fmt_snap_val(val):
+            if val is None or val == "":
+                return "—"
+            if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+                if abs(val) >= 1e4:
+                    return f"{val:,.2f}".rstrip("0").rstrip(".")
+                return f"{val:.2f}" if (val % 1 != 0) else str(val)
+            return val
+
+        def _fmt_d(raw):
+            s = str(raw or "").strip()
+            return f"{s[:4]}-{s[4:6]}-{s[6:]}" if len(s) == 8 and s.isdigit() else s
+
+        if 2 <= len(results) <= 6:
+            asset_cols = [
+                {
+                    "label": _clean_name(r.get("asset_name") or r.get("ticker") or r.get("asset_intent")),
+                    "ticker": r.get("ticker") or "",
+                    "fields": r.get("fields") or [],
+                }
+                for r in results
+            ]
+            metric_order, metric_map = [], {}
+            for a in asset_cols:
+                for f in a["fields"]:
+                    key = str(f.get("intent") or "").strip()
+                    if not key:
+                        continue
+                    if key not in metric_map:
+                        metric_order.append(key)
+                        metric_map[key] = {"units": [], "dates": [], "cells": {}}
+                    entry = metric_map[key]
+                    u = _fix_unit(f.get("unit"), a["ticker"])
+                    if u and u not in entry["units"]:
+                        entry["units"].append(u)
+                    d = _fmt_d(f.get("date")) if f.get("date") else ""
+                    if d and d not in entry["dates"]:
+                        entry["dates"].append(d)
+                    entry["cells"][a["label"]] = {"val": _fmt_snap_val(f.get("value")), "unit": u, "date": d}
+            pivot_rows = []
+            for key in metric_order:
+                entry = metric_map[key]
+                units, dates = entry["units"], entry["dates"]
+                uniform_unit = units[0] if len(units) == 1 else ""
+                uniform_date = dates[0] if len(dates) == 1 else ""
+                row = {"指标": _metric_label(key)}
+                for a in asset_cols:
+                    c = entry["cells"].get(a["label"])
+                    if not c:
+                        row[a["label"]] = "—"
+                        continue
+                    text = str(c["val"])
+                    if not uniform_unit and c["unit"] and text != "—":
+                        text += " " + c["unit"]
+                    if not uniform_date and c["date"] and text != "—":
+                        text += f" ({c['date']})"
+                    row[a["label"]] = text
+                row["单位"] = uniform_unit or ("/".join(units) if units else "—")
+                row["观察日"] = uniform_date or ("见各列" if dates else "—")
+                pivot_rows.append(row)
+            if pivot_rows:
+                return pivot_rows
         rows = []
         multi = len(results) > 1
         for r in results:
-            name = r.get("asset_name") or r.get("ticker") or r.get("asset_intent")
+            name = _clean_name(r.get("asset_name") or r.get("ticker") or r.get("asset_intent"))
             for f in (r.get("fields") or []):
                 row = {"标的": name} if multi else {}
-                row.update({"指标": f.get("intent"), "值": f.get("value"),
-                            "单位": f.get("unit"), "日期": f.get("date")})
+                row.update({"指标": _metric_label(f.get("intent")), "值": _fmt_snap_val(f.get("value")),
+                            "单位": _fix_unit(f.get("unit"), r.get("ticker")), "日期": f.get("date")})
                 rows.append(row)
         return rows or data
     if k == "composition_select":

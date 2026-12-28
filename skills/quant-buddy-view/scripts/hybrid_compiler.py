@@ -13,7 +13,7 @@ compile_hybrid_spec(spec, out_file=...)：
 SSR 与水合的一致性：mount() 检测到 SSR 已产出 [data-qb-block] 时跳过重渲染，
 只对 QuantChart / BacktestChart 区块用 QBHybrid.renderElement 原位替换（补
 __qbChartConfig 与交互绑定），随后 initCharts / hydrate 全部复用运行时既有链路。
-起允许修改 assets/hybrid-runtime.js（BacktestChart/HeatmapChart 等）：
+R6-A 起允许修改 assets/hybrid-runtime.js（BacktestChart/HeatmapChart 等）：
 修改运行时须同步维护本编译器 SSR 一致性与 tests/ 下的回归测试
 （JS 运行时与 scripts/hybrid_backtest_math.py 参考实现 <1e-9 精度对照）。
 """
@@ -322,7 +322,7 @@ def _ssr_quant_chart(props):
     return "".join(parts)
 
 
-# ── BacktestChart / HeatmapChart SSR（DOM 结构与 runtime 组件一一对应） ──
+# ── R6-A：BacktestChart / HeatmapChart SSR（DOM 结构与 runtime 组件一一对应） ──
 _BT_RANGES_ALL = ["YTD", "3Y", "5Y", "ALL"]
 _BT_RANGES_VALID = ("YTD", "1Y", "3Y", "5Y", "ALL")
 _BT_METRIC_LABELS = {"ret": "区间收益", "annRet": "年化收益", "maxDD": "最大回撤",
@@ -574,7 +574,7 @@ def _ssr_heat_table(props):
             f'<p class="qbh-heat-note" data-qb-heat-note="">{_esc(" · ".join(note_parts))}</p></div>')
 
 
-# ── TabGroup / ValuationGauge SSR（DOM 结构与 runtime COMPONENTS 一致） ──
+# ── R6-B：TabGroup / ValuationGauge SSR（DOM 结构与 runtime COMPONENTS 一致） ──
 def _tab_children_grid(spec, children):
     """Tab 内 children 渲染（与 runtime tabChildGrid 同构：ref/layout.span 12 栅格）。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
@@ -728,7 +728,7 @@ def _ssr_valuation_gauge(props):
     return "".join(parts)
 
 
-# ── SignalBoard / ScenarioMatrix SSR（DOM 结构与 runtime COMPONENTS 一致） ──
+# ── R6-C：SignalBoard / ScenarioMatrix SSR（DOM 结构与 runtime COMPONENTS 一致） ──
 _SIG_STATUS = {"bullish": "偏多", "bearish": "偏空", "neutral": "中性",
                "warning": "警示", "triggered": "已触发", "watching": "观察中"}
 _SIG_LAGS = {"LIVE": "实时", "T0": "当日", "T-1": "T-1", "T+1": "T+1", "PERIOD": "报告期"}
@@ -837,7 +837,7 @@ def _ssr_scenario_matrix(props):
     return "".join(parts)
 
 
-# ── EventStudyChart / KlineChart SSR（DOM 结构与 runtime COMPONENTS 一致） ──
+# ── R6-D：EventStudyChart / KlineChart SSR（DOM 结构与 runtime COMPONENTS 一致） ──
 _KL_RANGES_VALID = ("60D", "120D", "250D", "ALL")
 _KL_RANGE_DAYS = {"60D": 60, "120D": 120, "250D": 250}
 
@@ -967,7 +967,7 @@ def _ssr_kline_chart(props):
     return "".join(parts)
 
 
-# ── ScatterQuadrant SSR（DOM 结构与 runtime COMPONENTS 一致） ─────────
+# ── R6-E：ScatterQuadrant SSR（DOM 结构与 runtime COMPONENTS 一致） ─────────
 def _sq_axis_cfg(props, name):
     axis = props.get(name) if isinstance(props.get(name), dict) else {}
     return axis
@@ -1231,7 +1231,7 @@ function chartTable(opt) {
   try {
     var series = (opt.series || []).filter(function (s) { return Array.isArray(s.data); });
     if (!series.length) return null;
-    /* P1：BacktestChart 双 grid 下 opt.xAxis 是数组，取第一支 x 轴 */
+    /* R6-A P1：BacktestChart 双 grid 下 opt.xAxis 是数组，取第一支 x 轴 */
     var x0 = Array.isArray(opt.xAxis) ? opt.xAxis[0] : opt.xAxis;
     var xData = x0 && Array.isArray(x0.data) ? x0.data : null;
     var yCats = !xData && opt.yAxis && Array.isArray(opt.yAxis.data) ? opt.yAxis.data : null;
@@ -1276,7 +1276,7 @@ function boot() {
     Array.prototype.forEach.call(root.querySelectorAll('[data-qb-block]'), function (el) {
       blocks[el.getAttribute('data-qb-block')] = el;
     });
-    /* TabGroup / ValuationGauge / QuantChart / BacktestChart 需运行时换装；
+    /* R6-B：TabGroup / ValuationGauge / QuantChart / BacktestChart 需运行时换装；
        TabGroup 是容器，必须先换装顶层（按 DOM 深度排序），已被父级替换脱离
        文档的后代旧节点（isConnected=false）直接跳过，避免重复替换。 */
     var swapTypes = {TabGroup: 1, ValuationGauge: 1, QuantChart: 1, BacktestChart: 1, EventStudyChart: 1, KlineChart: 1, ScatterQuadrant: 1};
@@ -1386,6 +1386,41 @@ def _wrap_page_block(root_html):
             f'data-block-purpose="{HYBRID_PAGE_BLOCK_PURPOSE}">{root_html}</section>')
 
 
+def _sources_section_html(spec):
+    """spec 顶层 sources（公开来源清单）→ SSR 规范 <section data-qb-sources> 区块。
+
+    researched_static 直通档要求页面带可见公开来源区；hybrid-v1 原生组件不含该
+    区块，spec 带 sources 数组时在页尾主内容区自动渲染，供发布门禁与来源收据
+    自动提取使用。无效条目（非 http(s) 链接）静默跳过，全无效返回空串。
+    """
+    raw = spec.get("sources") if isinstance(spec, dict) else None
+    if not isinstance(raw, list):
+        return ""
+    rows = []
+    for item in raw[:12]:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not re.match(r"^https?://", url):
+            continue
+        title = str(item.get("title") or url).strip()[:120]
+        publisher = str(item.get("publisher") or "").strip()[:60]
+        published_at = str(item.get("published_at") or "").strip()[:10]
+        supports = str(item.get("supports") or "").strip()[:200]
+        row = '<a href="%s" target="_blank" rel="noopener">%s</a>' % (_esc_attr(url), _esc(title))
+        if supports:
+            row += "：" + _esc(supports)
+        meta = " · ".join(part for part in (publisher, published_at) if part)
+        if meta:
+            row += "（%s）" % _esc(meta)
+        rows.append("<li>%s</li>" % row)
+    if not rows:
+        return ""
+    return ('<section data-qb-sources class="qbh-sources"><h2>数据来源</h2>'
+            '<ol>%s</ol><p class="qbh-sources-note">本页数据整理自上述公开来源，'
+            '未经实时数据验证。</p></section>' % "".join(rows))
+
+
 def build_fragment(spec, active_style=None):
     """spec → 中间业务片段（root div + SSR 快照 + CSS + runtime + 引导）。
 
@@ -1400,6 +1435,9 @@ def build_fragment(spec, active_style=None):
     root_html = _render_element(spec, str(spec.get("root") or ""))
     if active_style:
         root_html = _wrap_page_block(root_html)
+    sources_html = _sources_section_html(spec)
+    if sources_html:
+        root_html = root_html + "\n" + sources_html
     css = COMPONENTS_CSS_PATH.read_text(encoding="utf-8").strip()
     custom_css = _custom_slot_css(spec)
     theme_css = "" if active_style else _theme_style_override(theme)

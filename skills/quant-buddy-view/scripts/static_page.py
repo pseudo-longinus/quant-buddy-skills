@@ -8185,7 +8185,7 @@ def _finalize_public_publication(params, stages, result, public_url, verified):
                     inferred_mode = 'unknown'
             mode_params.setdefault('live_data_mode', inferred_mode)
             _attach_reply_data_contract(result,mode_params)
-            if result.get("live_data_mode") in ("verified_snapshot", "researched_static"):
+            if result.get("live_data_mode") in ("verified_snapshot", "researched_static", "static_content_only"):
                 degraded_flag = published.get("degraded_live_fallback") is True
                 if not degraded_flag and params.get("task_id") and result.get("page_id"):
                     try:

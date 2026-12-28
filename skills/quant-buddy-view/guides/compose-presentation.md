@@ -21,12 +21,12 @@ Compose Presentation Mode 让模型负责首屏叙事和布局，数据面板仍
 
 ```html
 <style>
-.qb-hero{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.hero-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 </style>
 <main data-qb-page-design="compose-bespoke-v1">
   <h1>标题</h1>
   <p data-qb-summary>一句话结论，说明研究对象、窗口和核心差异。</p>
-  <div class="qb-hero">
+  <div class="hero-grid">
     <div data-qb-metric>指标一</div>
     <div data-qb-metric>指标二</div>
     <div data-qb-metric>指标三</div>

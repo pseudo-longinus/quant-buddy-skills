@@ -8,6 +8,8 @@
 
 新建 bespoke 同样遵守 [自建质量底线](self-build-quality.md)：主内容结构来自用户问题，正文根及语义节点声明设计检查标记；采用自定义布局不能跳过桌面/手机截图与发布验收。已有 HTML 迁移仍遵守下面的原样保留合同。
 
+> **保留前缀边界（foundation 注入样式）**：编译期会注入 `assets/bespoke-foundation.css`（整体在 `@layer qb-foundation` 内，作者未分层样式稳赢）。平台保留 `qb-*` 类名前缀与 `data-qb-*` / `data-qbv-*` 属性命名空间；自定义类名/属性请勿撞名（如自拟 `.qb-grid` 会与平台同名规则半覆盖——线上曾因此把 6 张卡片挤成 89px 宽竖条）。作者布局容器请用非保留前缀（如 `.hero-grid`、`.layout-*`）。桌面端验收会对"模块/网格子项过窄、图表容器过窄、网格右侧大面积空轨"给出挤压软告警（LAYOUT_SQUEEZE_*，只进 warnings 不拦截），命中即优先检查是否撞名或漏写布局属性。
+
 > **凭证字典（编译时自动注入，勿手抄签名）**：`window.__QB_CREDENTIALS__ = { endpoint: "https://.../skill", roles: { "<role_id>": { kind: "package"|"grant", id: "...", signature: "..." } } }`
 > 取数直接用 `CRED.roles.<role_id>.id/.signature` 与顶层 `endpoint`，不要翻源码找签名。
 > 独立运行 `compile_bespoke_page.py` 且参数含 `task_id` 而未显式传 `credentials` 时，自动读取该任务 bespoke-build-context.json 注入同一结构（找不到则静默跳过）。

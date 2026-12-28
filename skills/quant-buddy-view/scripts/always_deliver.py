@@ -88,6 +88,82 @@ _SPEC_CREDENTIAL_KEYS = ("credentialRole", "role", "grant_id", "package_id", "si
 _CRED_STUB = '<script id="qb-credentials-bootstrap">window.__QB_CREDENTIALS__={endpoint:"",roles:{}};</script>'
 
 
+def _last_compiled_full_html(task, build_context):
+    """R7：无 verify_page 过检记录时，回退复用最近一次编译成功的完整 HTML。
+
+    本地五视口细节微调（字号/小布局项）耗尽预算进入 always_deliver 时，任务目录
+    里已有 _ship_compile 成功编译出的完整业务页（无编译错误、含 <main> 正文）。
+    按 bespoke-build-context 登记的 last_compiled_html 与 canonical
+    bespoke/compiled.html 两个候选定位；校验存在、≥800 字节、含 <main 与
+    </html>、无未替换的 QB_SHARED_SHELL_ 占位符。返回 (html, "") 或 None
+    （第二元素与 _verified_full_html 对齐：无快照日期，run() 取当天作快照日期）。
+    """
+    if not reuse_verified_enabled():
+        return None
+    candidates = []
+    record = (build_context or {}).get("last_compiled_html")
+    if isinstance(record, dict) and str(record.get("file") or "").strip():
+        candidates.append(str(record.get("file")).strip())
+    try:
+        candidates.append(str(C.task_temp_path(task, "bespoke/compiled.html")))
+    except (OSError, ValueError):
+        pass
+    seen = set()
+    for raw in candidates:
+        if raw in seen:
+            continue
+        seen.add(raw)
+        path = Path(raw)
+        try:
+            raw_bytes = path.read_bytes()
+        except OSError:
+            continue
+        if len(raw_bytes) < _MIN_REUSED_HTML_BYTES:
+            continue
+        html = raw_bytes.decode("utf-8", errors="replace")
+        low = html.lower()
+        if "</html>" not in low or "<main" not in low:
+            continue
+        if "qb_shared_shell_" in low:
+            continue  # 未替换占位符 = 编译未完成，不能当完整页复用
+        return html, ""
+    return None
+
+
+def _inject_researched_sources(html, sources):
+    """复用完整页缺公开来源区时，按已登记来源清单注入 <section data-qb-sources>。
+
+    researched_static 发布门禁要求页面带可见公开来源区；复用页没有该区块时按
+    来源清单在 </body> 前补一节规范来源列表（标题+链接+发布方+发布日期）。
+    """
+    text = str(html or "")
+    if "data-qb-sources" in text or not sources:
+        return text
+    import html as _html
+    rows = []
+    for item in (sources or [])[:12]:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not url.startswith("http"):
+            continue
+        title = str(item.get("title") or url).strip() or url
+        publisher = str(item.get("publisher") or "").strip()
+        published_at = str(item.get("published_at") or "").strip()
+        meta = " · ".join(part for part in (publisher, published_at) if part)
+        rows.append('<li><a href="%s">%s</a>%s</li>' % (
+            _html.escape(url, quote=True), _html.escape(title),
+            ("（%s）" % _html.escape(meta)) if meta else ""))
+    if not rows:
+        return text
+    section = ('<section data-qb-sources><h2>数据来源</h2><ol>%s</ol>'
+               '<p>本页数据整理自上述公开来源，未经实时数据验证。</p></section>' % "".join(rows))
+    match = re.search(r"</body\s*>", text, re.I)
+    if match:
+        return text[:match.start()] + section + text[match.start():]
+    return text + section
+
+
 def _is_hybrid_v1_page(html):
     """识别 hybrid-v1 编译页：render-engine 标记 + qb-hybrid-spec JSON script 双条件。"""
     return _HYBRID_ENGINE_MARK in html and 'id="qb-hybrid-spec"' in html
@@ -471,27 +547,88 @@ def _resolve_title(task, plan, params, query):
     return (text + " · 研究快照页") if text else "研究快照页"
 
 
+def _reply_topic(plan, contract):
+    """从可得上下文提取真实研究主题（计划标题 → 页面上下文 → 范围语义）。"""
+    scope = (plan or {}).get("target_scope") or {}
+    topic = str((plan or {}).get("title") or "").strip()
+    if not topic:
+        topic = str((contract.get("page_context") or {}).get("page_title") or "").strip()
+    if not topic:
+        parts = [str(scope.get("asset") or "").strip(), str(scope.get("name") or "").strip()]
+        members = scope.get("members") or scope.get("assets") or []
+        if isinstance(members, list) and members:
+            parts.append("、".join(str(item) for item in members[:6]))
+        topic = "、".join(part for part in parts if part)
+    topic = re.sub(r"\s+", " ", str(topic or "")).strip()
+    return topic or "当前研究主题"
+
+
+def _reply_modules(contract, plan):
+    """模块清单：页面上下文 core_sections 优先，缺省回退到可读的保底模块名。"""
+    modules = [str(item).strip() for item in ((contract.get("page_context") or {}).get("core_sections") or [])
+               if str(item).strip()]
+    if not modules:
+        for panel in (plan or {}).get("panels") or []:
+            title = str(panel.get("title") or "").strip() if isinstance(panel, dict) else ""
+            if title and title not in modules:
+                modules.append(title)
+    return (modules[:6] or ["研究范围与核验方法"])
+
+
 def contract_reply(plan, contract, live):
     """Contract-conformant reply for a degraded/finish delivery.
 
     Shared by the host finisher (finish_research_delivery) and the fallback
     exit: the sealed agent_reply_contract validates this exact shape (final
     share-link block, per-mode auto-refresh disclosure, honest scope).
+
+    R7：从计划标题/目标范围/页面上下文提取真实研究主题与模块清单生成具体业务
+    摘要，不再输出「具体覆盖范围以核验记录为准」式占位空话；同一回复内不混用
+    「待核验」与「已核验完成」矛盾措辞。
     """
-    kind=plan['delivery_kind']
-    modules=(contract.get('page_context') or {}).get('core_sections') or ['研究范围与核验方法']
-    intro={'methodology':'本页为研究方法说明，数据待补；已交付策略、缺口与核验方法。',
-           'partial_research':'已交付部分研究成果，部分数据待补。'}.get(kind,'已交付研究成果，具体覆盖范围以核验记录为准。')
-    mode={'verified_snapshot':'页面为已验证快照，不会自动刷新。','static_content_only':'页面为静态展示，不会自动刷新。',
-          'live':'已核验自动取数能力。','mixed':'页面含实时与静态内容，按各字段日期与状态查看。','researched_static':'页面来自公开来源研究，未能实时验证。'}.get(live,'页面自动更新能力待核验。')
-    url=contract['public_url']
-    label=contract.get('delivery_link_label') or ('策略与核验方法研究页' if kind=='methodology' else {'verified_snapshot':'可分享静态研究页','static_content_only':'可分享静态研究页','live':'可分享实时活页','mixed':'可分享活页（部分实时、部分静态）','researched_static':'可分享研究静态页（公开来源）'}.get(live,'可分享研究页（数据模式待核验）'))
-    reply='**'+str(plan.get('title') or '策略研究与核验方法')+'**\n\n**一句话总结**：'+intro+'\n\n'
-    reply+='## 这份活页做了什么\n\n保留原始研究条件，呈现已核验内容及尚未完成的部分。\n\n'
-    reply+='## 核心模块\n\n'+'\n'.join('- '+str(module) for module in modules)+'\n\n'
-    reply+='## 重点怎么看\n\n逐项核对范围、价格基准、单位、实际观察日与排序。未验证条件保留缺口。\n\n'
-    reply+='## 能力边界\n\n'+intro+' '+mode+' 未取得完整证据不能证明符合条件为零；不构成投资建议。\n\n'
-    reply+='## 公开链接\n\n活页链接见回复末尾。\n\n'+label+'：['+url+']('+url+')\n若效果不满意，页面可进一步升级'
+    kind = plan['delivery_kind']
+    topic = _reply_topic(plan, contract)
+    modules = _reply_modules(contract, plan)
+    module_names = '、'.join(modules)
+    if kind == 'methodology':
+        intro = '本页为研究方法说明，数据待补；已围绕%s整理研究范围、口径与核验方法。' % topic
+        did = ('围绕%s搭建研究框架：分节呈现研究范围、核验方法与数据缺口；'
+               '数据补齐后可在同一链接原位更新为结果页。' % topic)
+        howto = ('先读研究范围与核验方法，再核对数据缺口清单；'
+                 '引用任何数字前先确认页面标注的观察日与口径。')
+    elif live == 'researched_static':
+        intro = '已围绕%s基于公开来源整理%s等模块的研究内容。' % (topic, module_names)
+        did = ('围绕%s按公开来源完成%s等模块梳理：页面各模块以SNAPSHOT静态口径标注，'
+               '关键信息附来源标题、发布方与发布日期；查无实据的部分明确标注为证据缺口，不做臆测。'
+               % (topic, module_names))
+        howto = ('按模块顺序阅读：%s。引用数字时先看旁边标注的来源与发布日期，'
+                 '并区分「公开来源整理」与「实时验证」两类信息。' % module_names)
+    elif kind == 'partial_research':
+        intro = '已围绕%s交付部分研究成果（%s），未能核验的部分在页面如实标注。' % (topic, module_names)
+        did = ('围绕%s呈现%s等模块：已核验数据附观察日与口径，未核验缺口单列，'
+               '不在无证据处填数。' % (topic, module_names))
+        howto = ('按模块顺序阅读：%s。逐项核对范围、价格基准、单位与实际观察日后再引用数字。'
+                 % module_names)
+    else:
+        intro = '已围绕%s交付研究成果，按%s等模块呈现对应内容与口径。' % (topic, module_names)
+        did = ('围绕%s组织%s等模块：先给结论与关键数字，再逐模块给口径、数据日期与解读要点。'
+               % (topic, module_names))
+        howto = ('按模块顺序阅读：%s。逐项核对范围、价格基准、单位与实际观察日后再引用数字。'
+                 % module_names)
+    mode = {'verified_snapshot': '页面为已验证数据快照，不会自动刷新。',
+            'static_content_only': '页面为静态展示，不会自动刷新。',
+            'live': '已核验自动取数能力，页面按数据配置持续刷新。',
+            'mixed': '页面含实时与静态内容，按各字段日期与状态查看。',
+            'researched_static': '页面基于标注发布日期的公开来源整理，未经实时数据验证，不会自动刷新。'
+            }.get(live, '页面自动更新能力待核验。')
+    url = contract['public_url']
+    label = contract.get('delivery_link_label') or ('策略与核验方法研究页' if kind == 'methodology' else {'verified_snapshot': '可分享静态研究页', 'static_content_only': '可分享静态研究页', 'live': '可分享实时活页', 'mixed': '可分享活页（部分实时、部分静态）', 'researched_static': '可分享研究静态页（公开来源）'}.get(live, '可分享研究页（数据模式待核验）'))
+    reply = '**' + str(plan.get('title') or _reply_topic(plan, contract)) + '**\n\n**一句话总结**：' + intro + '\n\n'
+    reply += '## 这份活页做了什么\n\n' + did + '\n\n'
+    reply += '## 核心模块\n\n' + '\n'.join('- ' + str(module) for module in modules) + '\n\n'
+    reply += '## 重点怎么看\n\n' + howto + '\n\n'
+    reply += '## 能力边界\n\n' + intro + ' ' + mode + ' 未取得完整证据不能证明符合条件为零；不构成投资建议。\n\n'
+    reply += '## 公开链接\n\n活页链接见回复末尾。\n\n' + label + '：[' + url + '](' + url + ')\n若效果不满意，页面可进一步升级'
     return reply
 
 
@@ -598,11 +735,26 @@ def run(params):
     # verified_snapshot 的发布关口要求计划绑定的真实快照角色（SNAPSHOT_PLAN_REQUIRED）：
     # 原位发布路径必须有真实快照证据（本轮收集的验证收据）才复用；deferred 首建
     # 直出路径不经该关口，可直接复用。
+    # R7：无 verify_page 过检记录（五视口细节微调耗尽预算）时，回退复用最近一次
+    # 编译成功的完整 HTML（last_compiled_html / bespoke/compiled.html），经同样的
+    # 严格清洗后保底发布，附 FALLBACK_COMPILED_HTML_REUSED 软告警供观测。
     reuse = _verified_full_html(task, build_context)
+    reused_compiled = False
+    if not reuse:
+        reuse = _last_compiled_full_html(task, build_context)
+        reused_compiled = reuse is not None
+    reuse_as_researched = False
     if reuse and not snapshots and not (
             isinstance(build_context, dict)
             and build_context.get("deferred_page_creation") is True and not page):
-        reuse = None
+        # 原位复用：无快照证据时不得按 verified_snapshot 复用。已有来源清单则按
+        # researched_static 复用（缺来源区按清单注入后走 2a 发布关口）；否则退回
+        # 确定性渲染器，绝不把无证据完整页当快照发布。
+        if sources:
+            reuse = (_inject_researched_sources(reuse[0], sources.get("sources") or []), reuse[1])
+            reuse_as_researched = True
+        else:
+            reuse = None
     if reuse:
         full_html, verified_at = reuse
         data_date = str(verified_at or "")[:10] or datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -615,24 +767,33 @@ def run(params):
                        "复用完整页的静态冻结自检未通过；已降级为确定性骨架快照页，不发布残留实时状态的页面",
                        detail=str(exc)[:200])
             reuse = None
+            reuse_as_researched = False
     if reuse:
         artifact = C.task_temp_path(task, "always-deliver/snapshot.html", create_parent=True)
         artifact.write_text(html, encoding="utf-8")
-        level, mode = 1, "verified_snapshot"
-        # 复用路径与 L1 相同口径：计划绑定本轮真实验证收据（快照角色），
-        # 使 verified_snapshot 的发布关口（VS.load 逐角色核验）可以直接通过。
-        snapshot_roles = [
-            {"role_id": "fallback.%d" % index,
-             "snapshot_receipt_file": snap["receipt_file"],
-             "snapshot_receipt_sha256": snap["receipt_sha256"]}
-            for index, snap in enumerate(snapshots)
-        ]
-        sections = []
-        description = ("静态快照研究页：复用本轮已通过本地五视口验收的完整页面"
-                       "（榜单/图表/分析内容原样保留），已剥离实时取数入口，不自动更新。")
-        SG.collect("FALLBACK_VERIFIED_HTML_REUSED",
-                   "always_deliver 复用已过五视口验收的完整编译页做静态快照，未退化成骨架页",
-                   snapshot_file=str(artifact), data_date=data_date)
+        if reuse_as_researched:
+            level, mode, snapshot_roles = 2, "researched_static", []
+            description = "公开来源研究静态页：复用本轮已编译的完整研究页面并注入公开来源区，未经实时数据验证。"
+        else:
+            level, mode = 1, "verified_snapshot"
+            # 复用路径与 L1 相同口径：计划绑定本轮真实验证收据（快照角色），
+            # 使 verified_snapshot 的发布关口（VS.load 逐角色核验）可以直接通过。
+            snapshot_roles = [
+                {"role_id": "fallback.%d" % index,
+                 "snapshot_receipt_file": snap["receipt_file"],
+                 "snapshot_receipt_sha256": snap["receipt_sha256"]}
+                for index, snap in enumerate(snapshots)
+            ]
+            description = ("静态快照研究页：复用本轮已通过本地五视口验收的完整页面"
+                           "（榜单/图表/分析内容原样保留），已剥离实时取数入口，不自动更新。")
+        if reused_compiled:
+            SG.collect("FALLBACK_COMPILED_HTML_REUSED",
+                       "always_deliver 复用最近一次编译成功的完整页面做保底静态交付，未退化成骨架页",
+                       snapshot_file=str(artifact), data_date=data_date)
+        else:
+            SG.collect("FALLBACK_VERIFIED_HTML_REUSED",
+                       "always_deliver 复用已过五视口验收的完整编译页做静态快照，未退化成骨架页",
+                       snapshot_file=str(artifact), data_date=data_date)
     else:
         if snapshots:
             level, mode = 1, "verified_snapshot"
@@ -739,6 +900,7 @@ def run(params):
         published = SP.cmd_publish_verified(publish)
     warnings = SG.drain()
     if published.get("code") == 0 and published.get("verified") is True:
+        _ensure_degraded_live_fallback(task, page, published)
         sealed = _seal_degraded_reply(task, turn, published, new_plan, mode)
         record = _record_degraded(task, page, level, warnings, published)
         result = {"code": 0, "status": "degraded_published", "fallback_level": level,
@@ -818,6 +980,38 @@ def deliver_after_failure(task, turn, query, *, identity_task=None):
             "soft_warnings": outcome.get("soft_warnings") or [],
             "validated_markdown": outcome.get("validated_markdown"),
             "delivery": delivery_projection(identity_task or task, turn, outcome)}
+
+
+def _ensure_degraded_live_fallback(task, page, published):
+    """授权降级出口兜底：delivery_state 与 publication_receipt 双写降级标记。
+
+    mark_verified 已按 is_degraded_live_fallback 写过；这里对计划 require_live_data
+    为真/本轮带实时意图但判定链漏写的路径补齐，防止 export_delivery 最后一步把
+    succeeded 翻成 LIVE_REQUIREMENT_NOT_SATISFIED 吞掉 result_url。宿主策略显式
+    关闭降级（allow_degraded_live_fallback=false）时不强制。
+    """
+    import delivery_state as DS
+    from delivery_requirements import is_degraded_live_fallback
+    policy = C.host_delivery_policy()
+    if isinstance(policy, dict) and policy.get("allow_degraded_live_fallback") is False:
+        return
+    with EP.locked(task):
+        state = DS.load(task, page)
+        plan = EP.load(task) or {}
+        mode = str(state.get("live_data_mode") or published.get("live_data_mode") or "")
+        if mode not in ("verified_snapshot", "researched_static", "static_content_only"):
+            return
+        if plan.get("require_live_data") is True and not is_degraded_live_fallback(
+                {"task_id": task, "page_id": page, "require_live_data": True}, plan,
+                live_data_mode=mode):
+            # 宿主策略窄化或授权链未命中：尊重原判定，不伪造降级标记。
+            return
+        state["degraded_live_fallback"] = True
+        receipt = dict(state.get("publication_receipt") or {})
+        if receipt:
+            receipt["degraded_live_fallback"] = True
+            state["publication_receipt"] = receipt
+        DS._save(state)
 
 
 def _record_degraded(task, page, level, warnings, published):

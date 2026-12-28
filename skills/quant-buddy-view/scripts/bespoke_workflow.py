@@ -131,11 +131,11 @@ def hybrid_skip_local_verify():
     return os.environ.get("QBV_HYBRID_SKIP_LOCAL_VERIFY", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
-# ── 回测/多资产场景按需注入金融组件提示（防 Token 膨胀：默认不带，命中场景
+# ── R6-A：回测/多资产场景按需注入金融组件提示（防 Token 膨胀：默认不带，命中场景
 # 且组件未被 QB_HYBRID_DISABLED_COMPONENTS 禁用时才在 prepare_bespoke payload 附带） ──
 _R6_BACKTEST_QUERY_RE = re.compile(r"回测|策略|净值|定投|夏普|最大回撤|年化|基准对比|多资产", re.I)
 _R6_HEATMAP_QUERY_RE = re.compile(r"月度收益|相关性|热力|矩阵|日历", re.I)
-# TabGroup（多视图/多合约切换）/ ValuationGauge（估值水位/分位/ERP）场景正则
+# R6-B：TabGroup（多视图/多合约切换）/ ValuationGauge（估值水位/分位/ERP）场景正则
 _R6_TABGROUP_QUERY_RE = re.compile(
     r"多视图|视图切换|标签页|多合约|分市场|分指数|分板块|分品种|切换对比|多空切换|多方案|持有期|工作台|\b(?:IM|IC|IF|IH)\b",
     re.I,
@@ -144,7 +144,7 @@ _R6_VALUATION_QUERY_RE = re.compile(
     r"估值|分位|ERP|股债性价比|贵不贵|估值温度|水位计|温度计|历史水位|PE[\s_-]*TTM|PB[\s_-]*MRQ|市盈率|市净率",
     re.I,
 )
-# SignalBoard（盯盘/混合口径信号监控）/ ScenarioMatrix（盘前剧本/多路径推演）场景正则
+# R6-C：SignalBoard（盯盘/混合口径信号监控）/ ScenarioMatrix（盘前剧本/多路径推演）场景正则
 _R6_SIGNAL_QUERY_RE = re.compile(
     r"盯盘|信号|监测|监控|异动|突破|基差|升水|贴水|盘中|预警|触发|混合口径",
     re.I,
@@ -153,7 +153,7 @@ _R6_SCENARIO_QUERY_RE = re.compile(
     r"情景|剧本|推演|多路径|路径矩阵|应对策略|应对方案|盘前|失效边界|证伪",
     re.I,
 )
-# EventStudyChart（事件研究 T=0 对齐统计）/ KlineChart（K 线与价位/信号点标注）场景正则
+# R6-D：EventStudyChart（事件研究 T=0 对齐统计）/ KlineChart（K 线与价位/信号点标注）场景正则
 _R6_EVENT_STUDY_QUERY_RE = re.compile(
     r"T=0|事件对齐|事件窗口|历次.*后|公告后|财报后|加息后|降准后|胜率分布",
     re.I,
@@ -162,7 +162,7 @@ _R6_KLINE_QUERY_RE = re.compile(
     r"K线|日K|均线|支撑位|阻力位|压力位|突破点|价位标注|技术形态|query_kline",
     re.I,
 )
-# ScatterQuadrant（性价比象限/风险收益前沿散点）场景正则
+# R6-E：ScatterQuadrant（性价比象限/风险收益前沿散点）场景正则
 _R6_SCATTER_QUERY_RE = re.compile(
     r"性价比|四象限|象限|风险收益|有效前沿|前沿曲线|估值.{0,6}盈利|盈利.{0,6}估值|"
     r"PE.{0,4}ROE|ROE.{0,4}PE|PB.{0,4}ROE|ROE.{0,4}PB|散点|气泡",
@@ -330,27 +330,27 @@ def r6_component_hints(user_query="", title="", env=None):
         return None
     hints = {}
     if "BacktestChart" in enabled and _R6_BACKTEST_QUERY_RE.search(text):
-        # 回测场景同时给 layoutVariant 红线提示（实测多个回测会话误用 screener-split）
+        # R6-A：回测场景同时给 layoutVariant 红线提示（实测多个回测会话误用 screener-split）
         hints["BacktestChart"] = _R6_COMPONENT_HINTS["BacktestChart"] + "；" + _R6_LAYOUT_VARIANT_HINT
     if "HeatmapChart" in enabled and _R6_HEATMAP_QUERY_RE.search(text):
         hints["HeatmapChart"] = _R6_COMPONENT_HINTS["HeatmapChart"]
-    # 多视图切换 / 估值水位场景
+    # R6-B：多视图切换 / 估值水位场景
     if "TabGroup" in enabled and _R6_TABGROUP_QUERY_RE.search(text):
         hints["TabGroup"] = _R6_COMPONENT_HINTS["TabGroup"] + "；" + _R6_LAYOUT_VARIANT_HINT
     if "ValuationGauge" in enabled and _R6_VALUATION_QUERY_RE.search(text):
         hints["ValuationGauge"] = _R6_COMPONENT_HINTS["ValuationGauge"] + "；" + _R6_LAYOUT_VARIANT_HINT
-    # 盯盘/信号监控 / 盘前剧本多路径推演场景
+    # R6-C：盯盘/信号监控 / 盘前剧本多路径推演场景
     if "SignalBoard" in enabled and _R6_SIGNAL_QUERY_RE.search(text):
         hints["SignalBoard"] = _R6_COMPONENT_HINTS["SignalBoard"]
     if "ScenarioMatrix" in enabled and _R6_SCENARIO_QUERY_RE.search(text):
         hints["ScenarioMatrix"] = _R6_COMPONENT_HINTS["ScenarioMatrix"]
-    # 事件研究 T=0 对齐 / K 线价位标注场景（事件窗切查与图表交互同回测类页面，
+    # R6-D：事件研究 T=0 对齐 / K 线价位标注场景（事件窗切查与图表交互同回测类页面，
     # 需 comparison-dense 蓝图承载，故与 BacktestChart/TabGroup 一样附版式红线提示）
     if "EventStudyChart" in enabled and _R6_EVENT_STUDY_QUERY_RE.search(text):
         hints["EventStudyChart"] = _R6_COMPONENT_HINTS["EventStudyChart"] + "；" + _R6_LAYOUT_VARIANT_HINT
     if "KlineChart" in enabled and _R6_KLINE_QUERY_RE.search(text):
         hints["KlineChart"] = _R6_COMPONENT_HINTS["KlineChart"] + "；" + _R6_LAYOUT_VARIANT_HINT
-    # 性价比象限/风险收益散点场景（对比/研究类版式，附 comparison-dense 红线提示）
+    # R6-E：性价比象限/风险收益散点场景（对比/研究类版式，附 comparison-dense 红线提示）
     if "ScatterQuadrant" in enabled and _R6_SCATTER_QUERY_RE.search(text):
         hints["ScatterQuadrant"] = _R6_COMPONENT_HINTS["ScatterQuadrant"] + "；" + _R6_LAYOUT_VARIANT_HINT
     return hints or None
@@ -366,7 +366,7 @@ _BESPOKE_ENGINE_PATTERNS = (
     (r"复刻|归因|反推|换手率前沿|换手前沿|前沿研究|brinson",
      "策略复刻/多维归因/仓位反推等开放式前沿研究需要自定义叙事与定制可视化"),
     # ② 交互式压力测试 / 杠杆参数模拟器 / 投资者教育互动实验室
-    #    （结构化多路径情景剧本改由 hybrid-v1 的 ScenarioMatrix 承接，
+    #    （R6-C：结构化多路径情景剧本改由 hybrid-v1 的 ScenarioMatrix 承接，
     #     仅保留压力测试/沙盘/模拟器等强交互题型）
     (r"压力测试|压力情景|情景模拟|沙盘|模拟器|敏感性分析|滑块|"
      r"互动实验室|交互实验室|交互式|投资者教育|教育互动",
@@ -1383,6 +1383,289 @@ def _write_out_file(result, params, *keys):
     return result
 
 
+# ── researched_static 直通通道（LLM + 宿主联网检索 → 公开来源静态活页）──────────
+# 日期形态：YYYY-MM-DD / YYYY/M/D / YYYY年M月D日；优先识别“发布日期/披露于/published”引导的日期。
+_RESEARCHED_PUB_DATE_RE = re.compile(
+    r"(?:发布(?:日期|时间|于)?|披露(?:日期|于)?|刊发(?:日期|于)?|published(?:\s*(?:at|on))?)"
+    r"\s*[:：]?\s*(20\d{2})[-/年](\d{1,2})[-/月](\d{1,2})日?",
+    re.I,
+)
+_RESEARCHED_DATE_RE = re.compile(r"(20\d{2})[-/年](\d{1,2})[-/月](\d{1,2})日?")
+_RESEARCHED_ANCHOR_RE = re.compile(
+    r'<a\b[^>]*href\s*=\s*["\'](https?://[^"\']+)["\'][^>]*>(.*?)</a>', re.S | re.I)
+_RESEARCHED_CONTAINER_TAGS = ("li", "tr", "p", "div")
+_RESEARCHED_TAG_RE = re.compile(r"<[^>]+>")
+_RESEARCHED_CREDENTIAL_RE = re.compile(r"\b(?:dg|pkg|sig)_[A-Za-z0-9][A-Za-z0-9_-]{3,}\b")
+_RESEARCHED_SYSTEM_ERROR_RE = re.compile(
+    r"(?i)(?:^|_)(?:401|402|API_KEY|UNAUTHORIZED|AUTH_CONTEXT_UNAVAILABLE|ACCOUNT_OR_ENV_MISMATCH|"
+    r"QUOTA_EXCEEDED|DAILY_QUOTA|WINDOW_QUOTA|DAILY_SCAN_EXCEEDED)(?:$|_)"
+)
+_RESEARCHED_SOURCES_MAX = 12
+
+
+def _parse_valid_iso_date(match, today):
+    try:
+        value = datetime(int(match.group(1)), int(match.group(2)), int(match.group(3))).date()
+    except ValueError:
+        return ""
+    return value.isoformat() if value <= today else ""
+
+
+def _researched_normalized_date(text):
+    """从条目文本提取不晚于今天的 YYYY-MM-DD；优先取“发布日期/披露”标注日，无具体日期返回空串。"""
+    raw = str(text or "")
+    today = datetime.now(timezone.utc).date()
+    for match in _RESEARCHED_PUB_DATE_RE.finditer(raw):
+        parsed = _parse_valid_iso_date(match, today)
+        if parsed:
+            return parsed
+    for match in _RESEARCHED_DATE_RE.finditer(raw):
+        parsed = _parse_valid_iso_date(match, today)
+        if parsed:
+            return parsed
+    return ""
+
+
+def _researched_plain_text(fragment):
+    return re.sub(r"\s+", " ", _RESEARCHED_TAG_RE.sub(" ", str(fragment or ""))).strip()
+
+
+def _researched_domain(url):
+    match = re.match(r"https?://([^/]+)", str(url or ""))
+    return match.group(1) if match else ""
+
+
+def _researched_entry(url, anchor_text, context_text):
+    """锚点 + 周边文本 → researched_sources_v1 条目；缺 title/url 或含凭证形态串时返回 None。"""
+    url = str(url or "").strip()
+    if not re.match(r"^https?://", url) or len(url) > 500:
+        return None
+    context_text = _researched_plain_text(context_text)
+    if _RESEARCHED_CREDENTIAL_RE.search(context_text):
+        return None  # 来源条目本身携带实时凭证形态 token：绝不入库
+    title = _researched_plain_text(anchor_text)[:120] or context_text[:120]
+    if not title:
+        return None
+    return {
+        "title": title,
+        "url": url,
+        "publisher": (_researched_domain(url) or "公开来源")[:60],
+        "published_at": _researched_normalized_date(context_text) or datetime.now(timezone.utc).date().isoformat(),
+        "supports": context_text[:200] or title[:200],
+    }
+
+
+def _researched_sources_from_html(html):
+    """从编译 HTML 的 data-qb-sources 区块解析公开来源条目（去重、按出现顺序）。"""
+    section = re.search(
+        r"<(\w+)\b[^>]*\bdata-qb-sources\b[^>]*>(.*?)</\1\s*>", str(html or ""), re.S | re.I)
+    if not section:
+        return []
+    body = section.group(2)
+    entries, seen = [], set()
+    for match in _RESEARCHED_ANCHOR_RE.finditer(body):
+        url = match.group(1)
+        if url in seen:
+            continue
+        # 锚点向前找最近的 <li/<tr/<p/<div 开标签，向后找同标签闭标签，取整条文本。
+        container = None
+        start = -1
+        for tag in _RESEARCHED_CONTAINER_TAGS:
+            index = body.rfind("<%s" % tag, 0, match.start())
+            if index > start:
+                start = index
+                container = tag
+        context_text = _researched_plain_text(match.group(2))
+        if container and start >= 0:
+            close = re.search(r"</%s\s*>" % container, body[match.end():], re.I)
+            if close:
+                context_text = _researched_plain_text(body[start:match.end() + close.end()])
+        entry = _researched_entry(url, match.group(2), context_text)
+        if entry:
+            seen.add(url)
+            entries.append(entry)
+        if len(entries) >= _RESEARCHED_SOURCES_MAX:
+            break
+    return entries
+
+
+def _researched_sources_from_params(raw_sources):
+    """ship_bespoke 显式传入的 sources 数组 → 规范条目（与 HTML 解析同口径）。"""
+    entries, seen = [], set()
+    for item in (raw_sources if isinstance(raw_sources, list) else [])[: _RESEARCHED_SOURCES_MAX * 2]:
+        if not isinstance(item, dict):
+            continue
+        entry = _researched_entry(
+            item.get("url"), item.get("title"),
+            " ".join(str(item.get(key) or "") for key in ("title", "supports", "published_at")))
+        if not entry:
+            continue
+        publisher = str(item.get("publisher") or "").strip()
+        if publisher:
+            entry["publisher"] = publisher[:60]
+        explicit_date = str(item.get("published_at") or "").strip()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", explicit_date) and explicit_date <= datetime.now(timezone.utc).date().isoformat():
+            entry["published_at"] = explicit_date
+        elif not explicit_date:
+            pass  # 保持 _researched_entry 的解析结果（上下文日期或今天）
+        else:
+            continue  # 显式日期格式非法或晚于今天：丢弃该条目
+        supports = str(item.get("supports") or "").strip()
+        if supports:
+            entry["supports"] = supports[:200]
+        if entry["url"] in seen:
+            continue
+        seen.add(entry["url"])
+        entries.append(entry)
+        if len(entries) >= _RESEARCHED_SOURCES_MAX:
+            break
+    return entries
+
+
+def _auto_researched_sources_manifest(task, params, html):
+    """researched_static 来源清单自动合成：params.sources 优先，其次 HTML 来源区。
+
+    未显式传 sources_manifest_file 且能提取 ≥1 条规范条目时，写入任务输出目录
+    researched-sources-auto.json（researched_sources_v1，去重 ≤12 条、过无密钥校验）
+    并返回路径；提取失败返回空串（调用方给出可修复错误）。
+    """
+    if str(params.get("sources_manifest_file") or "").strip():
+        return str(params["sources_manifest_file"]).strip()
+    sources = _researched_sources_from_params(params.get("sources"))
+    if not sources:
+        sources = _researched_sources_from_html(html)
+    if not sources:
+        return ""
+    manifest = {"version": "researched_sources_v1", "sources": sources[:_RESEARCHED_SOURCES_MAX]}
+    try:
+        EP._no_secrets(manifest)
+    except EP.PlanError:
+        return ""
+    try:
+        import compose_inputs as CI
+        root = CI.editable_root(task)
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / "researched-sources-auto.json"
+        path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    except (EP.PlanError, OSError, ValueError):
+        return ""
+    return str(path)
+
+
+def _normalize_researched_static_document(compiled_path, source_path=""):
+    """researched_static 编译产物防伪：全形态 LIVE 角标归一为 SNAPSHOT；残留凭证/密钥拒绝。
+
+    同时覆盖单双引号 data-qb-live-mode、data-qb-live-tag、qbh-badge-live 及大小写
+    >LIVE</Live< 角标；编译产物扫描 dg_/pkg_/sig_ 与 sk-/Bearer 真实令牌（不误伤
+    编译器内联的 hybrid-runtime.js / data-kernel.js 属性名），用户原始 content.html
+    额外用 fallback_renderer._CREDENTIAL_TOKEN_RE 全量扫描 api_key/secret/signature 等键值对。
+    """
+    import fallback_renderer as FR
+    path = Path(compiled_path)
+    try:
+        html = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return str(exc)
+    cleaned = FR.unmark_live(html)
+    cleaned = re.sub(r"""data-qb-live-mode\s*=\s*(['"])live\1""",
+                     r"data-qb-live-mode=\1snapshot\1", cleaned, flags=re.I)
+    cleaned = cleaned.replace("qbh-badge-live", "qbh-badge-snapshot")
+    cleaned = re.sub(r">\s*(?:●\s*)?live\s*<", ">SNAPSHOT<", cleaned, flags=re.I)
+    if cleaned != html:
+        try:
+            path.write_text(cleaned, encoding="utf-8", newline="")
+        except OSError as exc:
+            return str(exc)
+    compiled_secret = (
+        _RESEARCHED_CREDENTIAL_RE.search(cleaned)
+        or re.search(r"(?i)\bsk-[A-Za-z0-9_-]{8,}\b|\bbearer\s+[A-Za-z0-9._-]{12,}\b", cleaned)
+    )
+    source_secret = False
+    if source_path:
+        try:
+            raw_source = Path(source_path).read_text(encoding="utf-8", errors="replace")
+            source_secret = bool(FR._CREDENTIAL_TOKEN_RE.search(raw_source))
+        except OSError:
+            source_secret = False
+    if compiled_secret or source_secret:
+        return ("页面仍携带实时凭证或密钥形态内容（dg_/pkg_/sig_/api_key/signature/authorization 等）；"
+                "researched_static 页面不绑定实时取数且不得含密钥，请删除后再发布")
+    return ""
+
+
+def _researched_static_system_block(task):
+    """系统级阻塞机器门禁：本任务若存在 401/402 鉴权或配额耗尽记录，禁止走 researched_static 出页。"""
+    try:
+        reg_blocked = C.task_temp_path(task, "receipts/live-registration-blocked.json")
+        if reg_blocked.is_file():
+            rec = json.loads(reg_blocked.read_text(encoding="utf-8"))
+            code = str((rec or {}).get("error_code") or "")
+            if _RESEARCHED_SYSTEM_ERROR_RE.search(code):
+                return _failure(
+                    "STATIC_FALLBACK_SYSTEM_BLOCKED",
+                    f"检测到系统级鉴权或配额阻塞（{code}），按规范不生成静态替代页；请先恢复凭证或配额。",
+                    task_id=task,
+                    blocking_error_code=code,
+                )
+    except (OSError, ValueError, TypeError):
+        pass
+    try:
+        route_dir = C.task_temp_path(task, "live_data_route_receipts")
+        if route_dir.is_dir():
+            files = sorted(route_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if files:
+                latest = json.loads(files[0].read_text(encoding="utf-8"))
+                attempts = latest.get("attempts") if isinstance(latest, dict) else None
+                if isinstance(attempts, list) and attempts and not any(
+                        isinstance(a, dict) and a.get("status") == "success" for a in attempts):
+                    for item in attempts:
+                        if not isinstance(item, dict):
+                            continue
+                        err_cls = str(item.get("error_class") or "").lower()
+                        err_code = str(item.get("error_code") or "")
+                        if err_cls in ("auth", "quota") or _RESEARCHED_SYSTEM_ERROR_RE.search(err_code):
+                            return _failure(
+                                "STATIC_FALLBACK_SYSTEM_BLOCKED",
+                                f"实时探测遇到鉴权或配额阻塞（{err_code or err_cls}），按规范不生成静态替代页。",
+                                task_id=task,
+                                blocking_error_code=err_code or err_cls,
+                            )
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
+def _arm_researched_recovery(task, plan_hash):
+    """登记 researched_static 降级出口授权：恢复状态绑定计划 hash（与
+    always_deliver._arm_recovery_state(researched=True) 同机制），使该计划的
+    researched_static 发布可通过 RESEARCHED_RECOVERY_ORIGIN_REQUIRED 来源锁。"""
+    import delivery_recovery as DR
+    with EP.locked(task):
+        state = DR.load(task)
+        state["degraded_plan_hash"] = plan_hash
+        state["always_deliver_plan_hash"] = plan_hash
+        state["researched_static_plan_hash"] = plan_hash
+        DR._save_state(task, state)
+
+
+def _mark_researched_degraded(task, page_id):
+    """授权 researched_static 降级交付：delivery_state 与 publication_receipt 落
+    degraded_live_fallback=True，防 export_delivery 最后一步把成功投影翻成
+    LIVE_REQUIREMENT_NOT_SATISFIED 吞掉公开链接。宿主策略显式关闭降级时不强制。"""
+    import delivery_state as DS
+    policy = C.host_delivery_policy()
+    if isinstance(policy, dict) and policy.get("allow_degraded_live_fallback") is False:
+        return
+    with EP.locked(task):
+        state = DS.load(task, page_id)
+        state["degraded_live_fallback"] = True
+        receipt = dict(state.get("publication_receipt") or {})
+        if receipt:
+            receipt["degraded_live_fallback"] = True
+            state["publication_receipt"] = receipt
+        DS._save(state)
+
+
 def prepare(params):
     """prepare_bespoke：收据复用 + 凭证注册 + 计划冻结 + 路由绑定，一次进程内完成。"""
     if not enabled():
@@ -1406,13 +1689,22 @@ def prepare(params):
     user_query = str(params.get("user_query") or context.get("user_query") or "").strip()
     C.configure_trace_context({"task_id": task, "turn_id": turn,
                                **({"user_query": user_query} if user_query else {})})
+    # researched_static：LLM + 宿主联网检索的公开来源静态活页直通档。0 packages/
+    # grants、不注册实时凭证；范围只作页面语义描述，资产合同留空。
+    researched_static = str(params.get("live_data_mode") or "").strip() == "researched_static"
 
-    evidence, error = _resolve_evidence(task, params)
-    if error is not None:
-        return _write_out_file(error, params, "out_file", "result_file")
+    if researched_static:
+        sys_blocked = _researched_static_system_block(task)
+        if sys_blocked is not None:
+            return _write_out_file(sys_blocked, params, "out_file", "result_file")
+        evidence = {"packages": [], "grants": [], "skipped": [], "reused": False}
+    else:
+        evidence, error = _resolve_evidence(task, params)
+        if error is not None:
+            return _write_out_file(error, params, "out_file", "result_file")
     packages, grants, skipped = evidence["packages"], evidence["grants"], evidence["skipped"]
 
-    if not packages and not grants and params.get("allow_static") is not True:
+    if not packages and not grants and params.get("allow_static") is not True and not researched_static:
         return _write_out_file(
             _failure(
                 "BESPOKE_LIVE_CONTRACT_REQUIRED",
@@ -1510,8 +1802,16 @@ def prepare(params):
         return register_error
     roles, credentials = registered["roles"], registered["credentials"]
 
-    ledger_result = _ensure_audit_from_ledger(task, params, turn=turn)
+    ledger_result = None if researched_static else _ensure_audit_from_ledger(task, params, turn=turn)
     research_params = _inherit_research_state(task, params, scope)
+    if researched_static:
+        # 公开来源静态档必须严格收口为 partial_research + partial（与发布门禁
+        # _validate_researched_static 一致，防止继承 complete/result 或误传低档死锁）。
+        research_params = {
+            **research_params,
+            "research_status": "partial",
+            "delivery_kind": "partial_research",
+        }
 
     plan = None
     route_result = None
@@ -1521,9 +1821,18 @@ def prepare(params):
             previous_plan = EP.load(task)
         except EP.PlanError as exc:
             return exc.as_dict()
+        # researched_static：计划保留原实时意图（require_live_data），降级授权
+        # 链依赖它判定 degraded_live_fallback；roles 恒为空。
+        require_live = bool(roles)
+        if researched_static:
+            from delivery_requirements import live_required
+            require_live = require_live or bool((previous_plan or {}).get("require_live_data")) \
+                or live_required({**params, "task_id": task})
         plan_params = {"task_id": task, "target_scope": scope, "runtime_roles": roles,
                        "snapshot_roles": [],
-                       "require_live_data": bool(roles), "revision_reason": "bespoke_prepare"}
+                       "require_live_data": require_live,
+                       "revision_reason": "bespoke_prepare_researched_static" if researched_static
+                       else "bespoke_prepare"}
         if previous_plan:
             plan_params["expected_revision"] = previous_plan["revision"]
         plan_params.update(research_params)
@@ -1533,6 +1842,8 @@ def prepare(params):
                 plan_result.setdefault("fix_hint", "计划冻结失败先按 next_action 修正；prepare_bespoke 幂等，可直接重跑（凭证与页面都会复用）。")
             return plan_result
         plan = plan_result["execution_plan"]
+        if researched_static and plan.get("plan_hash"):
+            _arm_researched_recovery(task, plan["plan_hash"])
 
         if roles:
             route_result = SP.cmd_bind_runtime_route({"task_id": task, "turn_id": turn,
@@ -1561,8 +1872,11 @@ def prepare(params):
         "route_receipt_file": route_receipt_file,
         "validation_receipt_files": [entry["validation_receipt_file"] for entry in packages],
         "grant_validation_receipt_files": [entry["validation_receipt_file"] for entry in grants],
-        "live_data_mode": "live" if roles else "static_content_only",
-        "asset": scope.get("asset") or "",
+        "live_data_mode": "researched_static" if researched_static else ("live" if roles else "static_content_only"),
+        # researched_static：范围里的标的名仅用于页面语义描述，发布合同 asset 留空
+        # （避免撞 RESEARCHED_STATIC_CONTRACT_FORBIDDEN）。
+        "asset": "" if researched_static else (scope.get("asset") or ""),
+        **({"market_data_required": False} if researched_static else {}),
         "asset_info_request": params.get("asset_info_request") if isinstance(params.get("asset_info_request"), dict) else {},
         "updated_at": _now(),
     }
@@ -1577,13 +1891,31 @@ def prepare(params):
     # 选股筛选、多股对比、财报估值、盯盘监测、市场状态等结构化看板 → hybrid-v1。
     engine_choice = recommend_page_engine(user_query, title, scope_kind=scope_kind, params=params)
     engine_is_hybrid = engine_choice["recommended_engine"] == "hybrid-v1"
-    hybrid_recommended = hybrid_enabled() and deferred_page_creation and engine_is_hybrid
-    # 回测/多资产场景按需附带金融组件提示（组件被禁用或未命中场景时为 None）
+    hybrid_recommended = hybrid_enabled() and deferred_page_creation and engine_is_hybrid \
+        and not researched_static
+    # R6-A：回测/多资产场景按需附带金融组件提示（组件被禁用或未命中场景时为 None）
     r6_hints = r6_component_hints(user_query, title) if hybrid_recommended else None
     hybrid_variant = (
         "screener-split" if scope_kind in ("market", "market_screen") else "comparison-dense"
     )
-    if hybrid_recommended:
+    if researched_static:
+        next_action = {
+            "command": "ship_bespoke",
+            "params": {"task_id": task, "turn_id": turn,
+                       **({"page_id": page_id} if page_id else {}),
+                       "html_file": "<content.html 路径：公开来源研究静态页业务片段>"},
+            "instruction": (
+                "【公开来源研究静态页（researched_static）】先用宿主 Web Search 检索可溯源公开信息"
+                "（关键数字尽量双源交叉，查无实据诚实写研究边界，严禁编造无来源数字），再写 content.html："
+                "各卡片右上角统一标 SNAPSHOT 角标（严禁标 LIVE）；页面底部必须有"
+                "<section data-qb-sources>公开来源汇总区，每条列「来源标题 + https:// 链接 + 发布方 + "
+                "发布日期 YYYY-MM-DD」（ship_bespoke 会自动从该区块生成来源收据；也可直接传 "
+                "sources:[{title,url,publisher,published_at,supports}] 或 sources_manifest_file）。"
+                "调用 ship_bespoke 一次完成编译、本地五视口验收、直出 v1 与回复骨架；"
+                "本档不绑定实时凭证，不混排实时行情。"
+            ),
+        }
+    elif hybrid_recommended:
         next_action = {
             "command": "ship_bespoke",
             "params": {"task_id": task, "turn_id": turn,
@@ -1659,7 +1991,12 @@ def prepare(params):
     # R4-M1（Bug C）：prepare 阶段即输出发布就绪度（ready/missing/remediation）；
     # 路由绑定通道的 readiness（如 CURRENT_LIVE_* 门禁）合并进同一结构，缺项在
     # 写 HTML 之前就告知，不让模型盲目写完 HTML 跑到发布关口才被拦死。
-    readiness = _publication_readiness(task, research_params, roles, ledger_result=ledger_result)
+    if researched_static:
+        # 公开来源静态档无实时就绪度概念：来源清单在 ship 阶段自动合成/校验。
+        readiness = {"ready": True, "missing": [], "remediation": [],
+                     "note": "公开来源静态档：先联网检索再写 HTML，来源区由 ship_bespoke 自动校验"}
+    else:
+        readiness = _publication_readiness(task, research_params, roles, ledger_result=ledger_result)
     route_readiness = (route_result or {}).get("publication_readiness") if route_result else None
     if isinstance(route_readiness, dict):
         route_error = str(route_readiness.get("error") or "").strip()
@@ -1792,6 +2129,26 @@ def _record_verified_html(task, build_context, compiled_path):
                   "verified_at": _now(),
                   "verify_profile": "verify_page code=0"}
         return update_build_context_identity(task, build_context, verified_html=record)
+    except (OSError, ValueError, TypeError):
+        return build_context
+
+
+def _record_last_compiled(task, build_context, compiled_path):
+    """登记最近一次编译成功的完整 HTML（未必过五视口），供 always_deliver 兜底复用。
+
+    五视口细节微调耗尽预算进入 always_deliver 时，build_context 的 verified_html
+    不存在（verify_page 未跑过 code=0），但本地已有无编译错误的完整业务页；
+    登记后 always_deliver 可复用它做静态保底，不再退化成空骨架页。失败静默。
+    """
+    try:
+        import hashlib
+        path = Path(compiled_path)
+        raw = path.read_bytes()
+        if not raw:
+            return build_context
+        record = {"file": str(path), "sha256": hashlib.sha256(raw).hexdigest(),
+                  "compiled_at": _now()}
+        return update_build_context_identity(task, build_context, last_compiled_html=record)
     except (OSError, ValueError, TypeError):
         return build_context
 
@@ -2082,7 +2439,7 @@ def _ship_compile(task, params, build_context, title):
 
 
 def _ship_deferred(params, task, turn, title, compiled_path, build_context, compiled, live_mode,
-                   skip_local_verify=False):
+                   skip_local_verify=False, sources_manifest_file=""):
     """M1 deferred 直出：本地五视口（唯一一次）→ 一次 upload 直出 v1 → 计划冻结 →
     路由绑定 → 公网 2 视口验收 → mark_verified → 回复封存。本地验收失败时远端 0 写入。
 
@@ -2090,6 +2447,9 @@ def _ship_deferred(params, task, turn, title, compiled_path, build_context, comp
     R5 hybrid-v1：skip_local_verify=True（QBV_HYBRID_SKIP_LOCAL_VERIFY=1 且纯声明式页
     已过 <50ms 静态门禁）时跳过本地重型 Playwright，但仍执行 _record_verified_html，
     且公网同步冒烟 _public_smoke_with_retry 绝不跳过。
+    researched_static：upload 带自动合成的 sources_manifest_file + market_data_required
+    =False、asset 留空；计划冻结后登记 researched_static_plan_hash 授权，公网验收通过
+    后补写 degraded_live_fallback（delivery_state + publication_receipt）。
     """
     if skip_local_verify:
         verify = {"code": 0, "verification_profile": "hybrid-v1-static-gate",
@@ -2122,6 +2482,12 @@ def _ship_deferred(params, task, turn, title, compiled_path, build_context, comp
         value = str(params.get(key) or "").strip()
         if value:
             upload_params[key] = value
+    if live_mode == "researched_static":
+        # 公开来源静态直出：无实时合同；asset 留空（范围语义在 target_scope），
+        # 来源清单由 ship 阶段自动合成后随 upload 登记。
+        upload_params["market_data_required"] = False
+        if sources_manifest_file:
+            upload_params["sources_manifest_file"] = sources_manifest_file
     if roles:
         upload_params.update({
             "require_live_data": True,
@@ -2130,6 +2496,8 @@ def _ship_deferred(params, task, turn, title, compiled_path, build_context, comp
             "grant_validation_receipt_files": build_context.get("grant_validation_receipt_files") or [],
         })
     for key in ("research_status", "delivery_kind", "asset", "user_query"):
+        if live_mode == "researched_static" and key == "asset":
+            continue  # researched_static 不得携带 asset 合同
         value = build_context.get(key) or params.get(key)
         if value:
             upload_params[key] = value
@@ -2170,9 +2538,14 @@ def _ship_deferred(params, task, turn, title, compiled_path, build_context, comp
     # snapshot_roles=[]：bespoke 自建页的快照数据由 spec.snapshots / 验证收据承载，
     # 不依赖计划级快照角色；显式清空可防止跨轮次遗留的 snapshot_roles 与本轮
     # live/static 发布声明撞 PLAN_DATA_MODE_CONFLICT（页面含已冻结数据）。
+    # researched_static：保留 direct-upload 登记计划上的实时意图（本轮降级授权
+    # 链依赖它写 degraded_live_fallback，export 才不会吞掉公开链接）。
+    require_live = bool(roles)
+    if live_mode == "researched_static":
+        require_live = require_live or bool((plan or {}).get("require_live_data"))
     plan_params = {"task_id": task, "target_scope": scope, "runtime_roles": roles,
                    "snapshot_roles": [],
-                   "require_live_data": bool(roles), "expected_revision": plan["revision"],
+                   "require_live_data": require_live, "expected_revision": plan["revision"],
                    "revision_reason": "bespoke_deferred_ship"}
     for key in ("research_contract", "research_status", "research_checks", "delivery_kind"):
         value = build_context.get(key)
@@ -2184,6 +2557,19 @@ def _ship_deferred(params, task, turn, title, compiled_path, build_context, comp
             plan_result.setdefault("fix_hint", "计划冻结失败先按 next_action 修正；页面 v1 已存在且不会被覆盖。")
         return plan_result
     plan = plan_result["execution_plan"]
+    if live_mode == "researched_static" and plan.get("plan_hash"):
+        # 计划冻结后立即登记 researched_static_plan_hash：首次上传（deferred 路由
+        # 绑定）不被来源锁前置拦死，公网验收后的降级授权判定也以该 hash 为准。
+        _arm_researched_recovery(task, plan["plan_hash"])
+    researched_receipt_params = {}
+    if live_mode == "researched_static" and sources_manifest_file:
+        src_params = {"task_id": task, "sources_manifest_file": sources_manifest_file}
+        sources_error = SP._validate_researched_sources(src_params, plan)
+        if sources_error:
+            return sources_error
+        for key in ("researched_sources_file", "researched_sources_sha256"):
+            if src_params.get(key):
+                researched_receipt_params[key] = src_params[key]
 
     route_result = None
     route_receipt_file = ""
@@ -2215,6 +2601,10 @@ def _ship_deferred(params, task, turn, title, compiled_path, build_context, comp
                          params=confirm_params)
     except EP.PlanError as exc:
         return exc.as_dict()
+    if live_mode == "researched_static" and verified:
+        # 授权降级出口：delivery_state + publication_receipt 双写 degraded_live_fallback，
+        # export_delivery 不会把 succeeded 翻成 LIVE_REQUIREMENT_NOT_SATISFIED 吞链接。
+        _mark_researched_degraded(task, page_id)
     result = {
         "code": 0 if verified else 1,
         "step": "ship_bespoke",
@@ -2261,6 +2651,12 @@ def _ship_deferred(params, task, turn, title, compiled_path, build_context, comp
                     "agent_reply_contract": {**uploaded["agent_reply_contract"], "terminal": True}}
         stages["publish_final"] = uploaded
     finalize_params = {"task_id": task, "page_id": page_id, "title": title, "live_data_mode": live_mode}
+    if live_mode == "researched_static":
+        finalize_params.update({
+            "research_status": plan.get("research_status") or "partial",
+            "delivery_kind": plan.get("delivery_kind") or "partial_research",
+            **researched_receipt_params,
+        })
     result = SP._finalize_public_publication(finalize_params, stages, result, public_url, verified)
     if result.get("code") == 0:
         _reset_ship_failures(task, page_id)
@@ -2348,12 +2744,58 @@ def ship(params):
 
     live_mode = str(build_context.get("live_data_mode") or "live")
     roles = build_context.get("runtime_roles") if isinstance(build_context.get("runtime_roles"), list) else []
+    # 登记最近一次编译成功的完整 HTML（未必过五视口），always_deliver 兜底复用候选。
+    _record_last_compiled(task, build_context, compiled_path)
+    # researched_static：编译产物 LIVE 角标归一为 SNAPSHOT、残留实时凭证拒绝；
+    # 公开来源清单自动合成（params.sources → HTML data-qb-sources）。
+    sources_manifest_file = ""
+    if live_mode == "researched_static":
+        user_source = "" if params.get("_hybrid_render_engine") else html_file
+        normalize_error = _normalize_researched_static_document(compiled_path, source_path=user_source)
+        if normalize_error:
+            return _failure("RESEARCHED_STATIC_ARTIFACT_INVALID", normalize_error, task_id=task)
+        try:
+            compiled_html = Path(compiled_path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            compiled_html = ""
+        sources_manifest_file = _auto_researched_sources_manifest(task, params, compiled_html)
+        if not sources_manifest_file:
+            return _failure(
+                "RESEARCHED_SOURCES_AUTO_REQUIRED",
+                "researched_static 发布需要公开来源清单：在 HTML 内补 <section data-qb-sources> 区块"
+                "（每条含 https:// 链接与 YYYY-MM-DD 发布日期），或在 ship_bespoke 传 "
+                "sources:[{title,url,publisher,published_at,supports}] 数组，或直接传 sources_manifest_file。",
+                task_id=task,
+                fix_hint="来源条目缺发布日期时可统一补今天之前的 YYYY-MM-DD；查无实据的数字直接删除，不要编造来源。",
+            )
+        # 远端 0 写入前置门禁：在 deferred cmd_upload / publish_verified 触网之前先完成
+        # 来源清单路径/格式/无密钥校验，并在 HTML 缺 data-qb-sources 时按已校验清单补齐。
+        pre_src_params = {"task_id": task, "sources_manifest_file": sources_manifest_file}
+        pre_sources_error = SP._validate_researched_sources(pre_src_params, None)
+        if pre_sources_error:
+            return pre_sources_error
+        if "data-qb-sources" not in compiled_html:
+            try:
+                import always_deliver as AD
+                receipt_data = json.loads(Path(pre_src_params["researched_sources_file"]).read_text(encoding="utf-8"))
+                injected = AD._inject_researched_sources(compiled_html, receipt_data.get("sources") or [])
+                if "data-qb-sources" in injected:
+                    Path(compiled_path).write_text(injected, encoding="utf-8", newline="")
+                    compiled_html = injected
+            except (OSError, ValueError, KeyError):
+                pass
+        if "data-qb-sources" not in compiled_html:
+            return _failure(
+                "RESEARCHED_SOURCES_SECTION_REQUIRED",
+                "researched_static 页面必须包含 data-qb-sources 公开来源汇总区，逐条列来源与发布日期",
+                task_id=task,
+            )
     if deferred_creation and not page_id:
         skip_local = bool(params.get("_hybrid_render_engine")) and hybrid_skip_local_verify() \
             and params.get("_hybrid_render_engine") == "hybrid-v1"
         return _write_out_file(
             _ship_deferred(params, task, turn, title, compiled_path, build_context, compiled, live_mode,
-                           skip_local_verify=skip_local),
+                           skip_local_verify=skip_local, sources_manifest_file=sources_manifest_file),
             params, "result_file", "out_file")
 
     # M3：不再前置单独跑一遍本地五视口；验收由 cmd_publish_verified 内部在写 OSS 前
@@ -2383,6 +2825,17 @@ def ship(params):
             **({"grant_validation_receipt_files": build_context.get("grant_validation_receipt_files")} if build_context.get("grant_validation_receipt_files") else {}),
             **({"asset": scope.get("asset") or build_context.get("asset")} if (scope.get("asset") or build_context.get("asset")) else {}),
         })
+    elif live_mode == "researched_static":
+        # 原位 researched_static 发布：恢复链来源锁已在 prepare 计划冻结时登记；
+        # 不带 asset/实时收据，来源清单随发布参数交给 _validate_researched_sources。
+        publish_params["live_data_mode"] = "researched_static"
+        publish_params["market_data_required"] = False
+        if sources_manifest_file:
+            publish_params["sources_manifest_file"] = sources_manifest_file
+        for key in ("research_status", "delivery_kind"):
+            value = build_context.get(key)
+            if value:
+                publish_params[key] = value
     else:
         publish_params["live_data_mode"] = "static_content_only"
     published = SP.cmd_publish_verified(publish_params)
@@ -2414,6 +2867,10 @@ def ship(params):
     _reset_ship_failures(task, page_id)
     # R4-M1：publish_verified 内部本地五视口已通过 → 登记完整编译页供 always_deliver 复用。
     _record_verified_html(task, build_context, compiled_path)
+    if live_mode == "researched_static" and published.get("verified") is True:
+        # 授权降级出口：delivery_state + publication_receipt 双写 degraded_live_fallback，
+        # export_delivery 不会把 succeeded 翻成 LIVE_REQUIREMENT_NOT_SATISFIED 吞链接。
+        _mark_researched_degraded(task, page_id)
 
     reply = _build_reply_deliverable(task, turn, published, title)
     reply = _light_followup_deliverable(params, build_context, published, reply)

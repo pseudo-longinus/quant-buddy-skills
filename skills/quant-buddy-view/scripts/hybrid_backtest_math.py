@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""回测窗口切片 / 多序列对齐 / 窗口绩效的 Python 参考实现。
+"""R6-A：回测窗口切片 / 多序列对齐 / 窗口绩效的 Python 参考实现。
 
 与 assets/hybrid-runtime.js 导出的 QBHybrid.sliceWindow / alignSeries /
 computeWindowMetrics / formatYtdLabel 保持 <1e-9 相对精度一致（由
@@ -26,7 +26,7 @@ import math
 
 WINDOW_KEYS = ("YTD", "1Y", "3Y", "5Y", "10Y", "ALL")
 WINDOW_LABELS = {"1Y": "近1年", "3Y": "近3年", "5Y": "近5年", "10Y": "近10年", "ALL": "全历史"}
-# ValuationGauge 估值水位统计窗口档位
+# R6-B：ValuationGauge 估值水位统计窗口档位
 VALUATION_WINDOWS = ("3Y", "5Y", "10Y", "ALL")
 VALUATION_ZONE_DEFAULTS = (
     {"max": 20, "label": "低估区间", "tone": "low"},
@@ -324,7 +324,7 @@ def fmt_ratio(value, digits=2):
     return f"{sign}{number:.{digits}f}"
 
 
-# ── 估值水位统计（ValuationGauge / JS computeValuationStats 同口径） ──
+# ── R6-B：估值水位统计（ValuationGauge / JS computeValuationStats 同口径） ──
 def percentile(sorted_values, p):
     """线性插值分位数：idx = (n - 1) * p / 100。空序列返回 None。"""
     n = len(sorted_values)
@@ -378,7 +378,7 @@ def pick_zone(zones, rank_pct):
             "tone": str(chosen.get("tone") or "mid")}
 
 
-# current「未提供」与「显式提供但非有限」的区分哨兵（与 JS undefined/null 同口径）
+# R6-B：current「未提供」与「显式提供但非有限」的区分哨兵（与 JS undefined/null 同口径）
 _CURRENT_UNSET = object()
 
 
@@ -442,7 +442,7 @@ def compute_valuation_stats(dates, values, window_key="ALL", current=_CURRENT_UN
     return out
 
 
-# ── 事件研究 T=0 对齐统计与 K 线日期规范化（与 hybrid-runtime.js 同口径） ──
+# ── R6-D：事件研究 T=0 对齐统计与 K 线日期规范化（与 hybrid-runtime.js 同口径） ──
 ES_DEFAULT_HORIZONS = (1, 5, 20, 60)
 
 
@@ -539,7 +539,7 @@ def scatter_divider(values, divider=None):
 
 
 def compute_scatter_quadrant_stats(encode, x_axis=None, y_axis=None):
-    """ScatterQuadrant 统计参考实现（JS computeScatterQuadrant 同口径，<1e-9 对照）。
+    """R6-E ScatterQuadrant 统计参考实现（JS computeScatterQuadrant 同口径，<1e-9 对照）。
 
     encode.points 每项 {name, x, y, size?, group?, highlight?, note?}：
     非空 name 且 x/y 均为有限数值才计入 valid，否则计入 skipped（绝不填 0）；

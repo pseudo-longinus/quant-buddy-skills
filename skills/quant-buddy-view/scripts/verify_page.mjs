@@ -1463,10 +1463,110 @@ function pageMetricsExpression() {
     return { scanned: true, items };
   }
 
+  // 桌面端“向内挤压”布局软告警：横向溢出检查抓不到的塌缩形态（线上案例：
+  // 平台 foundation 注入 12 列 .qb-grid 与作者自拟 .qb-grid 撞名半覆盖，
+  // 6 张卡片被挤成 89px 宽、1 万像素高的竖条，右侧空 6 列）。这里只采集
+  // 证据供 summarize 追加到 warnings，绝不写入 problems，不阻断上线。
+  function layoutSqueezeMetrics() {
+    const items = [];
+    // 按 kind 限流，避免大页面把告警刷爆；GRID_EMPTY_TRACKS 最具诊断价值，单独保额。
+    const KIND_LIMITS = { MODULE_TOO_NARROW: 6, CHART_TOO_NARROW: 6, GRID_EMPTY_TRACKS: 4 };
+    const counts = { MODULE_TOO_NARROW: 0, CHART_TOO_NARROW: 0, GRID_EMPTY_TRACKS: 0 };
+    const push = item => {
+      if (counts[item.kind] >= (KIND_LIMITS[item.kind] || 6)) return;
+      counts[item.kind] += 1;
+      items.push(item);
+    };
+    const rounded = value => Number(value.toFixed(1));
+    const richContent = el => {
+      if (el.querySelector('table')) return true;
+      if (el.matches('[data-qb-chart],canvas,svg') || el.querySelector('[data-qb-chart],canvas,svg')) return true;
+      return String(el.innerText || '').replace(/\s+/g, '').length >= 80;
+    };
+    const squeezedRect = rect => rect.width < 180
+      || (rect.width > 0 && rect.height > 1500 && rect.height / rect.width > 15);
+    if (window.innerWidth <= 680) return items; // 仅桌面视口检测
+
+    // 收集检测对象：可见 [data-qb-module] + 多子项 grid 容器的直接子元素。
+    const candidates = new Set();
+    const gridContainers = [];
+    for (const el of document.querySelectorAll('[data-qb-module]')) {
+      if (isVisible(el)) candidates.add(el);
+    }
+    for (const el of document.querySelectorAll('body *')) {
+      if (!isVisible(el) || !/^(inline-)?grid$/.test(getComputedStyle(el).display)) continue;
+      const children = Array.from(el.children).filter(isVisible);
+      if (children.length < 2) continue;
+      gridContainers.push({ container: el, children, rect: el.getBoundingClientRect() });
+      for (const child of children) candidates.add(child);
+    }
+
+    // 1) 模块 / 网格子项过窄：内容有表格、图表或长文本，却被挤到 <180px，
+    //    或塌缩成高度 >1500 且高宽比 >15 的竖条。
+    for (const el of candidates) {
+      const rect = el.getBoundingClientRect();
+      if (!richContent(el) || !squeezedRect(rect)) continue;
+      push({
+        kind: 'MODULE_TOO_NARROW',
+        selector: elementLabel(el, ''),
+        width: rounded(rect.width),
+        height: rounded(rect.height),
+      });
+    }
+
+    // 2) 图表容器过窄：可见 [data-qb-chart] 桌面实测宽 <200px（图表渲染不出可读内容）。
+    for (const el of document.querySelectorAll('[data-qb-chart]')) {
+      if (!isVisible(el)) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width >= 200) continue;
+      push({
+        kind: 'CHART_TOO_NARROW',
+        selector: elementLabel(el, ''),
+        width: rounded(rect.width),
+        height: rounded(rect.height),
+      });
+    }
+
+    // 3) 网格右侧大面积空轨：宽 ≥600px 的多子项 grid，可见子项横向并集覆盖
+    //    不足容器宽 60% 且存在 <180px 子项（撞名 12 列网格的典型形态）。
+    for (const { container, children, rect } of gridContainers) {
+      if (rect.width < 600) continue;
+      const childRects = children.map(child => child.getBoundingClientRect());
+      if (!childRects.some(childRect => childRect.width < 180)) continue;
+      const intervals = childRects
+        .map(childRect => [childRect.left, childRect.right])
+        .sort((a, b) => a[0] - b[0]);
+      let union = 0;
+      let start = -Infinity;
+      let end = -Infinity;
+      for (const [left, right] of intervals) {
+        if (left > end) {
+          if (end > -Infinity) union += end - start;
+          start = left;
+          end = right;
+        } else {
+          end = Math.max(end, right);
+        }
+      }
+      if (end > -Infinity) union += end - start;
+      const coverage = rect.width > 0 ? union / rect.width : 1;
+      if (coverage >= 0.6) continue;
+      push({
+        kind: 'GRID_EMPTY_TRACKS',
+        selector: elementLabel(container, ''),
+        width: rounded(rect.width),
+        height: rounded(rect.height),
+        coverage_pct: Math.round(coverage * 100),
+      });
+    }
+    return items;
+  }
+
   const stockComparison = stockComparisonMetrics();
   return {
     hiddenAttr: hiddenAttrMetrics(),
     emptyTables: emptyTableMetrics(),
+    layoutSqueezeWarnings: layoutSqueezeMetrics(),
     scrollWidth: doc.scrollWidth,
     clientWidth: doc.clientWidth,
     scrollHeight: doc.scrollHeight,
@@ -1541,6 +1641,7 @@ function viewportResult(viewport, metrics, options = {}) {
     loadingTextHits: metrics.loadingTextHits || [],
     hiddenAttr: metrics.hiddenAttr || { scanned: false, items: [] },
     emptyTables: metrics.emptyTables || { scanned: false, items: [] },
+    layoutSqueezeWarnings: metrics.layoutSqueezeWarnings || [],
     liveValues: metrics.liveValues || { modules: 0, emptyValues: [] },
     visibleFonts: metrics.visibleFonts || { minimumPx: null, smallest: [] },
     shareModal: metrics.shareModal || null,
@@ -2071,6 +2172,12 @@ function summarize(staticResult, browserResult, options) {
       // Soft design warnings (missing design root, small table fonts, …) are
       // diagnostics only: they never fail the verification.
       for (const warning of r.dashboardDesign?.warnings || []) warnings.push(`${r.viewport}: 自建页设计提示：${warning}`);
+      // 桌面端挤压布局软告警（LAYOUT_SQUEEZE）：只进 warnings，绝不进 problems，
+      // 保证命中后验收 code 仍为 0，不阻断上线。
+      for (const item of (r.layoutSqueezeWarnings || [])) {
+        const coverage = item.coverage_pct != null ? ` coverage=${item.coverage_pct}%` : '';
+        warnings.push(`${r.viewport}: LAYOUT_SQUEEZE_${item.kind} ${item.selector} width=${item.width} height=${item.height}${coverage} 桌面端布局疑似被挤压（软告警，不阻断上线）`);
+      }
       if (!r.hasH1) problems.push(`${r.viewport}: 缺少可见 h1`);
       if (r.placeholderHits.length) problems.push(`${r.viewport}: 占位符残留 ${r.placeholderHits.join(', ')}`);
       if (r.placeholderOnly) problems.push(`${r.viewport}: 核心内容疑似全是占位符`);

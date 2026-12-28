@@ -231,7 +231,8 @@ def export(task, turn, reply_text='', *, finalize_reply=False, plan_only=False):
                             projected['write_turn_id'] = str(turn)
                         if state.get('live_data_mode'):
                             projected['live_data_mode'] = state['live_data_mode']
-                        if state.get('degraded_live_fallback') is True and state.get('live_data_mode') in ('verified_snapshot', 'researched_static'):
+                        if state.get('degraded_live_fallback') is True and state.get('live_data_mode') in (
+                                'verified_snapshot', 'researched_static', 'static_content_only'):
                             projected['degraded_live_fallback'] = True
                         checked = _verify_final_reply(projected, effective_task, turn, direct_plan, state, reply_text, finalize_reply)
                         changes = state.get('block_changes') or {}
@@ -312,7 +313,8 @@ def export(task, turn, reply_text='', *, finalize_reply=False, plan_only=False):
                 else:
                     result.update({k:receipt[k] for k in ('research_status','delivery_kind','live_data_mode')})
                     receipt_out = dict(receipt)
-                    degraded_mode = result.get('live_data_mode') in ('verified_snapshot', 'researched_static')
+                    degraded_mode = result.get('live_data_mode') in (
+                        'verified_snapshot', 'researched_static', 'static_content_only')
                     degraded_ok = (
                         degraded_mode
                         and (receipt.get('degraded_live_fallback') is True or state.get('degraded_live_fallback') is True)
@@ -326,7 +328,8 @@ def export(task, turn, reply_text='', *, finalize_reply=False, plan_only=False):
                         receipt_out.pop('degraded_live_fallback', None)
                         result.pop('degraded_live_fallback', None)
                     result['publication_receipt'] = receipt_out
-            elif state.get('degraded_live_fallback') is True and result.get('live_data_mode') in ('verified_snapshot', 'researched_static'):
+            elif state.get('degraded_live_fallback') is True and result.get('live_data_mode') in (
+                    'verified_snapshot', 'researched_static', 'static_content_only'):
                 result['degraded_live_fallback'] = True
             # Always-deliver outcome is a success shape, not a failure: expose the
             # degraded tier and its warnings for observability without blocking.
@@ -338,7 +341,7 @@ def export(task, turn, reply_text='', *, finalize_reply=False, plan_only=False):
                     result['soft_warnings'] = state['soft_warnings'][-20:]
             degraded_allowed = (
                 result.get('degraded_live_fallback') is True
-                and result.get('live_data_mode') in ('verified_snapshot', 'researched_static')
+                and result.get('live_data_mode') in ('verified_snapshot', 'researched_static', 'static_content_only')
             )
             if result.get('require_live_data') and result.get('live_data_mode') not in ('live','mixed') and not degraded_allowed:
                 result.update(status='failed',error_code='LIVE_REQUIREMENT_NOT_SATISFIED',failure_stage='live_verification')

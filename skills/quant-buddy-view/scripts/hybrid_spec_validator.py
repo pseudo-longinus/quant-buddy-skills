@@ -37,7 +37,7 @@ COMPONENT_TYPES = {
     "CustomSlot", "BacktestChart", "HeatmapChart", "TabGroup", "ValuationGauge",
     "SignalBoard", "ScenarioMatrix", "EventStudyChart", "KlineChart", "ScatterQuadrant",
 }
-# ////金融组件按需开关：默认启用；路由/校验层可用环境变量随时禁用单个组件
+# R6-A/R6-B/R6-C/R6-D/R6-E 金融组件按需开关：默认启用；路由/校验层可用环境变量随时禁用单个组件
 # （QB_HYBRID_DISABLED_COMPONENTS="HeatmapChart" 逗号分隔）而无需回滚代码。
 DEFAULT_ENABLED_R6_COMPONENTS = {"BacktestChart", "HeatmapChart", "TabGroup", "ValuationGauge",
                                  "SignalBoard", "ScenarioMatrix", "EventStudyChart", "KlineChart",
@@ -61,13 +61,13 @@ CUSTOM_SLOT_MAX_CSS_BYTES = 2048
 CHART_PRESETS = ("nav_drawdown_dual", "bar_compare", "pe_trend", "line_multi", "score_bar")
 BLOCK_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 BLK_PREFIX = "blk_"
-# TabGroup / ValuationGauge 门禁常量
+# R6-B：TabGroup / ValuationGauge 门禁常量
 TAB_GROUP_LIMIT = 2
 TAB_GROUP_MIN_TABS = 2
 TAB_GROUP_MAX_TABS = 5
 VALUATION_MIN_DATES = 20
 VALUATION_MIN_VALUES = 5
-# SignalBoard / ScenarioMatrix 门禁常量
+# R6-C：SignalBoard / ScenarioMatrix 门禁常量
 SIGNAL_BOARD_MAX_GROUPS = 4
 SIGNAL_BOARD_MAX_ITEMS = 16
 SIGNAL_LAGS = ("LIVE", "T0", "T-1", "T+1", "PERIOD")
@@ -76,19 +76,19 @@ SCENARIO_MIN_COUNT = 2
 SCENARIO_MAX_COUNT = 5
 SCENARIO_TONES = ("bullish", "base", "bearish", "warning")
 SCENARIO_REQUIRED_FIELDS = ("name", "trigger", "path", "action", "invalidation")
-# EventStudyChart / KlineChart 门禁常量
+# R6-D：EventStudyChart / KlineChart 门禁常量
 ES_MIN_OFFSETS = 3
 KLINE_MIN_DATES = 10
 KLINE_MAX_LEVELS = 8
 KLINE_MAX_MARKERS = 16
 KLINE_RANGES = ("60D", "120D", "250D", "ALL")
-# ScatterQuadrant（性价比象限/风险收益散点）门禁常量
+# R6-E：ScatterQuadrant（性价比象限/风险收益散点）门禁常量
 SQ_MIN_POINTS = 3
 SQ_MAX_POINTS = 120
 SQ_MIN_VALID = 3
 SQ_DIVIDERS = ("median", "mean")
 SQ_FORMATS = ("number", "pct", "multiple")
-# P0：$ref 段允许中文/字母/数字/_/$/-（Python3 \w 默认 Unicode 含中文，显式补 -），
+# R6-A P0：$ref 段允许中文/字母/数字/_/$/-（Python3 \w 默认 Unicode 含中文，显式补 -），
 # 与 hybrid-runtime.js parseSegments 的 /^[\p{L}\p{N}_$-]+$/u 保持完全同口径。
 _PATH_SEG_RE = re.compile(r"^[\w$-]+$", re.UNICODE)
 _FORBIDDEN_SEGMENTS = {"__proto__", "constructor", "prototype"}
@@ -257,7 +257,7 @@ def _deref(value, data):
 def _children_of(node):
     """SectionGrid 的 children：props.children 优先，兼容元素级 children。
 
-    TabGroup 的图遍历子节点来自 props.tabs[].children（贯通
+    R6-B：TabGroup 的图遍历子节点来自 props.tabs[].children（贯通
     DANGLING_CHILD_REF / ORPHAN_NODE / CYCLE_DETECTED）。
     """
     if not isinstance(node, dict):
@@ -715,7 +715,7 @@ def _summary_block_ids(spec):
 
 
 def _check_tab_groups(spec, problems):
-    """TabGroup 静态门禁：数量 / tabs 结构 / 嵌套 / 结论与 LIVE 隐藏。"""
+    """R6-B TabGroup 静态门禁：数量 / tabs 结构 / 嵌套 / 结论与 LIVE 隐藏。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     group_keys = [k for k, node in elements.items()
                   if isinstance(node, dict) and node.get("type") == "TabGroup"]
@@ -768,7 +768,7 @@ def _check_tab_groups(spec, problems):
 
 
 def _check_valuation_gauges(spec, problems):
-    """ValuationGauge 静态门禁：encode 等长/最少交易日与有效值、窗口档位白名单。"""
+    """R6-B ValuationGauge 静态门禁：encode 等长/最少交易日与有效值、窗口档位白名单。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict) or node.get("type") != "ValuationGauge":
@@ -852,7 +852,7 @@ def _sig_text(spec, props, item, key):
 
 
 def _check_signal_boards(spec, problems):
-    """SignalBoard 静态门禁：分组/数量 / asOf / lag / status / 裸内部字段名。"""
+    """R6-C SignalBoard 静态门禁：分组/数量 / asOf / lag / status / 裸内部字段名。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict) or node.get("type") != "SignalBoard":
@@ -893,7 +893,7 @@ def _check_signal_boards(spec, problems):
 
 
 def _check_scenario_matrices(spec, problems):
-    """ScenarioMatrix 静态门禁：情景数量 / 四要素 / tone 白名单。"""
+    """R6-C ScenarioMatrix 静态门禁：情景数量 / 四要素 / tone 白名单。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict) or node.get("type") != "ScenarioMatrix":
@@ -925,7 +925,7 @@ def _check_scenario_matrices(spec, problems):
 
 
 def _check_event_studies(spec, problems):
-    """EventStudyChart 静态门禁：offsets 严格升序整数含 0 且长度 ≥3、samples 非空等长。"""
+    """R6-D EventStudyChart 静态门禁：offsets 严格升序整数含 0 且长度 ≥3、samples 非空等长。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict) or node.get("type") != "EventStudyChart":
@@ -988,7 +988,7 @@ def _kline_encode(spec, node):
 
 
 def _check_kline_charts(spec, problems):
-    """KlineChart 静态门禁：日期/OHLC 结构、levels、markers、ranges 档位白名单。"""
+    """R6-D KlineChart 静态门禁：日期/OHLC 结构、levels、markers、ranges 档位白名单。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict) or node.get("type") != "KlineChart":
@@ -1072,7 +1072,7 @@ def _check_kline_charts(spec, problems):
 
 
 def _check_scatter_quadrants(spec, problems):
-    """ScatterQuadrant 静态门禁：必填字段 / divider / format 白名单、
+    """R6-E ScatterQuadrant 静态门禁：必填字段 / divider / format 白名单、
     points 3-120 且有效坐标点 ≥3、frontier 若传则有效点 ≥2（缺失坐标点跳过绝不填 0）。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
@@ -1153,7 +1153,7 @@ def _check_scatter_quadrants(spec, problems):
 
 
 def _check_r6_components(spec, problems):
-    """组件静态门禁（<50ms）：假回测拦截 / 对数非正拦截 / 热力图维度对齐。"""
+    """R6-A 组件静态门禁（<50ms）：假回测拦截 / 对数非正拦截 / 热力图维度对齐。"""
     elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
     for key, node in elements.items():
         if not isinstance(node, dict):
