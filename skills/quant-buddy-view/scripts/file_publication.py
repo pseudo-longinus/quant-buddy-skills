@@ -192,7 +192,8 @@ def mutation_guard(sp, params, endpoint, *, action, planned=False):
                         'message': '该任务/页面已绑定可恢复发布记录。保留原file_publish_dir及transformation_mode，使用同页update；内容重做用file_enhancement_mode=content，不得省略记录绕过验收。'}
         supplied = params.get('file_publish_dir')
         if supplied and not sp._is_preserve_html_qbs_live(params) \
-                and (not planned or bound_publication_dir(sp, supplied, endpoint) is not None):
+                and ((not planned and not sp.C.is_existing_file_route_released(task, turn_id=params.get('turn_id')))
+                     or bound_publication_dir(sp, supplied, endpoint) is not None):
             return {'code': 1, 'error': 'FILE_PUBLISH_TRANSFORMATION_MODE_REQUIRED',
                     'message': '有file_publish_dir时必须保留transformation_mode=preserve_html_qbs_live。'}
     except (OSError, ValueError, TypeError, PublishError):

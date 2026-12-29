@@ -155,11 +155,41 @@ export function dashboardDesignMetrics(options = false) {
   const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
   // Measure document positions, not the current scroll position: opening a details
   // table during acceptance must not change what was visible on initial load.
-  const evidence = [...root.querySelectorAll('.body.bar, .body.line, .body.radar,  .body.table tbody tr, [data-qb-presentation="table_fallback"] tbody tr, table[data-qb-rank-order] tbody tr, .card-number .big, [data-qb-metric]')];
+  // [data-qb-chart-evidence]：hybrid-v1 图表/数据组件容器（hybrid_compiler 统一输出），
+  // 与 hybrid-v1 静态首屏门禁 FIRST_SCREEN_EVIDENCE_TYPES 同一证据口径。
+  const evidence = [...root.querySelectorAll('.body.bar, .body.line, .body.radar,  .body.table tbody tr, [data-qb-presentation="table_fallback"] tbody tr, table[data-qb-rank-order] tbody tr, .card-number .big, [data-qb-metric], [data-qb-chart-evidence]')];
   const firstScreenEvidence = evidence.some(el => {
     if (!visible(el) || el.closest('details:not([open])') || el.dataset.qbPresentation === 'table_fallback') return false;
     const rect = el.getBoundingClientRect();
     const top = rect.top + window.scrollY;
+    if (el.matches('[data-qb-chart-evidence]')) {
+      // 防空占位壳绕过：仅检查标题区（.qbh-block-head/.qbh-read-hint）之外的组件本体，
+      // 避免标题中的日期/数字让空图表壳混过；同时兼容全部 10 类合法组件（含纯中文情景矩阵与
+      // ECharts series/dataset 两种写法），绝不误杀正常页面。
+      const bodyNodes = [...el.children].filter(child => !child.matches('.qbh-block-head, .qbh-read-hint, h1, h2, h3'));
+      const scopes = bodyNodes.length ? bodyNodes : [el];
+      const echartsLib = window.__QB_ECHARTS_LOADER__?.library || window.echarts;
+      const hasRenderedBody = scopes.some(node => {
+        const chartDom = node.matches('[data-qb-chart]') ? node : node.querySelector('[data-qb-chart]');
+        if (chartDom) {
+          const inst = echartsLib?.getInstanceByDom?.(chartDom);
+          if (inst) {
+            const opt = inst.getOption?.() || {};
+            const hasSeries = Array.isArray(opt.series) && opt.series.some(s =>
+              (Array.isArray(s?.data) && s.data.length > 0) || Boolean(s?.encode));
+            const hasDataset = Array.isArray(opt.dataset) && opt.dataset.some(ds =>
+              Array.isArray(ds?.source) && ds.source.length > 0);
+            if (hasSeries || hasDataset) return true;
+          }
+          if (chartDom.querySelector('canvas, svg')) return true;
+        }
+        if (node.querySelector('table tbody tr, svg path, svg rect, svg circle, svg line, svg polygon, canvas')) return true;
+        const bodyText = (node.textContent || '').replace(/\s+/g, ' ').trim();
+        return bodyText.length >= 4 && !/^(暂无数据|加载中|loading|n\/a|—|-|--)$/i.test(bodyText);
+      });
+      return hasRenderedBody && rect.width > 0 && rect.height >= 48
+        && top >= 0 && top + Math.min(rect.height, 80) <= window.innerHeight;
+    }
     const chart = el.matches('.body.bar, .body.line, .body.radar');
     if (chart && !(window.__QB_ECHARTS_LOADER__?.library || window.echarts)?.getInstanceByDom(el)?.getOption()?.series?.some(s=>s.data?.length)) return false;
     if (!chart && !/\d/.test(el.textContent || '')) return false;
@@ -297,4 +327,34 @@ export function dashboardDesignMetrics(options = false) {
   return { required: true, version: root.dataset.qbPageDesign, pageStyle: preset?.style ?? null, firstScreenEvidence, firstScreenSummary: methodologySummary || composeQuality.firstScreenSummary, firstScreenDiagnostics, problems: [...new Set(problems)], warnings: [...new Set(soft)],
     composeQuality, rankingEvidence: {version:1, groups:rankingGroups, assets:[...assets], observationDates} };
 
+}
+
+// P0（2026-12-29）口径拉齐：唯一允许在公网冒烟降级的设计问题——"首屏缺少可读的
+// 核心数据证据"排版建议（前置拦截在本地严格验收 self-built 与 hybrid-v1 静态首屏
+// 门禁 hybrid_spec_validator.FIRST_SCREEN_EVIDENCE_MISSING）。数据真实性红线等
+// 其余问题任何档位都硬阻断。
+export const SMOKE_SOFT_FIRST_SCREEN_RE = /^首屏缺少可读的核心数据证据/;
+
+// 精确收缩降级范围：仅 profileName === 'public-smoke' 且命中
+// SMOKE_SOFT_FIRST_SCREEN_RE 的那一条降为 warnings；public-smoke 下其余
+// dashboardDesign.problems（方法研究页伪装有数据、同一排名合同表格与柱图不一致、
+// 弱势排名正负号、排名柱图 TopN 合同、缺少可见主标题、缺少正文或核心证据等）
+// 一律保留在 problems 硬阻断；self-built / fork-local / full / ui-refinement 等
+// 其它档位完全保持主干原样——全部硬阻断，绝不放松。required 仅保留兼容旧调用
+// 签名，不改变任何档位的阻断行为。
+export function dashboardDesignGate(viewportName, design, { profileName = '', required = false } = {}) {
+  const problems = [];
+  const warnings = [];
+  const smokeFirstScreenOnly = profileName === 'public-smoke';
+  for (const problem of (design && Array.isArray(design.problems) ? design.problems : [])) {
+    if (smokeFirstScreenOnly && SMOKE_SOFT_FIRST_SCREEN_RE.test(problem)) {
+      warnings.push(`${viewportName}: 自建页设计提示（公网冒烟不阻断）：${problem}`);
+      continue;
+    }
+    problems.push(`${viewportName}: 自建页设计底线：${problem}`);
+  }
+  for (const warning of (design && Array.isArray(design.warnings) ? design.warnings : [])) {
+    warnings.push(`${viewportName}: 自建页设计提示：${warning}`);
+  }
+  return { problems, warnings };
 }

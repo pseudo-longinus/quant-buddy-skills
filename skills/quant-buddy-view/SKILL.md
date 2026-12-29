@@ -4,14 +4,14 @@ slug: quant-buddy-view
 displayName: QuantBuddy 宽宝活页
 summary: 将量化分析与多媒体成果一键生成可分享的 QuantBuddy 活页与实时看板，支持实时数据绑定、自适应多端展示与持续原位更新。
 author: guanzhao
-version: 0.8.57
+version: 0.8.58
 description: |
   把量化分析结果，或用户已有的图片、HTML、PDF，发布成可公开分享、实时刷新的 QuantBuddy 活页或看板；也负责修改、复用、回滚已有活页，以及解读用户提供的活页链接。
   用户要求生成页面、看板、复盘、监控、画图、K线或回测展示，提供活页 URL，或显式输入 /qbv、/quant-buddy-view 时使用；单只 A 股的个股快页由 quant-buddy-skill 完成分析后交接本技能。明确只要文字回复时不使用。
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 0.8.57
+  version: 0.8.58
   author: guanzhao
   category: quant-finance
   tags: [quant, dashboard, formula-package, static-page, publish, visualization]
@@ -45,7 +45,7 @@ runtimeRequirements: {python: "3.8+", packages: [tree-sitter, PyMuPDF]}
 
 ## 已有文件转活页（静态托管优先）
 
-用户提供已有文件要求转活页/公开分享时按语义触发。先读 [workflows/existing-file-static-first.md](workflows/existing-file-static-first.md)：`file_prepare` 保存原件并生成发布参数 → `snapshot_only` 发布 → 公网验收 → **下一次工具调用前先发链接给用户**，`file_confirm_delivery` 确认后再继续已授权增强；复合需求也不能先研究再发布。普通通道带图片语义会被 `EXISTING_FILE_ROUTE_REQUIRED` 硬拦截。只读分析、明确不发布不触发。
+用户提供已有 PNG/JPG/PDF/HTML 要求转活页/分享时触发（`.txt`/`.csv`/`.xlsx`/`.json`/`.md` 等数据附件走常规建页）。先读 [workflows/existing-file-static-first.md](workflows/existing-file-static-first.md)：`file_prepare` → `snapshot_only` 发布 → 公网验收 → **先发链接给用户**，`file_confirm_delivery` 确认后再增强；复合需求也不得先研究再发。带图语义走普通通道会被 `EXISTING_FILE_ROUTE_REQUIRED` 拦截。只读分析或不发布不触发。
 
 ## 新会话路由（固定页面与已有URL）
 

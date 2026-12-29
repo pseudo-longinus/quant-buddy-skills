@@ -7960,6 +7960,47 @@ def _publish_verified_once(params):
 _NETWORK_UNREACHABLE = "network_unreachable"
 _PENDING_PUBLIC_VERIFICATION_FILE = "receipts/pending-public-verification.json"
 
+# 瞬态失败迹象：浏览器/页面超时、网络抖动与 5xx（文档或实时接口）重跑可能得到
+# 不同结果，不得作为确定性内容失败锁死同版本复验（与 verify_page.mjs 的
+# NETWORK_ERROR_RE 同口径，另含运行态取数 5xx 关键词）。
+_TRANSIENT_SMOKE_RE = re.compile(
+    r"timeout|timed?\s*out|etimedout|econnreset|econnrefused|econnaborted|eai_again|"
+    r"enotfound|ehostunreach|enetunreach|fetch failed|socket hang up|net::err_|"
+    r"http 5\d\d|等待超时",
+    re.I)
+
+
+def _transient_public_smoke_failure(smoke):
+    """True when a content-kind smoke failure carries transient evidence.
+
+    结构异常（非 dict 报告）按瞬态处理：宁可允许再复验一次，不把不确定的失败
+    写成确定性内容失败。"""
+    if not isinstance(smoke, dict):
+        return True
+    chunks = [str(smoke.get("message") or "")]
+    chunks.extend(str(item) for item in (smoke.get("problems") or []) if isinstance(item, str))
+    fetch_error = smoke.get("fetch_error")
+    if isinstance(fetch_error, dict):
+        chunks.append(str(fetch_error.get("message") or ""))
+        for attempt in (fetch_error.get("attempts") or []):
+            if isinstance(attempt, dict):
+                chunks.append(str(attempt.get("code") or attempt.get("error") or ""))
+    browser = smoke.get("browser")
+    if isinstance(browser, dict):
+        chunks.append(str(browser.get("reason") or ""))
+        for viewport in browser.get("viewports") or []:
+            if not isinstance(viewport, dict):
+                continue
+            try:
+                if int(viewport.get("document_status") or 0) >= 500:
+                    return True
+            except (TypeError, ValueError):
+                continue
+            for entry in viewport.get("consoleErrors") or []:
+                if isinstance(entry, dict):
+                    chunks.append(str(entry.get("text") or ""))
+    return bool(_TRANSIENT_SMOKE_RE.search(" ".join(chunks)))
+
 
 def _public_smoke_retry_delay_sec():
     try:
@@ -8350,7 +8391,17 @@ def cmd_verify_published(params):
     # Bounded: an unreachable public URL (proxy/DNS on this host) must not turn
     # verify_published into an open-ended loop. Each call counts; at the cap
     # the Agent stops and reports the written URL as not auto-verified.
+    # P0（2026-12-29）斩断盲验循环：同一版本页面（相同 sha256）上一轮复验已是
+    # content 失败时，页面内容未变，重跑公网冒烟不可能改变结论——直接确定性返回，
+    # 不再消耗浏览器验收（仍计入复验次数以便第 4 次触达 VERIFY_PUBLISHED_LIMIT 兜底）。
     import delivery_recovery as DR
+    last_outcome = DR.last_verify_published_outcome(task_id, current_params)
+    remote_sha = str(remote.get("sha256") or "")
+    same_version_content_failed = bool(
+        last_outcome
+        and remote_sha
+        and str(last_outcome.get("failure_kind") or "") not in ("", _NETWORK_UNREACHABLE)
+        and str(last_outcome.get("sha256") or "") == remote_sha)
     try:
         with EP.locked(task_id):
             attempts = DR.verify_published_attempts(task_id, current_params)
@@ -8359,11 +8410,41 @@ def cmd_verify_published(params):
     except EP.PlanError as exc:
         return {**base, **exc.as_dict(), "published": True, "verified": False}
     if attempts >= DR.VERIFY_PUBLISHED_MAX_ATTEMPTS and not params.get("force"):
+        # P0（2026-12-29）：文案按最近一次复验结论区分——公网不可达与"页面可达但
+        # 内容校验未通过"不再共用"仍无法确认公开可达"的矛盾表述。content 结论必须
+        # 属于当前目标版本（同 sha256）：旧版本的确定性内容失败不得污染新版本的上限提示。
+        content_failed_before = bool(
+            last_outcome
+            and str(last_outcome.get("failure_kind") or "") not in ("", _NETWORK_UNREACHABLE)
+            and remote_sha
+            and str(last_outcome.get("sha256") or "") == remote_sha)
+        if content_failed_before:
+            message = ("本轮已复验%d次，页面公网可达但内容/样式校验未通过；停止复验。"
+                       "向用户提供链接并说明自动验收未通过，按 failure_summary 修复后重新发布，"
+                       "不要继续 verify_published 同一页面" % attempts)
+            reachable_field = True
+        else:
+            message = ("本轮已复验%d次仍无法确认公开可达；停止复验。向用户提供链接，"
+                       "说明页面已写入但未能自动验收，不要修订计划或重新发布" % attempts)
+            reachable_field = None
         return {**base, "code": 1, "error": "VERIFY_PUBLISHED_LIMIT", "terminal": True, "published": True,
-                "verified": False, "written": True, "public_reachable": None, "attempts": attempts,
+                "verified": False, "written": True, "public_reachable": reachable_field, "attempts": attempts,
                 "max_attempts": DR.VERIFY_PUBLISHED_MAX_ATTEMPTS, "public_url": _delivery_public_url(public_url),
-                "message": "本轮已复验%d次仍无法确认公开可达；停止复验。向用户提供链接，说明页面已写入但未能自动验收，不要修订计划或重新发布" % attempts,
+                "message": message,
                 "next_action": {"command": "delivery_status", "params": {"task_id": task_id}}}
+    if same_version_content_failed and not params.get("force"):
+        recover_params = {"task_id": task_id}
+        if isinstance(plan, dict) and plan.get("plan_hash"):
+            recover_params["plan_hash"] = plan["plan_hash"]
+        return {**base, "code": 1, "error": "VERIFY_PUBLISHED_CONTENT_UNCHANGED", "terminal": True,
+                "published": True, "verified": False, "written": True, "public_reachable": True,
+                "attempts": attempts, "max_attempts": DR.VERIFY_PUBLISHED_MAX_ATTEMPTS,
+                "public_url": _delivery_public_url(public_url),
+                "message": "该版本页面此前复验已失败：公网可达但内容/样式校验未通过（failure_kind=content）。"
+                           "页面内容未变，重复 verify_published 不会改变结果；按 failure_summary 修复内容后重新发布，"
+                           "或直接向用户提供链接并说明自动验收未通过。不要继续盲验同一页面。"
+                           "如确认系偶发渲染超时或瞬态抖动，可传 force:true 强制复验一次。",
+                "next_action": {"command": "recover_delivery", "params": recover_params}}
     timings = {}
     started = time.perf_counter()
     policy_options = {}
@@ -8438,6 +8519,17 @@ def cmd_verify_published(params):
                       "public_url": _delivery_public_url(public_url), "stages": stages, "timing": timings}
             if not verified:
                 record.pop("agent_reply_contract", None)
+                # P0（2026-12-29）：记录本轮最近一次复验结论（含目标版本 sha256），
+                # 供 VERIFY_PUBLISHED_LIMIT 文案区分与同版本 content 失败短路。
+                # 瞬态失败（渲染/取数超时、网络抖动、5xx 文档或实时接口 5xx）不写入
+                # 确定性 content 标记：重跑可能得到不同结果，不得锁死同版本复验。
+                if failure_kind == _NETWORK_UNREACHABLE or not _transient_public_smoke_failure(stages.get("public_smoke")):
+                    try:
+                        DR.record_verify_published_outcome(task_id, current_params,
+                                                           failure_kind=failure_kind or "",
+                                                           sha256=remote.get("sha256"))
+                    except EP.PlanError:
+                        pass
                 result["failure_kind"] = failure_kind
                 result["failure_summary"] = _publish_failure_summary({"code": 1, "stages": stages, "published": True})
                 if DS.confirmed_style_write(latest, turn_id):
@@ -8448,7 +8540,8 @@ def cmd_verify_published(params):
                 else:
                     result.update(error="PUBLIC_VERIFICATION_FAILED",
                                   next_action={"command": "recover_delivery", "params": {"task_id": task_id, "plan_hash": plan["plan_hash"]}},
-                                  message="公开页面可访问但内容/版本校验未通过；按 failure_summary 修复后经 recover_delivery 恢复")
+                                  message="公开页面可访问但内容/版本校验未通过；按 failure_summary 修复后经 recover_delivery 恢复。"
+                                          "页面内容未变时不要再次 verify_published，同一版本复验不会改变结果")
                 return result
 
             # Same publication and current turn only: the stored job reference

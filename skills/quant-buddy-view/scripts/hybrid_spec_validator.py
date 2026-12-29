@@ -93,11 +93,34 @@ SQ_FORMATS = ("number", "pct", "multiple")
 _PATH_SEG_RE = re.compile(r"^[\w$-]+$", re.UNICODE)
 _FORBIDDEN_SEGMENTS = {"__proto__", "constructor", "prototype"}
 # 表头禁止裸内部字段名（精确匹配、忽略大小写）；业务列名应为中文/自然语言。
+# P0（2026-12-29）：金融通用估值/收益缩写（PB/PE/ROE 等）是合法业务列名，
+# 一律放行 —— 见 FINANCE_STANDARD_HEADERS 白名单；只有内部管道字段名仍拦截。
 INTERNAL_FIELD_HEADERS = {
     "asset", "close", "pct_chg", "ts_code", "code", "name", "value", "open", "high",
-    "low", "pre_close", "change", "vol", "volume", "amount", "pe", "pb", "pe_ttm",
+    "low", "pre_close", "change", "vol", "volume", "amount", "pe_ttm",
     "pb_mrq", "score", "gain", "turnover", "date", "trade_date", "ts_trade_date",
 }
+# 金融/投资通用标准缩写白名单：估值（PE/PB/PS/PCF）、盈利与回报（EPS/BPS/ROE/ROA/
+# ROIC/NAV/DPS/FCF/EBIT/EBITDA）、固定收益（YTM/IV/HV/DIV）、规模与结构（EV/AUM/
+# IOPV/ETF）、风险与业绩（BETA/ALPHA/CAGR）、区间与口径（YOY/QOQ/MOM/TTM/MRQ/LTM）。
+# 命中白名单的表头/信号名永不判 INTERNAL_FIELD_HEADER（白名单优先于禁用表），
+# 但复合内部字段（pb_mrq/pe_ttm 等）不在白名单内，仍按禁用表拦截。
+FINANCE_STANDARD_HEADERS = frozenset({
+    "pe", "pb", "ps", "pcf", "roe", "roa", "roic", "eps", "bps", "peg", "div",
+    "ytm", "iv", "hv", "ev", "ebitda", "ebit", "nav", "iopv", "aum", "etf",
+    "beta", "alpha", "cagr", "yoy", "qoq", "mom", "ttm", "mrq", "ltm", "dps", "fcf",
+})
+
+
+def is_internal_field_header(label):
+    """True when a header/signal label is a bare internal pipeline field name.
+
+    Finance-standard abbreviations (PB/PE/ROE/…) are business labels and never
+    internal names; they win over the banned set."""
+    token = str(label or "").strip().lower()
+    if not token:
+        return False
+    return token not in FINANCE_STANDARD_HEADERS and token in INTERNAL_FIELD_HEADERS
 _DATE_SUFFIX_RE = re.compile(r"(?:[\s·—\-｜|]+|\s*[\(（])\d{4}[-/.]\d{1,2}[-/.]\d{1,2}[\)）]?\s*$")
 
 # ── CustomSlot（第 10 原语）安全硬门禁 ─────────────────────────────────────
@@ -148,6 +171,7 @@ FIX_HINTS = {
     "SCREENER_RANK_TABLE_REQUIRED": 'screener-split 蓝图必须包含 RankedScreenerTable 主榜。',
     "COMPARISON_PIVOT_REQUIRED": "comparison-dense 蓝图必须包含 PivotCompareTable 透视表或 QuantChart 图表。",
     "INTERNAL_FIELD_HEADER": "表头列 label 禁止裸内部字段名（如 asset/close/pct_chg/ts_code）；改成业务列名（如「今日涨跌幅（%）」）。",
+    "FIRST_SCREEN_EVIDENCE_MISSING": "标题区后的前 2 个主区块必须至少含一个核心数据证据组件（KpiStrip/RankedScreenerTable/QuantChart/PivotCompareTable/BacktestChart/HeatmapChart 等图表类，或绑定数据源/带指标节点的 CustomSlot）；把 KPI 条、主图或榜单前移到标题区下方首屏位置，纯文字导语与口径说明后置。",
     "HYBRID_CUSTOM_SLOT_LIMIT": "单页 CustomSlot 最多 2 个；删减或把多余内容改用标准原语表达。",
     "HYBRID_CUSTOM_SLOT_HTML_REQUIRED": "CustomSlot.props.html 必须是非空字符串（纯语义 HTML + 内联 SVG）。",
     "HYBRID_CUSTOM_SLOT_HTML_TOO_LARGE": "CustomSlot.props.html 超过 6KB（UTF-8 ≤6144B）；精简结构或改用标准原语表达。",
@@ -541,8 +565,7 @@ def _check_research_contract(spec, problems, expected_title, notes=None):
         elif ntype == "AccordionDetail" and isinstance(props.get("table"), dict):
             labels.extend(props["table"].get("columns") or [])
         for label in labels:
-            token = str(label or "").strip().lower()
-            if token in INTERNAL_FIELD_HEADERS:
+            if is_internal_field_header(label):
                 problems.add("INTERNAL_FIELD_HEADER", f"{key} 表头裸内部字段名 {label!r}")
     if expected_title and header_title:
         if header_title.strip() != str(expected_title).strip() and \
@@ -648,6 +671,97 @@ def _check_anti_padding(spec, problems):
         if reasons:
             problems.add("KPI_STRIP_PADDING",
                          f"{key} 疑似为凑 LIVE 数据源绑定拆出的孤立 1-item KpiStrip（{'；'.join(reasons)}）")
+
+
+# 静态首屏数据证据门禁（P0，2026-12-29）：hybrid-v1 新建页默认跳过本地五视口
+# 浏览器验收（QBV_HYBRID_SKIP_LOCAL_VERIFY=1），公网发布冒烟也不再因设计底线
+# 独立阻断——首屏"核心数据证据"必须在 <50ms 静态阶段拦截。规则与
+# dashboard_design_checks.mjs firstScreenEvidence 同口径（结构版）：跳过开头的
+# ResearchHeader 标题区后，前 2 个主区块（主区块总数 ≤2 时全部）内必须至少含
+# 一个数据证据组件；全部前排区块都是纯文字导语（ExecSummaryCard/Accordion
+# 连续堆叠把主数据挤出首屏）时静态拦截。无任何数据源/快照的纯说明研究页
+# （方法研究、口径梳理，本身没有数据证据可放）按现有口径豁免。
+FIRST_SCREEN_EVIDENCE_TYPES = frozenset({
+    "KpiStrip", "RankedScreenerTable", "QuantChart", "PivotCompareTable",
+    "BacktestChart", "HeatmapChart", "ValuationGauge", "SignalBoard",
+    "EventStudyChart", "KlineChart", "ScatterQuadrant", "ScenarioMatrix",
+})
+
+
+def _first_screen_block_has_evidence(spec, key, hidden_tabs, depth=0):
+    """区块（含一层子区块 / TabGroup 默认 Tab）是否携带核心数据证据。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    node = elements.get(key)
+    if not isinstance(node, dict) or key in hidden_tabs:
+        return False
+    ntype = str(node.get("type") or "")
+    if ntype in FIRST_SCREEN_EVIDENCE_TYPES:
+        return True
+    props = node.get("props") if isinstance(node.get("props"), dict) else {}
+    if ntype == "CustomSlot":
+        # 含真实数据的 CustomSlot：绑定数据源，或 html 携带指标节点/数据表。
+        if str(props.get("dataSource") or "").strip():
+            return True
+        html = str(props.get("html") or "")
+        return "data-qb-metric" in html or "<table" in html.lower()
+    if ntype == "TabGroup":
+        tabs = [t for t in (props.get("tabs") if isinstance(props.get("tabs"), list) else [])
+                if isinstance(t, dict) and str(t.get("id") or "").strip()]
+        if not tabs:
+            return False
+        ids = [str(t.get("id")) for t in tabs]
+        default = str(props.get("defaultTab") or "")
+        if default not in ids:
+            default = ids[0]
+        for tab in tabs:
+            if str(tab.get("id")) != default:
+                continue
+            for child in tab.get("children") or []:
+                ref = child.get("ref") if isinstance(child, dict) else child
+                child_node = elements.get(ref) if isinstance(ref, str) else None
+                if isinstance(child_node, dict) \
+                        and str(child_node.get("type") or "") in FIRST_SCREEN_EVIDENCE_TYPES:
+                    return True
+        return False
+    if ntype == "SectionGrid" and depth < 1:
+        return any(_first_screen_block_has_evidence(
+            spec, (c.get("ref") if isinstance(c, dict) else c), hidden_tabs, depth + 1)
+            for c in _children_of(node))
+    return False
+
+
+def _check_first_screen_evidence(spec, problems):
+    """标题区之后的前排主区块必须至少含一个核心数据证据组件（结构级静态检查）。
+
+    P0（2026-12-29）渐进式门禁：默认记录为软告警（validate_spec 返回 soft_warnings，
+    观察真实历史 spec 误杀率，不直接把合法页面打回 legacy）；环境变量
+    QBV_HYBRID_FIRST_SCREEN_HARD_GATE=1 时升级为硬阻断 problems。返回软告警文本
+    （默认模式）或 None（硬门禁模式 / 未触发）。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    root_node = elements.get(spec.get("root"))
+    if not isinstance(root_node, dict) or str(root_node.get("type") or "") != "SectionGrid":
+        return None  # root 缺失/非法已由 ROOT_* 门禁覆盖
+    data_sources = spec.get("dataSources") if isinstance(spec.get("dataSources"), dict) else {}
+    snapshots = spec.get("snapshots") if isinstance(spec.get("snapshots"), dict) else {}
+    if not data_sources and not snapshots:
+        return None  # 纯说明研究页（无任何数据绑定）豁免：没有数据证据可放首屏
+    children = [(c.get("ref") if isinstance(c, dict) else c) for c in _children_of(root_node)]
+    index = 0
+    while index < len(children) and str(
+            (elements.get(children[index]) or {}).get("type") or "") == "ResearchHeader":
+        index += 1  # 跳过开头的标题区
+    leads = [key for key in children[index:index + 2] if key in elements]
+    if not leads:
+        return None
+    hidden_tabs = _tab_hidden_ids(spec)
+    if any(_first_screen_block_has_evidence(spec, key, hidden_tabs) for key in leads):
+        return None
+    message = (f"标题区后的前 {len(leads)} 个主区块（{'、'.join(str(k) for k in leads)}）均为纯文字/导语，"
+               "首屏没有可读的核心数据证据")
+    if os.environ.get("QBV_HYBRID_FIRST_SCREEN_HARD_GATE", "").strip() == "1":
+        problems.add("FIRST_SCREEN_EVIDENCE_MISSING", message)
+        return None
+    return message
 
 
 def _resolved_array(spec, props, key, node_key):
@@ -873,7 +987,7 @@ def _check_signal_boards(spec, problems):
                 if not label:
                     problems.add("SIGNAL_BOARD_ITEMS_INVALID",
                                  f"{key} 存在缺非空 label（业务信号名）的信号条目")
-                elif label.lower() in INTERNAL_FIELD_HEADERS:
+                elif is_internal_field_header(label):
                     problems.add("INTERNAL_FIELD_HEADER",
                                  f"{key} 信号名裸内部字段名 {label!r}；改成业务信号名（如「基差升水幅度」）")
                 as_of, _ = _sig_text(spec, props, item, "asOf")
@@ -1316,6 +1430,10 @@ def validate_spec(spec, *, receipts=None, expected_title=None, required_roles=No
     _check_research_contract(spec, problems, expected_title, notes)
     _check_custom_slots(spec, problems)
     _check_anti_padding(spec, problems)
+    soft_warnings = []
+    first_screen_warning = _check_first_screen_evidence(spec, problems)
+    if first_screen_warning:
+        soft_warnings.append(first_screen_warning)
     elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
     codes = problems.codes()
     fix_hints = {code: FIX_HINTS[code] for code in dict.fromkeys(codes) if code in FIX_HINTS}
@@ -1338,13 +1456,16 @@ def validate_spec(spec, *, receipts=None, expected_title=None, required_roles=No
     }
     if notes:
         summary["notes"] = notes
-    return {
+    result = {
         "ok": not problems.items,
         "elapsed_ms": elapsed_ms,
         "problems": problems.items,
         "fix_hints": fix_hints,
         "summary": summary,
     }
+    if soft_warnings:
+        result["soft_warnings"] = soft_warnings
+    return result
 
 
 def load_spec(source):

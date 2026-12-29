@@ -415,12 +415,25 @@ def _confirm_created_deferred_page(SP, task, turn, title, page, created, new_pla
         "one_shot_upload": True,
     }
     if not verified:
+        # P0（2026-12-29）斩断盲验循环：公网不可达或瞬态失败（渲染/取数超时、5xx
+        # 抖动）可引导稍后 verify_published 复验一次（重跑可能得到不同结果）；
+        # 确定性内容失败说明页面可达但内容校验未通过，同一页面重复复验不会改变
+        # 结果——引导按 failure_summary 评估/修复，不再指向 verify_published。
+        retryable_recheck = ((failure_kind or "") == SP._NETWORK_UNREACHABLE
+                             or SP._transient_public_smoke_failure(smoke))
         result.update({
             "error": "PUBLIC_VERIFICATION_FAILED",
             "failure_kind": failure_kind or "content",
-            "message": "保底页 v1 已直出，但公网验收未通过；不要重复上传，按 next_action 复验。",
-            "next_action": {"command": "verify_published",
-                            "params": {"task_id": task, "page_id": page}},
+            "message": ("保底页 v1 已直出，公网暂不可达或属瞬态抖动；不要重复上传，稍后 verify_published 复验。"
+                        if retryable_recheck else
+                        "保底页 v1 已直出且公网可达，但内容校验未通过；不要重复上传，也不要再次 verify_published"
+                        "（同一页面复验不会改变结果）。按 failure_summary 评估：硬内容问题走 recover_delivery，"
+                        "设计类软提示可直接向用户交付链接并说明。"),
+            **({"next_action": {"command": "verify_published",
+                                "params": {"task_id": task, "page_id": page}}}
+               if retryable_recheck else
+               {"next_action": {"command": "recover_delivery",
+                                "params": {"task_id": task, "page_id": page}}}),
         })
         report_file = str(smoke.get("report_file") or "") if isinstance(smoke, dict) else ""
         if report_file:

@@ -114,7 +114,44 @@ def prepare(params, *, skill_root, asset_upload=None):
         return {'code': 1, 'error': 'FILE_PREPARE_SOURCE_UNREADABLE'}
     kind = source.suffix.lower()
     if kind not in ('.html', '.htm', '.jpg', '.jpeg', '.png', '.pdf'):
-        return {'code': 1, 'error': 'FILE_PREPARE_FORMAT_UNSUPPORTED'}
+        released = False
+        try:
+            import common as C
+            released = C.mark_existing_file_route_released(
+                task,
+                turn_id=params.get('turn_id'),
+                reason='FILE_PREPARE_FORMAT_UNSUPPORTED',
+                source_ext=kind,
+            ) is not None
+        except Exception:
+            released = False
+        if not released:
+            return {
+                'code': 1,
+                'error': 'FILE_PREPARE_FORMAT_UNSUPPORTED',
+                'recoverable': True,
+                'fallback_to_standard_route': False,
+                'file_route_released': False,
+                'supported_formats': ['.html', '.htm', '.jpg', '.jpeg', '.png', '.pdf'],
+                'source_ext': kind,
+                'message': (
+                    f'文件格式 {kind or "(无扩展名)"} 不支持 file_prepare 原样托管；'
+                    '但本轮宿主已确认存在可托管原图/成品文件，请改用原图路径调用 file_prepare，不得跳过原样托管首链。'
+                ),
+            }
+        return {
+            'code': 1,
+            'error': 'FILE_PREPARE_FORMAT_UNSUPPORTED',
+            'recoverable': True,
+            'fallback_to_standard_route': True,
+            'file_route_released': True,
+            'supported_formats': ['.html', '.htm', '.jpg', '.jpeg', '.png', '.pdf'],
+            'source_ext': kind,
+            'message': (
+                f'附件格式 {kind or "(无扩展名)"} 属于数据/非原样托管素材，不支持 file_prepare 原样托管；'
+                '已自动释放本轮 file-first 门禁，请直接按常规研究与活页建页流程（bespoke / planned / 模板路由）读取该附件并生成活页。'
+            ),
+        }
     raw = source.read_bytes()
     # Page identity is learned after create; adding that page_id on resume must not create a new journal.
     key = digest(task + '\0' + digest(raw))

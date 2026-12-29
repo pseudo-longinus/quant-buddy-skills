@@ -297,6 +297,26 @@ def record_verify_published_attempt(task, params):
         _save_state(task, state)
     return state['verify_published_attempts']
 
+def record_verify_published_outcome(task, params, *, failure_kind, sha256=''):
+    """Persist the latest read-only recheck verdict for this turn.
+
+    VERIFY_PUBLISHED_LIMIT messaging and the same-version short-circuit in
+    cmd_verify_published key off this: a content failure of an unchanged page
+    must not be reported as "无法确认公开可达", and re-smoking the same bytes
+    cannot change the verdict.
+    """
+    with EP.locked(task):
+        state = _turn_state(task, params)
+        state['verify_published_last'] = {
+            'failure_kind': str(failure_kind or ''),
+            'sha256': str(sha256 or ''),
+        }
+        _save_state(task, state)
+
+def last_verify_published_outcome(task, params):
+    value = _turn_state(task, params).get('verify_published_last')
+    return value if isinstance(value, dict) else None
+
 def _publishable_candidate_action(task, plan, state):
     """publish_verified for the current plan's bound, not-yet-failed candidate; else None."""
     import static_page as SP

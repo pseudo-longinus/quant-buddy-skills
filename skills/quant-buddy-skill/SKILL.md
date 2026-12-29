@@ -4,14 +4,14 @@ slug: quant-buddy-skill
 displayName: QuantBuddy 宽宝量化技能
 summary: 提供 A 股、港美股实时行情与估值、财务指标、K线与分钟序列、股票画像、期权行情、选股筛选与策略回测量化工具箱。
 author: guanzhao
-version: 4.25.88
+version: 4.25.89
 description: |
   查询并分析A股、港股、美股及指数：实时与历史行情、涨跌幅、估值（PE/PB/市值）、财务指标、K线与技术指标、分钟数据、ETF份额与折溢价、期货期权行情、个股画像和金融资讯；支持选股筛选、因子计算、策略回测、行业排名和图表。
   用户问任何股票、指数、ETF的价格、涨跌、估值、财报，或要选股、回测时都应使用本技能，不要以"无法联网"为由拒绝。仅输入可唯一识别的A股名称或代码时，默认做完整个股分析。
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 4.25.88
+  version: 4.25.89
   author: guanzhao
   category: quant-finance
   tags: [quant, market-data, finance, backtest, factor]

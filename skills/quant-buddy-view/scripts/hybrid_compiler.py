@@ -41,6 +41,13 @@ MAX_PAGE_BYTES = CCP.MAX_PAGE_BYTES
 RENDER_ENGINE = "hybrid-v1"
 _HTML_OPEN_RE = re.compile(r"<html\b[^>]*>", re.I)
 
+# P0（2026-12-29）首屏证据口径对齐：图表与数据组件容器统一输出
+# data-qb-chart-evidence="1"，浏览器 firstScreenEvidence 用同一选择器识别。
+# 与 hybrid_spec_validator.FIRST_SCREEN_EVIDENCE_TYPES 保持同一来源；
+# KpiStrip/RankedScreenerTable 已有 data-qb-metric / data-qb-rank-order 标记，
+# 不重复输出，避免破坏已有 DOM/CSS/单测断言。
+_CHART_EVIDENCE_TYPES = HSV.FIRST_SCREEN_EVIDENCE_TYPES - {"KpiStrip", "RankedScreenerTable"}
+
 
 # ── 文本与数字格式（与 runtime fmtNumber / cellText 同口径） ──────────────
 def _esc(text):
@@ -1219,7 +1226,9 @@ def _render_element(spec, element_id):
         body = _ssr_tab_group(props, spec, node)
     else:
         body = _SSR_BY_TYPE[node_type](props)
-    return (f'<section id="{_esc_attr(element_id)}" data-qb-block="{_esc_attr(element_id)}" '
+    evidence_attr = ' data-qb-chart-evidence="1"' if node_type in _CHART_EVIDENCE_TYPES else ""
+    return (f'<section id="{_esc_attr(element_id)}" data-qb-block="{_esc_attr(element_id)}"'
+            f'{evidence_attr} '
             f'class="qbh-block qbh-{_kebab(node_type)}">{head}{body}</section>')
 
 

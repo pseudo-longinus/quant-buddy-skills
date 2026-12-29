@@ -245,6 +245,18 @@ def host_managed_lifecycle():
     }
 
 
+_FILE_ROUTE_RELEASED_FILE = ".file_route_released.json"
+
+SUPPORTED_EXISTING_FILE_EXTS = frozenset({
+    ".html", ".htm", ".pdf", ".png", ".jpg", ".jpeg",
+})
+NON_HOSTABLE_DATA_FILE_EXTS = frozenset({
+    ".txt", ".csv", ".tsv", ".xlsx", ".xls", ".json", ".jsonl",
+    ".md", ".markdown", ".log", ".yaml", ".yml", ".toml", ".xml",
+    ".parquet", ".feather", ".sql", ".py", ".r", ".sh",
+    ".doc", ".docx", ".ppt", ".pptx", ".gif", ".webp",
+})
+
 # 「图（片）→ 页面」转换意图。注意：
 # - 泛化通道必须带「片」（图片/圖片），否则「净值曲线图，做成页面」「K线图做成活页」
 #   等研究图表绘制需求会把「图，做成」误判成图片转页面（M07 事故回归）；
@@ -255,7 +267,26 @@ _EXISTING_FILE_INTENT_RE = re.compile(
     r"|[这此本那][张幅个]?.{0,4}[图圖].{0,12}(?:转|轉|做|生成|制作|发布|發布|活化|复刻)"
     r"|[图圖]片.{0,12}(?:转|轉|做|生成|发布|發布|活化)"
     r"|\battachment\b|screenshot\b|uploaded\s+(?:image|file)|user\s+image"
-    r"|\b(?:jpe?g|png|pdf|html)\s*(?:文件|格式)?\s*(?:转|轉|做|生成|发布|發布|活化)",
+    r"|\b(?:jpe?g|png|pdf|html?)\s*(?:文件|格式)?\s*(?:转|轉|做|生成|发布|發布|活化)",
+    re.I,
+)
+# 受 file_prepare 支持的成品展示类线索（图片/截图/PDF/HTML）。
+_HOSTABLE_EXISTING_FILE_CUE_RE = re.compile(
+    r"如[图幅]|上图|下图|本图|原图|截图|截圖|上传.{0,12}[图圖]片?"
+    r"|[这此本那][张幅个]?.{0,4}[图圖].{0,12}(?:转|轉|做|生成|制作|发布|發布|活化|复刻)"
+    r"|[图圖]片.{0,12}(?:转|轉|做|生成|发布|發布|活化)"
+    r"|screenshot\b|uploaded\s+image|user\s+image"
+    r"|(?<![A-Za-z0-9_])[A-Za-z0-9_\u4e00-\u9fff-]+\.(?:html?|pdf|png|jpe?g)(?![A-Za-z0-9_])"
+    r"|\b(?:jpe?g|png|pdf|html?)\s*(?:文件|格式)?\s*(?:转|轉|做|生成|发布|發布|活化)",
+    re.I,
+)
+# 数据/文本素材类文件名或格式词（不支持 file_prepare 原样托管，应直接走常规研究建页）。
+_NON_HOSTABLE_DATA_FILE_CUE_RE = re.compile(
+    r"(?<![A-Za-z0-9_])[A-Za-z0-9_\u4e00-\u9fff-]+\."
+    r"(?:txt|csv|tsv|xlsx?|jsonl?|md|markdown|log|ya?ml|toml|xml|parquet|feather|sql|docx?|pptx?)"
+    r"(?![A-Za-z0-9_])"
+    r"|(?<![A-Za-z0-9_])(?:csv|tsv|xlsx?|txt|json|jsonl|markdown|docx?|pptx?)"
+    r"(?![A-Za-z0-9_])\s*(?:文件|表格|数据表?|附件|格式|清单)",
     re.I,
 )
 # Pattern A: Image/file TO page (conversion intent)
@@ -287,14 +318,87 @@ def _strip_non_attachment_context(query):
     return _NEGATED_ATTACHMENT_RE.sub('', _QUOTED_TEXT_RE.sub('', str(query or '')))
 
 
+def _resolve_release_turn_id(params=None, turn_id=None):
+    explicit = str(turn_id or "").strip()
+    if explicit:
+        return explicit
+    if isinstance(params, dict):
+        from_params = str(params.get("turn_id") or "").strip()
+        if from_params:
+            return from_params
+    env_turn = str(os.environ.get("QB_HOST_TURN_ID") or "").strip()
+    if env_turn:
+        return env_turn
+    return str(current_trace_context().get("turn_id") or "").strip()
+
+
+def host_file_route_eligible():
+    """Return True/False when host explicitly asserts file-route eligibility, else None."""
+    raw = str(os.environ.get("QB_HOST_FILE_ROUTE_ELIGIBLE") or "").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return None
+
+
+def mark_existing_file_route_released(task_id, *, turn_id=None, reason="FILE_PREPARE_FORMAT_UNSUPPORTED", source_ext=""):
+    """Persist a turn-scoped marker releasing the file-first gate after non-hostable format fallback."""
+    task = str(task_id or "").strip()
+    if not task or host_file_route_eligible() is True:
+        return None
+    resolved_turn = _resolve_release_turn_id(turn_id=turn_id)
+    path = task_temp_path(task, _FILE_ROUTE_RELEASED_FILE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "task_id": task,
+        "turn_id": resolved_turn,
+        "released": True,
+        "reason": str(reason or "FILE_PREPARE_FORMAT_UNSUPPORTED"),
+        "source_ext": str(source_ext or "").lower(),
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def is_existing_file_route_released(task_id, *, turn_id=None):
+    """Return True when the current turn explicitly fell back from file_prepare due to unsupported format."""
+    if host_file_route_eligible() is True:
+        return False
+    task = str(task_id or "").strip()
+    if not task:
+        return False
+    path = task_temp_path(task, _FILE_ROUTE_RELEASED_FILE)
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    if not (isinstance(data, dict) and data.get("released") is True and data.get("task_id") == task):
+        return False
+    stored_turn = str(data.get("turn_id") or "").strip()
+    current_turn = _resolve_release_turn_id(turn_id=turn_id)
+    if stored_turn or current_turn:
+        return stored_turn == current_turn
+    return True
+
+
+def _is_non_hostable_source_file(source_file):
+    ext = Path(str(source_file or "").strip()).suffix.lower()
+    if not ext:
+        return False
+    return ext in NON_HOSTABLE_DATA_FILE_EXTS or ext not in SUPPORTED_EXISTING_FILE_EXTS
+
+
 def existing_file_intent(params=None):
     """Return whether the current page request semantically starts from a user file.
 
     This is a route guard, not attachment proof. Strong file/image wording in the
     active user query forces the existing-file static-first path; normal market
-    research wording remains untouched. Commands can also declare an explicit
-    source file. The host may supply a manifest later; until then the conservative
-    cue is better than silently rebuilding an uploaded image from scratch.
+    research wording and data/text material attachments (.txt/.csv/.xlsx/.json/.md
+    etc.) remain untouched so they flow directly into standard research + page
+    creation without deadlocking on file_prepare.
 
     IMPORTANT: When there's an execution plan with a target page (update scenario),
     or when params has page_id (same-page update) without source_file/file_publish_dir,
@@ -302,10 +406,23 @@ def existing_file_intent(params=None):
     returns False to avoid deadlock with PLANNED_* gates.
     """
     params = params if isinstance(params, dict) else {}
-    if params.get("source_file") or params.get("file_publish_dir"):
+    if params.get("file_publish_dir"):
         return True
+    if params.get("source_file"):
+        return not _is_non_hostable_source_file(params.get("source_file"))
+
+    host_eligible = host_file_route_eligible()
+    # Host-provided eligibility signal: when the host explicitly inspected this
+    # turn's uploaded files and confirmed there are no hostable image/PDF/HTML
+    # deliverables (e.g. only .txt/.csv data attachments), do not force file_prepare.
+    if host_eligible is False:
+        return False
 
     task_id = str(params.get("task_id") or "").strip()
+    turn_id = _resolve_release_turn_id(params=params)
+    if host_eligible is not True and task_id and is_existing_file_route_released(task_id, turn_id=turn_id):
+        return False
+
     persisted = read_task_trace_context(task_id).get("current_user_query") if task_id else ""
     query = str(
         params.get("user_query")
@@ -316,6 +433,12 @@ def existing_file_intent(params=None):
     )
     # Quoted/negated 截图/文件/附件 mentions are contract text, not an upload.
     query = _strip_non_attachment_context(query)
+
+    # Data/text material attachments (.txt/.csv/.xlsx/.json/.md etc.) cannot be
+    # hosted verbatim by file_prepare. Unless the query also mentions a hostable
+    # image/PDF/HTML artifact, let it proceed on the standard research/page route.
+    if _NON_HOSTABLE_DATA_FILE_CUE_RE.search(query) and not _HOSTABLE_EXISTING_FILE_CUE_RE.search(query):
+        return False
 
     # Check if there's an execution plan with a target page (update scenario)
     # This prevents deadlock between EXISTING_FILE_ROUTE_REQUIRED and PLANNED_* gates

@@ -27,6 +27,7 @@ stock | Allegro_MicroSystems_Inc | ALGM.O |  |
 stock | Alliant_Energy_Corporation | LNT.O |  |
 stock | Ally_Financial_Inc | ALLY.N |  |
 stock | Alnylam_Pharmaceuticals_Inc | ALNY.O |  |
+stock | Amaero_Inc_CDI | AMRO.O |  |
 stock | Amdocs_Limited | DOX.O |  |
 stock | Amentum_Holdings_Inc | AMTM.N |  |
 stock | American_Financial_Group_Inc | AFG.N |  |
@@ -357,8 +358,8 @@ stock | Old_Republic_International_Corporation | ORI.N |  |
 stock | Ollies_Bargain_Outlet_Holdings_Inc | OLLI.O |  |
 stock | Omega_Healthcare_Investors_Inc | OHI.N |  |
 stock | OneMain_Holdings_Inc | OMF.N |  |
-stock | ONE_Nuclear_Energy_Inc | ONEN.O |  | ONEN,ONE Nuclear Energy,ONE Nuclear
 stock | ONEOK_Inc | OKE.N |  |
+stock | ONE_Nuclear_Energy_Inc | ONEN.O |  | ONEN,ONE Nuclear Energy,ONE Nuclear
 stock | Onto_Innovation_Inc | ONTO.N |  |
 stock | OReilly_Automotive_Inc | ORLY.O |  |
 stock | Ovintiv_Inc | OVV.N |  |
@@ -395,7 +396,6 @@ stock | Prosperity_Bancshares_Inc | PB.N |  |
 stock | PTC_Inc | PTC.O |  |
 stock | Public_Service_Enterprise_Group_Incorporated | PEG.N |  |
 stock | Public_Storage | PSA.N |  |
-stock | Pure_Storage_Inc | PSTG.N |  |
 stock | PVH_Corp | PVH.N |  |
 stock | Qnity_Electronics_Inc | Q.N |  |
 stock | Qorvo_Inc | QRVO.O |  |
@@ -546,6 +546,7 @@ stock | Viking_Therapeutics_Inc | VKTX.O |  |
 stock | Viper_Energy_Inc | VNOM.O |  |
 stock | Virtu_Financial_Inc | VIRT.N |  |
 stock | Vistra_Corp | VST.N |  |
+stock | Vital_Farms_Inc | VITL.O |  |
 stock | Vontier_Corporation | VNT.N |  |
 stock | Vornado_Realty_Trust | VNO.N |  |
 stock | Voya_Financial_Inc | VOYA.N |  |
@@ -1070,7 +1071,6 @@ stock | 达登餐饮 | DRI.N |  |
 stock | 达维塔 | DVA.N |  |
 stock | 达美乐 | DPZ.O |  |
 stock | 达美航空 | DAL.N |  |
-stock | 迈心诺 | MASI.O |  |
 stock | 迪士尼 | DIS.N |  |
 stock | 迪尔 | DE.N |  |
 stock | 通用动力 | GD.N |  |

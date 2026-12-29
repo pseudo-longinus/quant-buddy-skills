@@ -617,7 +617,9 @@ def _ship_hybrid(params, task, turn, build_context):
                                           page_style=params.get("page_style"),
                                           page_style_override=params.get("page_style_override"))
         if isinstance(compiled, dict) and compiled.get("code") == 0:
-            gate = {"ok": True, "problems": [], "fix_hints": {}}
+            # P0（2026-12-29）：静态首屏软告警随 gate 透传到 ship 结果（默认观察模式）。
+            gate = {"ok": True, "problems": [], "fix_hints": {},
+                    **({"soft_warnings": gate.get("soft_warnings") or []} if gate.get("soft_warnings") else {})}
         else:
             gate = {"ok": False, "problems": compiled.get("problems") or ["hybrid-v1 编译失败"],
                     "fix_hints": compiled.get("fix_hints") or {}}
@@ -669,6 +671,8 @@ def _ship_hybrid(params, task, turn, build_context):
     out = ship(params_hybrid)
     if isinstance(out, dict) and out.get("code") == 0:
         out["render_engine"] = HC.RENDER_ENGINE
+        if gate.get("soft_warnings"):
+            out["hybrid_soft_warnings"] = gate["soft_warnings"]
     return out
 
 

@@ -35,7 +35,10 @@ const PROFILES = {
     cardRuntimeOnly: false,
   },
   'public-smoke': {
-    viewports: [{ name: 'publicSmoke', width: 1280, height: 800, mobile: false },
+    // P0（2026-12-29）口径拉齐：desktop 视口与本地 self-built/fork-local 的 desktop
+    // （1440x1000）完全一致，保证"本地验收通过 ⇒ 公网冒烟同一判定"；此前 1280x800
+    // 更矮的视口曾让同一 hybrid-v1 页面在本地通过、publicSmoke 独报首屏证据缺失。
+    viewports: [{ name: 'publicSmoke', width: 1440, height: 1000, mobile: false },
       { name: 'mobile390', width: 390, height: 844, mobile: true }],
     checkLayout: false,
     // 发布冒烟不跑完整布局/设计检查，但移动视口横向溢出是验收红线（AGENTS.md §7），

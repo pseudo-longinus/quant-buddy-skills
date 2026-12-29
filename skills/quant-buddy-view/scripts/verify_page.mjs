@@ -26,7 +26,7 @@ import { parseExtraViewport, resolveVerificationProfile, planViewportLoads, CORE
 import { publicPreviewContextProblems, shareShellHeaderProblems } from './public_preview_context.mjs';
 import { staticImageProblems } from './image_verification.mjs';
 import { cardVisualContractProblems } from './card_visual_contract.mjs';
-import { dashboardDesignMetrics, DESIGN_FIX_HINTS } from './dashboard_design_checks.mjs';
+import { dashboardDesignMetrics, dashboardDesignGate, DESIGN_FIX_HINTS } from './dashboard_design_checks.mjs';
 import { dashboardDesignOptions } from './page_style_verification.mjs';
 import { pageTitleMetrics, pageTitleProblems } from './page_title_checks.mjs';
 import { liveAction, liveResponse, liveRequestProblems, bindingPolicy, requestBinding, bindingProblems, truncatedFullColumn } from './live_request_verification.mjs';
@@ -2168,10 +2168,19 @@ function summarize(staticResult, browserResult, options) {
         // 发布冒烟的移动溢出单项：只断言 scrollWidth，不跑完整布局检查。
         problems.push(`${r.viewport}: 移动视口存在横向溢出`);
       }
-      for (const problem of r.dashboardDesign?.problems || []) problems.push(`${r.viewport}: 自建页设计底线：${problem}`);
+      // P0（2026-12-29）口径拉齐：设计底线一律硬阻断（数据真实性红线、主标题/
+      // 正文缺失等任何档位都不放松）；唯一例外是 public-smoke 冒烟把"首屏缺少
+      // 可读的核心数据证据"这一条排版建议降为软提示——前置拦截在本地严格验收
+      // （self-built 五视口）与 hybrid-v1 静态首屏门禁，避免"本地通过、公网冒烟
+      // 独报"的判定分裂。
+      const designGate = dashboardDesignGate(r.viewport, r.dashboardDesign, {
+        profileName: options.profileName || '',
+        required: options.dashboardDesignOptions?.required === true,
+      });
+      for (const problem of designGate.problems) problems.push(problem);
       // Soft design warnings (missing design root, small table fonts, …) are
       // diagnostics only: they never fail the verification.
-      for (const warning of r.dashboardDesign?.warnings || []) warnings.push(`${r.viewport}: 自建页设计提示：${warning}`);
+      for (const warning of designGate.warnings) warnings.push(warning);
       // 桌面端挤压布局软告警（LAYOUT_SQUEEZE）：只进 warnings，绝不进 problems，
       // 保证命中后验收 code 仍为 0，不阻断上线。
       for (const item of (r.layoutSqueezeWarnings || [])) {
@@ -2500,6 +2509,7 @@ try {
     // Node fetch failed: run the browser first and use its document as the static source.
     const browserOptions = {
       requireLiveData,
+      profileName: verificationProfile.name,
       dashboardDesignOptions: dashboardDesignOptions(verificationProfile.requireDashboardDesign),
       checkShareModal: verificationProfile.checkShareModal,
       checkShareShellHeader: verificationProfile.checkShareShellHeader,
@@ -2612,6 +2622,7 @@ try {
   }
   const browserOptions = {
     requireLiveData,
+    profileName: verificationProfile.name,
     dashboardDesignOptions: dashboardDesignOptions(verificationProfile.requireDashboardDesign),
     checkShareModal: verificationProfile.checkShareModal,
     checkShareShellHeader: verificationProfile.checkShareShellHeader,
