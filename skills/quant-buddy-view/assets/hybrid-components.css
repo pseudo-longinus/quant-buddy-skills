@@ -80,6 +80,31 @@
   min-width: 0; max-width: 100%; box-sizing: border-box;
 }
 
+/* ---------- P0 两级布局 IR：SemanticBand(.qbh-band) -> ColumnSlot(.qbh-slot) ----------
+   每个水平带是独立 12 列网格行（保留 .qbh-grid/.qbh-grid-item 旧类名兼容），
+   带间垂直节奏 12px 与旧单网格 row-gap 一致；container-type 让窄槽位（侧栏）
+   也能按自身宽度触发容器查询，320px 视口与 <360px 槽位均无截断溢出。 */
+.qbh-band {
+  container-type: inline-size;
+  min-width: 0; max-width: 100%; box-sizing: border-box;
+  margin: 0 0 12px;
+}
+.qbh-band:last-child { margin-bottom: 0; }
+.qbh-slot {
+  container-type: inline-size;
+  min-width: 0; max-width: 100%; box-sizing: border-box;
+}
+/* 窄槽位/窄视口（<360px，含 320px 机型）：指标双列、表格紧排、卡片收边距 */
+@container (max-width: 359px) {
+  .qbh-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .qbh-kpi { padding: 6px 8px; }
+  .qbh-kpi-value { font-size: 20px; }
+  .qbh-table th, .qbh-table td { padding: 6px 7px; }
+  .qbh-quant-chart { padding: 8px 10px; }
+  .qbh-sig-list { grid-template-columns: minmax(0, 1fr); }
+  .qbh-bt-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* ---------- ResearchHeader（紧凑无冗余外框，tags/assets/观察日同行排列省首屏高度） ---------- */
 .qbh-research-header {
   display: flex; flex-wrap: wrap; align-items: center;
@@ -117,32 +142,32 @@
 .qbh-asof, .qbh-status-note { font-size: 12.5px; color: var(--qbh-gray); }
 .qbh-status-note { overflow-wrap: anywhere; }
 
-/* ---------- ExecSummaryCard：4 种克制研报外观变体（徽章内嵌右上角） ----------
+/* ---------- ExecSummaryCard：4 种克制研报外观变体 ----------
+   P0（2026-12-30）：徽章头改为正常流式顶行（标题左、徽章右），不再绝对定位 +
+   padding-right:168px 硬留白——结论正文可充分利用整行宽度且绝不与徽章重叠。
    高特异性 .qbh-root 前缀确保完全覆盖 bespoke-foundation.css 的全局
    [data-qb-summary] 橙色左竖条；未知/缺失 variant 回退 banner。 */
 .qbh-exec-summary-card { position: relative; }
-.qbh-exec-summary-card > .qbh-block-head {
-  position: absolute; top: 10px; right: 12px; margin: 0; z-index: 1;
-}
+.qbh-exec-summary-card > .qbh-block-head { margin: 0 0 4px; }
 .qbh-summary-card { min-width: 0; box-sizing: border-box; }
 .qbh-root .qbh-summary-card.qbh-summary-banner[data-qb-summary] {
   background: var(--qbh-chip); border: 1px solid var(--qbh-border);
-  border-radius: 8px; padding: 10px 168px 10px 14px;
+  border-radius: 8px; padding: 10px 14px;
 }
 .qbh-root .qbh-summary-card.qbh-summary-minimal[data-qb-summary] {
   background: transparent; border: 0;
   border-bottom: 1px solid var(--qbh-border); border-radius: 0;
-  padding: 6px 168px 10px 0;
+  padding: 6px 0 10px 0;
 }
 .qbh-root .qbh-summary-card.qbh-summary-callout[data-qb-summary] {
   background: var(--qbh-card); border: 1px solid var(--qbh-border);
   border-left: 3px solid var(--qbh-navy);
-  border-radius: 6px; padding: 10px 168px 10px 14px;
+  border-radius: 6px; padding: 10px 14px;
 }
 .qbh-root .qbh-summary-card.qbh-summary-accent[data-qb-summary] {
   background: var(--qbh-card); border: 1px solid var(--qbh-border);
   border-left: 3px solid var(--qbh-orange);
-  border-radius: 6px; padding: 10px 168px 10px 14px;
+  border-radius: 6px; padding: 10px 14px;
 }
 .qbh-summary-text { margin: 0 0 4px; font-size: 16px; line-height: 1.6; color: var(--qbh-ink); min-width: 0; }
 .qbh-risk-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--qbh-gray); min-width: 0; }
@@ -264,6 +289,18 @@
 }
 .qbh-bar-fill { display: block; height: 100%; background: var(--qbh-navy); border-radius: 3px; }
 .qbh-bar-neg .qbh-bar-fill { background: var(--qbh-green); }
+
+/* ---------- P0 长榜 Top10 折叠展开：克制零依赖按钮（暖白/终端双主题随变量适配） ---------- */
+.qbh-rank-more { display: flex; justify-content: center; margin: 8px 0 0; min-width: 0; }
+.qbh-rank-toggle {
+  appearance: none; border: 1px solid var(--qbh-border);
+  background: var(--qbh-card); color: var(--qbh-navy);
+  border-radius: 6px; padding: 4px 16px;
+  font-size: 12.5px; line-height: 1.6; font-weight: 600;
+  cursor: pointer; white-space: nowrap; min-width: 0; max-width: 100%;
+}
+.qbh-rank-toggle:hover { border-color: var(--qbh-navy-soft); background: var(--qbh-chip); }
+.qbh-rank-table tbody tr[data-qb-rank-extra][hidden] { display: none; }
 
 /* ---------- QuantChart ---------- */
 .qbh-quant-chart {
@@ -393,11 +430,13 @@ html[data-qb-page-style="financial_terminal"] .qbh-custom-slot td { font-size: m
 .qbh-block-error { margin: 0; font-size: 14px; color: var(--qbh-gray); }
 
 /* ---------- 响应式 ---------- */
-/* 平板与以下：栅格塌缩为单列；含 KpiStrip 的侧栏项自动前置，确保窄屏/短屏首屏直出核心数字 */
+/* 平板与以下：栅格塌缩为单列；含 KpiStrip 的项自动前置确保窄屏首屏直出核心数字。
+   P0（2026-12-30）：order 前置仅限不含 ResearchHeader 的网格/带——主标题永远
+   在页面最顶，KPI 条绝不被拽到主标题之上（IR 层 ResearchHeader 已强制独占首带）。 */
 @media (max-width: 768px) {
   .qbh-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .qbh-grid-item { grid-column: auto; }
-  .qbh-grid-item:has(.qbh-kpi-strip) { order: -1; }
+  .qbh-grid:not(:has(.qbh-research-header)) .qbh-grid-item:has(.qbh-kpi-strip) { order: -1; }
   .qbh-thesis-grid { grid-template-columns: minmax(0, 1fr); }
 }
 /* 手机：主标题保持 28px（契合字号底线）、结论 14px、KPI 双列、模块标题保持 ≥18px */
@@ -421,6 +460,8 @@ html[data-qb-page-style="financial_terminal"] .qbh-custom-slot td { font-size: m
 /* 320px 窄机：徽章允许换行、卡片内边距收紧，保证零横向溢出与首屏紧凑 */
 @media (max-width: 360px) {
   .qbh-block { margin-bottom: 8px; }
+  .qbh-band { margin-bottom: 8px; }
+  .qbh-band:last-child { margin-bottom: 0; }
   .qbh-research-header { padding: 0 0 6px; }
   .qbh-quant-chart { padding: 8px 10px; }
   .qbh-root .qbh-summary-card.qbh-summary-banner[data-qb-summary],

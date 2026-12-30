@@ -78,6 +78,10 @@ def _verified_full_html(task, build_context):
 _HYBRID_ENGINE_MARK = 'data-qb-render-engine="hybrid-v1"'
 _HYBRID_SPEC_SCRIPT_RE = re.compile(
     r'<script type="application/json" id="qb-hybrid-spec">(.*?)</script>', re.S | re.I)
+# 路线A editorial-v1 编译页识别标记（data-qb-render-engine + qb-editorial-data JSON script）
+_EDITORIAL_ENGINE_MARK = 'data-qb-render-engine="editorial-v1"'
+_EDITORIAL_DATA_SCRIPT_RE = re.compile(
+    r'<script type="application/json" id="qb-editorial-data">(.*?)</script>', re.S | re.I)
 # 逐个 <script> 块扫描（避免跨块误吞图表运行时），仅替换含实时凭证引导对象的块
 _HYBRID_SCRIPT_BLOCK_RE = re.compile(r'<script[^>]*>[\s\S]*?</script>', re.I)
 # 凭证形态值：dg_…/pkg_…/sig_…（只匹配值 token，不误伤 hybrid-runtime.js 里的
@@ -169,6 +173,11 @@ def _is_hybrid_v1_page(html):
     return _HYBRID_ENGINE_MARK in html and 'id="qb-hybrid-spec"' in html
 
 
+def _is_editorial_v1_page(html):
+    """识别 editorial-v1（路线A）编译页：render-engine 标记 + qb-editorial-data JSON script 双条件。"""
+    return _EDITORIAL_ENGINE_MARK in html and 'id="qb-editorial-data"' in html
+
+
 def _scrub_spec_credentials(node):
     """递归剥除 spec 中的凭证键与凭证值 token（freeze 兜底，防字段漂移出新位置）。"""
     if isinstance(node, dict):
@@ -226,6 +235,28 @@ def _strip_hybrid_credentials(html):
     return html
 
 
+def _freeze_editorial_bundle(html):
+    """把 qb-editorial-data 数据束冻结为纯快照：删除 _liveSources 声明并递归剥凭证。
+
+    JSON 可解析时按结构化冻结（_liveSources 整键移除 + 全文档剥凭证键/值）；
+    解析失败（JSON 损坏）时绝不原样保留——降级为最小空束 {}（损坏数据本就
+    无法被 editorial-runtime 解析，快照首屏不受影响），防止降级快照页仍带
+    实时取数声明或凭证 token。editorial-runtime.js 在 _liveSources 缺失时静默
+    保留快照展示（qbLoad 返回 EDITORIAL_LIVE_UNAVAILABLE），图表数值与渲染不受影响。
+    """
+    def _repl(match):
+        try:
+            bundle = json.loads(match.group(1))
+        except ValueError:
+            return ('<script type="application/json" id="qb-editorial-data">{}</script>')
+        if isinstance(bundle, dict):
+            bundle.pop("_liveSources", None)
+        payload = json.dumps(_scrub_spec_credentials(bundle), ensure_ascii=False,
+                             separators=(",", ":")).replace("</", "<\\/")
+        return ('<script type="application/json" id="qb-editorial-data">' + payload + "</script>")
+    return _EDITORIAL_DATA_SCRIPT_RE.sub(_repl, html)
+
+
 def _snapshot_freeze_issues(html):
     """降级快照产物自检：返回仍残留实时凭证或 LIVE 模式声明的问题清单（空=干净）。"""
     issues = []
@@ -243,13 +274,17 @@ def _snapshot_freeze_issues(html):
             issues.append("qb-hybrid-spec still declares LIVE mode")
         if re.search(r'"credentialRole"\s*:\s*"[^"]+"', body):
             issues.append("qb-hybrid-spec still carries credentialRole")
+    for match in _EDITORIAL_DATA_SCRIPT_RE.finditer(html):
+        body = match.group(1)
+        if '"_liveSources"' in body:
+            issues.append("qb-editorial-data still declares _liveSources")
     return issues
 
 
 def _snapshot_document(full_html, snapshot_date):
     """把已过检完整页转成 Level 1 verified_snapshot 静态快照交付版。
 
-    - 非 hybrid-v1 页：走 fallback_renderer.sanitize_document（剥 <script>/事件
+    - 非 hybrid/editorial 页：走 fallback_renderer.sanitize_document（剥 <script>/事件
       属性/外链资源，脱敏凭证、去除 LIVE 标记），保留全部静态内容；
     - hybrid-v1 页（data-qb-render-engine="hybrid-v1" + qb-hybrid-spec）：走精准
       静态快照化，保留 OSS ECharts 与离线图表渲染脚本（图表可继续渲染）：
@@ -258,26 +293,27 @@ def _snapshot_document(full_html, snapshot_date):
         2. 冻结 qb-hybrid-spec：所有 dataSources.mode 强制 SNAPSHOT 并删
            credentialRole/role/grant_id/package_id/signature 字段；
         3. LIVE 徽章/实时模式标记改写为 SNAPSHOT/snapshot。
-    - 两种路径顶部都注入醒目 SNAPSHOT 徽章（内联样式，不依赖页面 CSS）。
+    - editorial-v1 页（data-qb-render-engine="editorial-v1" + qb-editorial-data）：
+      与 hybrid-v1 同等级精准静态快照化——剥 window.__QB_CREDENTIALS__ 凭证、
+      数据束 _liveSources 声明整键移除（qbLoad 静默降级保留快照）、凭证值脱敏；
+      保留 OSS ECharts 引导与 editorial-runtime.js（图表/折叠/Sparkline 照常工作）；
+      绝不注入顶部 #1e4e8c 蓝条。
+    - P0（2026-12-30）：不再向 <body> 开头注入全宽 #1e4e8c 顶部蓝条——它会压在
+      官网深色页头之上且与页内 ResearchHeader/区块 SNAPSHOT 徽章重复；快照语义
+      由页内既有 SNAPSHOT 徽章与 data-qb-live-mode="snapshot" 标记承载。
     """
     import fallback_renderer as FR
     if _is_hybrid_v1_page(full_html):
         html = _strip_hybrid_credentials(full_html)
         html = _freeze_hybrid_spec(html)
+    elif _is_editorial_v1_page(full_html):
+        html = _strip_hybrid_credentials(full_html)
+        html = _freeze_editorial_bundle(html)
     else:
         html = FR.sanitize_document(full_html)
     html = html.replace('data-qb-live-mode="live"', 'data-qb-live-mode="snapshot"')
     html = html.replace("qbh-badge-live", "qbh-badge-snapshot")
     html = re.sub(r">\s*LIVE\s*<", ">SNAPSHOT<", html)
-    badge = ('<div data-qb-snapshot-badge style="background:#1e4e8c;color:#fff;'
-             'font-size:14px;line-height:1.6;padding:10px 16px;font-weight:600;'
-             'letter-spacing:.04em;text-align:center;overflow-wrap:anywhere">'
-             'SNAPSHOT · 快照日期 %s · 静态快照（不自动更新）</div>' % snapshot_date)
-    match = re.search(r"<body[^>]*>", html, re.I)
-    if match:
-        html = html[:match.end()] + badge + html[match.end():]
-    else:
-        html = badge + html
     # 发布防线：verified_snapshot 交付版绝不允许残留实时凭证或 LIVE 模式声明。
     # 先幂等重跑一遍清洗，仍有残留则视为冻结失败（调用方降级为确定性骨架页），
     # 绝不把「收据说 verified_snapshot 但 HTML 仍带 LIVE 凭证」的分裂状态发出去。
@@ -286,6 +322,9 @@ def _snapshot_document(full_html, snapshot_date):
         if _is_hybrid_v1_page(html):
             html = _strip_hybrid_credentials(html)
             html = _freeze_hybrid_spec(html)
+        elif _is_editorial_v1_page(html):
+            html = _strip_hybrid_credentials(html)
+            html = _freeze_editorial_bundle(html)
         issues = _snapshot_freeze_issues(html)
         if issues:
             raise ValueError(

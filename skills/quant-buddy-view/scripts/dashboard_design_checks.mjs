@@ -27,6 +27,8 @@ export const DESIGN_FIX_HINTS = {
   FACTOR_NAV_NOT_FIRST_SCREEN: '因子导航（①..N）须整体进入首屏：调整移动端换行，避免横向截断。',
   FULL_WIDTH_CHART_STACK: '非折叠 full-width 图表超过 3 张：改双列分组、页签或 <details> 折叠（研究长图最多 1 张全宽主图）。',
   MARKDOWN_RESIDUE: '正文残留 **加粗** 或 Markdown 表格符号：正文节点加 data-qb-text-format="plain"，或改写为真实 HTML。',
+  LAYOUT_ROW_HEIGHT_IMBALANCE: '同行并排槽位真实内容高度严重失衡（R_h>1.65 且差>260px）：把长表/动态榜单（RankedScreenerTable/PivotCompareTable）改为独占全宽 Band（span:12），或把矮组件移出该带。',
+  LAYOUT_BAND_DEAD_SPACE: '多列带大面积死白（V_dead>20%）：收口孤儿半行（让末块补满 12 列）或重排该带，避免半屏留白。',
 };
 
 export function dashboardDesignMetrics(options = false) {

@@ -60,7 +60,9 @@ def _esc_attr(text):
 
 def _finite(value):
     try:
-        if isinstance(value, (dict, list)):
+        if isinstance(value, (dict, list, bool)):
+            return None
+        if isinstance(value, str) and not value.strip():
             return None
         number = float(value)
     except (TypeError, ValueError):
@@ -95,6 +97,33 @@ def _kebab(name):
     return re.sub(r"([a-z0-9])([A-Z])", r"\1-\2", str(name or "")).lower()
 
 
+# ── RankedScreenerTable 代码/文本列判定（与 runtime isTextCol 逐项镜像一致） ──
+_CODE_COL_TOKENS = ("代码", "股票代码", "证券代码", "合约代码",
+                    "code", "symbol", "ticker", "ts_code")
+_DECIMAL_COL_HINTS = ("%", "％", "率", "涨幅", "涨跌", "收益", "回撤", "价", "净值",
+                      "pe", "pb", "roe", "roa", "sharpe", "pct", "ret", "price", "close", "nav")
+_LEADING_ZERO_CODE_RE = re.compile(r"^0\d+$")
+
+
+def _is_decimal_col_hint(col):
+    if not isinstance(col, dict):
+        return False
+    text = f"{col.get('key') or ''} {col.get('label') or ''}".lower()
+    return any(tok in text for tok in _DECIMAL_COL_HINTS)
+
+
+def _is_code_col_token(value):
+    return str(value if value is not None else "").strip().lower() in _CODE_COL_TOKENS
+
+
+def _is_text_col(col):
+    if not isinstance(col, dict):
+        return False
+    if col.get("type") == "text" or col.get("format") == "text":
+        return True
+    return _is_code_col_token(col.get("key")) or _is_code_col_token(col.get("label"))
+
+
 def _source_info(spec, key):
     """与 runtime makeCtx.source 初始（无 LIVE）路径同口径。"""
     if not key:
@@ -118,6 +147,188 @@ def _badge(info):
     if info.get("asOf"):
         parts.append(f'<span class="qbh-badge-date">{_esc(info["asOf"])}</span>')
     parts.append("</span>")
+    return "".join(parts)
+
+
+# ── P0（2026-12-30）两级布局 IR：Page -> SemanticBand -> ColumnSlot ─────────
+# 组件元数据注册表（声明式，避免散落硬编码 if）：
+#   force_full_width        一律独占全宽 Band（ResearchHeader/AccordionDetail）
+#   is_dynamic_cardinality  组件类型具备动态基数能力；实际动态 = 能力 ∧
+#                           （绑定 LIVE 数据源 ∨ props.dynamicCardinality=true）
+#   long_table_full_width   数据行数 >10 或渲染列数 ≥7 时强制全宽
+#   can_live_in_sidebar     允许与主视觉并排（P1 ColumnStack 配平用）
+#   min_width_px            组件可读最小宽度（P1 配平参考，P0 仅声明）
+# 与 assets/hybrid-runtime.js LAYOUT_META/effectiveSpan 逐项镜像，保证
+# Python SSR 与浏览器 LIVE 刷新/无 SSR mount 的布局判定绝不脑裂。
+COMPONENT_LAYOUT_META = {
+    "ResearchHeader":      {"force_full_width": True,  "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": False, "min_width_px": 280},
+    "ExecSummaryCard":     {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": True,  "min_width_px": 260},
+    "ThesisList":          {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": True,  "min_width_px": 280},
+    "KpiStrip":            {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": True,  "min_width_px": 240},
+    "PivotCompareTable":   {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": True,  "can_live_in_sidebar": False, "min_width_px": 320},
+    "RankedScreenerTable": {"force_full_width": False, "is_dynamic_cardinality": True,  "long_table_full_width": True,  "can_live_in_sidebar": False, "min_width_px": 360},
+    "QuantChart":          {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": True,  "min_width_px": 320},
+    "BacktestChart":       {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": False, "min_width_px": 360},
+    "HeatmapChart":        {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": False, "min_width_px": 360},
+    "ValuationGauge":      {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": True,  "min_width_px": 280},
+    "SignalBoard":         {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": True,  "min_width_px": 300},
+    "ScenarioMatrix":      {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": False, "min_width_px": 480},
+    "EventStudyChart":     {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": False, "min_width_px": 360},
+    "KlineChart":          {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": False, "min_width_px": 360},
+    "ScatterQuadrant":     {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": False, "min_width_px": 360},
+    "AccordionDetail":     {"force_full_width": True,  "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": False, "min_width_px": 280},
+    "CustomSlot":          {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": True,  "min_width_px": 240},
+    "SectionGrid":         {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": False, "min_width_px": 320},
+    "TabGroup":            {"force_full_width": False, "is_dynamic_cardinality": False, "long_table_full_width": False, "can_live_in_sidebar": False, "min_width_px": 360},
+}
+
+LONG_TABLE_ROW_LIMIT = 10   # 行数 >10 → 全宽；榜单同时默认 Top10 折叠展开
+WIDE_TABLE_COL_LIMIT = 7    # 渲染列数 ≥7 → 全宽
+RANK_TOP_N = 10             # 长榜单默认展示前 10 行
+_NAME_COL_KEYS = ("name", "名称", "股票名称")
+
+
+def _layout_meta(node_type):
+    return COMPONENT_LAYOUT_META.get(str(node_type or ""), {})
+
+
+def _child_ref_span(child):
+    """SectionGrid/TabGroup child（str 或 {ref, layout.span}）→ (ref, span)。"""
+    child_id, span = None, 12
+    if isinstance(child, str):
+        child_id = child
+    elif isinstance(child, dict):
+        layout = child.get("layout") if isinstance(child.get("layout"), dict) else {}
+        span = layout.get("span", 12)
+        if isinstance(child.get("ref"), str):
+            child_id = child["ref"]
+    try:
+        span = int(float(span))
+    except (TypeError, ValueError):
+        span = 12
+    return child_id, max(1, min(12, span))
+
+
+def _rank_table_shape(props, info):
+    """榜单有效 (行数, 渲染列数)：rows 缺省回退快照、limit 截断、名称列去重、
+    排名列计入渲染列数。与 runtime effectiveSpan 同口径。"""
+    rows = props.get("rows")
+    if not isinstance(rows, list) or not rows:
+        snap_rows = info.get("data", {}).get("rows") if isinstance(info.get("data"), dict) else None
+        rows = snap_rows if isinstance(snap_rows, list) else []
+    limit_raw = _finite(props.get("limit"))
+    limit = int(limit_raw) if limit_raw is not None and limit_raw > 0 else 0
+    row_count = min(len(rows), limit) if limit > 0 else len(rows)
+    cols = [c for c in (props.get("columns") if isinstance(props.get("columns"), list) else [])
+            if isinstance(c, dict)]
+    eff_cols = [c for c in cols if str(c.get("key") or "").strip().lower() not in _NAME_COL_KEYS]
+    col_count = (1 if props.get("showRank") is not False else 0) + 1 + len(eff_cols)
+    return row_count, col_count
+
+
+def _pivot_table_shape(props):
+    rows = props.get("rows") if isinstance(props.get("rows"), list) else []
+    cols = props.get("columns") if isinstance(props.get("columns"), list) else []
+    return len(rows), 1 + len(cols)
+
+
+def _effective_span(spec, child_id, span):
+    """4 条确定性排版硬规则中的强制全宽判定（规则 1/2/3）。"""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    node = elements.get(child_id)
+    if not isinstance(node, dict):
+        return span
+    node_type = str(node.get("type") or "")
+    meta = _layout_meta(node_type)
+    if meta.get("force_full_width"):
+        return 12
+    if node_type not in ("RankedScreenerTable", "PivotCompareTable"):
+        return span
+    props_raw = node.get("props") if isinstance(node.get("props"), dict) else {}
+    ds_key = str(props_raw.get("dataSource") or "")
+    info = _source_info(spec, ds_key)
+    props = HSV._deref(props_raw, info["data"])
+    if node_type == "RankedScreenerTable":
+        sources = spec.get("dataSources") if isinstance(spec.get("dataSources"), dict) else {}
+        cfg = sources.get(ds_key) if isinstance(sources.get(ds_key), dict) else {}
+        dynamic = meta.get("is_dynamic_cardinality") and (
+            cfg.get("mode") == "LIVE" or props_raw.get("dynamicCardinality") is True)
+        if dynamic:
+            return 12
+        row_count, col_count = _rank_table_shape(props, info)
+    else:
+        row_count, col_count = _pivot_table_shape(props)
+    if meta.get("long_table_full_width") and (
+            row_count > LONG_TABLE_ROW_LIMIT or col_count >= WIDE_TABLE_COL_LIMIT):
+        return 12
+    return span
+
+
+def build_layout_ir(spec, grid_id, children):
+    """flat children → SemanticBand(band_id, layout_mode) -> ColumnSlot(slot_id,
+    span, items) 两级 IR。P0 每槽 1 个组件；规则 4：行末 span 和 <12 的孤儿块
+    由末槽拉伸补满 12 列，绝不留下半屏死白。P1 ColumnStack 直接在 items 上扩展。
+    """
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    items = []
+    for child in children if isinstance(children, list) else []:
+        child_id, span = _child_ref_span(child)
+        if not child_id or child_id not in elements:
+            continue
+        node = elements[child_id]
+        node_type = str(node.get("type") or "") if isinstance(node, dict) else ""
+        if node_type not in _SSR_BY_TYPE and node_type not in ("SectionGrid", "TabGroup"):
+            continue
+        items.append((child_id, _effective_span(spec, child_id, span)))
+    bands, cur, total = [], [], 0
+    for child_id, span in items:
+        if span >= 12:
+            if cur:
+                bands.append(cur)
+                cur, total = [], 0
+            bands.append([(child_id, 12)])
+            continue
+        if total + span > 12:
+            bands.append(cur)
+            cur, total = [], 0
+        cur.append((child_id, span))
+        total += span
+    if cur:
+        bands.append(cur)
+    ir = []
+    for index, band in enumerate(bands, start=1):
+        span_sum = sum(sp for _, sp in band)
+        if span_sum < 12:
+            last_id, last_span = band[-1]
+            band = band[:-1] + [(last_id, last_span + 12 - span_sum)]
+        band_id = f"{grid_id}-band-{index}"
+        ir.append({
+            "band_id": band_id,
+            "layout_mode": "full" if len(band) == 1 and band[0][1] == 12 else "split",
+            "slots": [{"slot_id": f"{band_id}-{cid}", "span": sp, "items": [cid]}
+                      for cid, sp in band],
+        })
+    return ir
+
+
+def _render_layout_bands(spec, grid_id, children):
+    """IR → HTML：独立水平带 .qbh-band + 列槽 .qbh-slot（保留 .qbh-grid /
+    .qbh-grid-item 旧类名兼容既有选择器/样式/单测）。"""
+    parts = []
+    for band in build_layout_ir(spec, grid_id, children):
+        slots = []
+        for slot in band["slots"]:
+            block_html = _render_element(spec, slot["items"][0])
+            if not block_html:
+                continue
+            slots.append(f'<div class="qbh-slot qbh-grid-item" '
+                         f'data-slot-id="{_esc_attr(slot["slot_id"])}" '
+                         f'style="--qbh-span: {slot["span"]}">{block_html}</div>')
+        if not slots:
+            continue
+        parts.append(f'<div class="qbh-band qbh-grid" '
+                     f'data-band-id="{_esc_attr(band["band_id"])}" '
+                     f'data-band-layout="{band["layout_mode"]}">' + "".join(slots) + "</div>")
     return "".join(parts)
 
 
@@ -145,32 +356,11 @@ def _ssr_research_header(props):
     return "".join(parts)
 
 
-def _ssr_section_grid(props, spec, node):
+def _ssr_section_grid(props, spec, node, grid_id="grid"):
     children = props.get("children")
     if not isinstance(children, list):
         children = node.get("children") if isinstance(node.get("children"), list) else []
-    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
-    items = []
-    for child in children:
-        child_id = None
-        span = 12
-        if isinstance(child, str):
-            child_id = child
-        elif isinstance(child, dict):
-            layout = child.get("layout") if isinstance(child.get("layout"), dict) else {}
-            span = layout.get("span", 12)
-            if isinstance(child.get("ref"), str):
-                child_id = child["ref"]
-        block_html = _render_element(spec, child_id) if child_id and child_id in elements else ""
-        if not block_html:
-            continue
-        try:
-            span = int(float(span))
-        except (TypeError, ValueError):
-            span = 12
-        span = max(1, min(12, span))
-        items.append(f'<div class="qbh-grid-item" style="--qbh-span: {span}">{block_html}</div>')
-    return '<div class="qbh-grid">' + "".join(items) + "</div>"
+    return _render_layout_bands(spec, grid_id, children)
 
 
 _SUMMARY_VARIANTS = ("banner", "minimal", "callout", "accent")
@@ -260,6 +450,21 @@ def _ssr_ranked_screener_table(props):
     limit = int(limit_raw) if limit_raw is not None and limit_raw > 0 else 0
     order = "asc" if props.get("rankOrder") == "asc" else "desc"
     sign = 1 if order == "asc" else -1
+    show_rank = props.get("showRank") is not False
+    # 无论行使用英文 name 还是中文 名称/股票名称，内置首名称列均已消费该字段，
+    # 自动跳过 cols 中重复名称列（未显式传 nameLabel 时沿用被跳过列的自定义 label）。
+    name_col_keys = ("name", "名称", "股票名称")
+    dropped_name_col = next(
+        (c for c in cols if str(c.get("key") or "").strip().lower() in name_col_keys),
+        None,
+    )
+    name_label = str(
+        props.get("nameLabel")
+        or (dropped_name_col.get("label") if isinstance(dropped_name_col, dict) and dropped_name_col.get("label") else "")
+        or "名称"
+    )
+    eff_cols = [c for c in cols if str(c.get("key") or "").strip().lower() not in name_col_keys]
+    has_code_col = any(_is_code_col_token(c.get("key")) or _is_code_col_token(c.get("label")) for c in eff_cols)
 
     def _sort_value(row):
         return _finite((row or {}).get(rank_by))
@@ -269,13 +474,27 @@ def _ssr_ranked_screener_table(props):
     if limit > 0:
         sorted_rows = sorted_rows[:limit]
     bar_max = {}
-    for col in cols:
+    for col in eff_cols:
         peak = 0.0
         for row in sorted_rows:
             number = abs(_finite((row or {}).get(col.get("key"))) or 0)
             if number > peak:
                 peak = number
         bar_max[col.get("key")] = peak
+
+    # 列 digits：显式指定优先；未指定时，非率/价/净值/估值类列若全为整数默认 0 位（不补 .00）
+    digits_list = []
+    for col in eff_cols:
+        explicit = col.get("digits")
+        if isinstance(explicit, bool) or not isinstance(explicit, (int, float)) or not math.isfinite(explicit):
+            if _is_decimal_col_hint(col):
+                digits_list.append(2)
+            else:
+                values = [v for v in (_finite((row or {}).get(col.get("key"))) for row in sorted_rows)
+                          if v is not None]
+                digits_list.append(0 if values and all(float(v).is_integer() for v in values) else 2)
+        else:
+            digits_list.append(explicit)
 
     def _rank_label(key):
         for col in cols:
@@ -284,41 +503,66 @@ def _ssr_ranked_screener_table(props):
         return key
 
     body_rows = []
+    # P0 规则 2：>10 行长榜默认 Top10 折叠（其余行保留在 DOM 供离线展开/排序，
+    # hidden 标记与 runtime applyCollapse 同口径），附零依赖展开/收起按钮。
+    collapsed = len(sorted_rows) > RANK_TOP_N
     for rank, row_src in enumerate(sorted_rows, start=1):
         row = row_src if isinstance(row_src, dict) else {}
+        row_name = row.get("name") or row.get("名称") or row.get("股票名称")
         rank_value = _finite(row.get(rank_by))
         attrs = (f' data-qb-rank-value="{_esc_attr("" if rank_value is None else rank_value)}"'
-                 f' data-qb-rank-member="{_esc_attr(row.get("name") or "")}"')
-        cells = [f'<td class="qbh-rank-no">{rank}</td>',
-                 f'<td class="qbh-rank-name"><span class="qbh-rank-name-text">{_esc(row.get("name") or "—")}</span>'
-                 + (f'<span class="qbh-rank-code">{_esc(row["code"])}</span>' if row.get("code") else "") +
-                 "</td>"]
-        for col in cols:
+                 f' data-qb-rank-member="{_esc_attr("" if row_name is None else row_name)}"')
+        if collapsed and rank > RANK_TOP_N:
+            attrs += ' data-qb-rank-extra="" hidden=""'
+        cells = []
+        if show_rank:
+            cells.append(f'<td class="qbh-rank-no">{rank}</td>')
+        cells.append(f'<td class="qbh-rank-name"><span class="qbh-rank-name-text">'
+                     f'{_esc("—" if row_name is None or row_name == "" else row_name)}</span>'
+                     + (f'<span class="qbh-rank-code">{_esc(row["code"])}</span>' if row.get("code") and not has_code_col else "") +
+                     "</td>")
+        for col_index, col in enumerate(eff_cols):
             raw = row.get(col.get("key"))
-            number = _finite(raw)
-            if number is not None:
-                td_class = "qbh-col-bar" if col.get("bar") else "qbh-num"
-                cell = f'<td class="{td_class}">{_esc(fmt_number(number, col.get("digits")))}</td>'
-                if col.get("bar"):
-                    peak = bar_max.get(col.get("key")) or 1
-                    pct = max(2, int(abs(number) / peak * 100 + 0.5))
-                    tone = " qbh-bar-neg" if number < 0 else ""
-                    cell = cell[:-len("</td>")] + (f'<div class="qbh-bar{tone}">'
-                                                   f'<span class="qbh-bar-fill" style="width: {pct}%"></span></div></td>')
-            elif isinstance(raw, str) and raw.strip():
-                # v23：非空字符串文本列（如 多/空、行业、标签）原样转义渲染，
-                # 不再被 _finite 洗成 —（qbh-text 左对齐，不套 qbh-num）。
+            if _is_text_col(col):
+                if raw is None or (isinstance(raw, str) and not raw.strip()):
+                    cell = '<td class="qbh-text">—</td>'
+                else:
+                    cell = f'<td class="qbh-text">{_esc(raw)}</td>'
+            elif isinstance(raw, str) and _LEADING_ZERO_CODE_RE.match(raw):
+                # 前导零纯数字（股票代码等）按文本原样渲染，绝不走数值格式化
                 cell = f'<td class="qbh-text">{_esc(raw)}</td>'
             else:
-                cell = '<td class="qbh-num">—</td>'
+                number = _finite(raw)
+                if number is not None:
+                    td_class = "qbh-col-bar" if col.get("bar") else "qbh-num"
+                    cell = f'<td class="{td_class}">{_esc(fmt_number(number, digits_list[col_index]))}</td>'
+                    if col.get("bar"):
+                        peak = bar_max.get(col.get("key")) or 1
+                        pct = max(2, int(abs(number) / peak * 100 + 0.5))
+                        tone = " qbh-bar-neg" if number < 0 else ""
+                        cell = cell[:-len("</td>")] + (f'<div class="qbh-bar{tone}">'
+                                                       f'<span class="qbh-bar-fill" style="width: {pct}%"></span></div></td>')
+                elif isinstance(raw, str) and raw.strip():
+                    # v23：非空字符串文本列（如 多/空、行业、标签）原样转义渲染，
+                    # 不再被 _finite 洗成 —（qbh-text 左对齐，不套 qbh-num）。
+                    cell = f'<td class="qbh-text">{_esc(raw)}</td>'
+                else:
+                    cell = '<td class="qbh-num">—</td>'
             cells.append(cell)
         body_rows.append(f"<tr{attrs}>" + "".join(cells) + "</tr>")
-    head_cells = ['<th class="qbh-rank-no">排名</th>', "<th>名称</th>"] + [
-        f"<th>{_esc(col.get('label') or col.get('key') or '')}</th>" for col in cols]
+    head_cells = (['<th class="qbh-rank-no">排名</th>'] if show_rank else []) + [
+        f"<th>{_esc(name_label)}</th>"] + [
+        f"<th>{_esc(col.get('label') or col.get('key') or '')}</th>" for col in eff_cols]
     table = (f'<table class="qbh-table qbh-rank-table" data-qb-primary-ranking="1" '
              f'data-qb-rank-order="{order}" data-qb-rank-by="{_esc_attr(_rank_label(rank_by))}">'
              f'<thead><tr>{"".join(head_cells)}</tr></thead><tbody>{"".join(body_rows)}</tbody></table>')
-    return f'<div class="qb-table-scroll">{table}</div>'
+    html = f'<div class="qb-table-scroll">{table}</div>'
+    if collapsed:
+        total = len(sorted_rows)
+        html += ('<div class="qbh-rank-more"><button type="button" class="qbh-rank-toggle" '
+                 f'data-qb-rank-toggle="" aria-expanded="false" data-qb-rank-total="{total}">'
+                 f'展开全部 {total} 条</button></div>')
+    return html
 
 
 def _ssr_quant_chart(props):
@@ -582,33 +826,12 @@ def _ssr_heat_table(props):
 
 
 # ── R6-B：TabGroup / ValuationGauge SSR（DOM 结构与 runtime COMPONENTS 一致） ──
-def _tab_children_grid(spec, children):
-    """Tab 内 children 渲染（与 runtime tabChildGrid 同构：ref/layout.span 12 栅格）。"""
-    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
-    items = []
-    for child in children if isinstance(children, list) else []:
-        child_id = None
-        span = 12
-        if isinstance(child, str):
-            child_id = child
-        elif isinstance(child, dict):
-            layout = child.get("layout") if isinstance(child.get("layout"), dict) else {}
-            span = layout.get("span", 12)
-            if isinstance(child.get("ref"), str):
-                child_id = child["ref"]
-        block_html = _render_element(spec, child_id) if child_id and child_id in elements else ""
-        if not block_html:
-            continue
-        try:
-            span = int(float(span))
-        except (TypeError, ValueError):
-            span = 12
-        span = max(1, min(12, span))
-        items.append(f'<div class="qbh-grid-item" style="--qbh-span: {span}">{block_html}</div>')
-    return '<div class="qbh-grid">' + "".join(items) + "</div>"
+def _tab_children_grid(spec, children, prefix):
+    """Tab 内 children 渲染（与 runtime appendBands 同构：两级 Band/Slot IR）。"""
+    return _render_layout_bands(spec, prefix, children)
 
 
-def _ssr_tab_group(props, spec, node):
+def _ssr_tab_group(props, spec, node, grid_id="tabgroup"):
     tabs = [t for t in (props.get("tabs") if isinstance(props.get("tabs"), list) else [])
             if isinstance(t, dict)]
     if not tabs:
@@ -634,7 +857,7 @@ def _ssr_tab_group(props, spec, node):
         hidden = ' hidden=""' if not active else ""
         cls = "qbh-tab-panel" if active else "qbh-tab-panel qbh-tab-panel-hidden"
         parts.append(f'<div class="{cls}" role="tabpanel" data-qb-tab-panel="{_esc_attr(tid)}"{hidden}>')
-        parts.append(_tab_children_grid(spec, tab.get("children")))
+        parts.append(_tab_children_grid(spec, tab.get("children"), f"{grid_id}-tab-{tid}"))
         parts.append("</div>")
     parts.append("</div>")
     return "".join(parts)
@@ -1221,13 +1444,14 @@ def _render_element(spec, element_id):
             head_html += _badge(info)
         head = f'<div class="qbh-block-head">{head_html}</div>'
     if node_type == "SectionGrid":
-        body = _ssr_section_grid(props, spec, node)
+        body = _ssr_section_grid(props, spec, node, grid_id=element_id)
     elif node_type == "TabGroup":
-        body = _ssr_tab_group(props, spec, node)
+        body = _ssr_tab_group(props, spec, node, grid_id=element_id)
     else:
         body = _SSR_BY_TYPE[node_type](props)
     evidence_attr = ' data-qb-chart-evidence="1"' if node_type in _CHART_EVIDENCE_TYPES else ""
-    return (f'<section id="{_esc_attr(element_id)}" data-qb-block="{_esc_attr(element_id)}"'
+    return (f'<section id="{_esc_attr(element_id)}" data-qb-block="{_esc_attr(element_id)}" '
+            f'data-block-id="{_esc_attr(element_id)}"'
             f'{evidence_attr} '
             f'class="qbh-block qbh-{_kebab(node_type)}">{head}{body}</section>')
 
@@ -1314,6 +1538,29 @@ function boot() {
       }
     });
   } catch (e) { /* 换装失败保留 SSR 静态快照，不阻塞 mount */ }
+  /* P0 规则 2：SSR 长榜 Top10 折叠按钮零依赖绑定（LIVE 刷新后由 runtime 自带
+     监听器的新按钮整体替换，不会重复绑定）。 */
+  try {
+    Array.prototype.forEach.call(root.querySelectorAll('[data-qb-rank-toggle]'), function (btn) {
+      var section = btn.closest('[data-qb-block]');
+      var tbody = section && section.querySelector('.qbh-rank-table tbody');
+      if (!tbody || btn.__qbRankToggleBound) return;
+      btn.__qbRankToggleBound = true;
+      btn.addEventListener('click', function () {
+        var expanded = btn.getAttribute('aria-expanded') !== 'true';
+        btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        var total = 0;
+        Array.prototype.forEach.call(tbody.children, function (tr) {
+          total += 1;
+          if (tr.getAttribute('data-qb-rank-extra') !== null) {
+            if (expanded) tr.removeAttribute('hidden');
+            else tr.setAttribute('hidden', '');
+          }
+        });
+        btn.textContent = expanded ? '收起' : '展开全部 ' + total + ' 条';
+      });
+    });
+  } catch (e) { /* 绑定失败保留 Top10 静态展示 */ }
   window.QBHybrid.mount(root, spec);
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

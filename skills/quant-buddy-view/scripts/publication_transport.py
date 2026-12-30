@@ -188,6 +188,13 @@ def write(plan, body, endpoint, key, observe, content_kind='candidate', read_onl
                 except EP.PlanError as exc:
                     result = exc.as_dict()
             DS.record_write(plan, result, expected_idempotency_key=intent['idempotency_key'], content_kind=content_kind)
+            if result.get('code') == 0:
+                # 自身写入确认成功后才推进编辑基线（绝不在写前覆盖）：同轮第二次
+                # 原位更新不再撞自己造出的 VERSION_CHANGED；外部并发变化仍在下一次
+                # 写前被 expected != current 拦截。
+                new_version_id = result.get('version_id') or result.get('current_version_id')
+                if isinstance(new_version_id, str) and new_version_id.strip():
+                    page_baseline.remember(plan['task_id'], plan['target_page_id'], new_version_id.strip())
             return {**result, 'reused_existing_version': False, 'write_consistency': CONSISTENCY}
     except EP.PlanError as exc:
         return exc.as_dict()

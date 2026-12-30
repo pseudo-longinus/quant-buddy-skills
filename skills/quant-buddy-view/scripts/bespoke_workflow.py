@@ -70,6 +70,8 @@ VERIFY_FIX_HINTS = {
     "CHART_PRESENTATION_PENDING": "图表长期停留在加载态：确认取数回调最终调用了 QBCharts.render；若图表在多 Tab/折叠面板内，必须在页签激活回调中触发渲染，不要让面板停留在 pending。",
     "CHART_INSTANCE_OR_SERIES_MISSING": "图表实例缺失或 series 无有效数值：确认 QBCharts.render 的实例与容器正确绑定（不要复用旧实例），option.series 含有限数值；数据为空时先修正取数或回退数据表。",
     "CHART_PRESENTATION_FAILED": "图表渲染抛错：按面板 data-qb-render-error 的异常信息修正 option/draw 回调后重跑 ship_bespoke；不要把渲染失败伪装成成功。",
+    "LAYOUT_ROW_HEIGHT_IMBALANCE": "同行并排槽位真实内容高度严重失衡（R_h>1.65 且差>260px）：把长表/动态榜单改为独占全宽 Band（span:12），或把矮组件移出该带。",
+    "LAYOUT_BAND_DEAD_SPACE": "多列带大面积死白（V_dead>20%）：收口孤儿半行（让末块补满 12 列）或重排该带，避免半屏留白。",
 }
 
 # 已知验收问题码前缀：problem 行文本里出现大写 DOM ID/选择器干扰时，
@@ -129,6 +131,15 @@ def hybrid_skip_local_verify():
     """纯声明式 hybrid-v1 页过 <50ms 静态门禁后跳过本地重型五视口 Playwright；
     公网同步冒烟 _public_smoke_with_retry 始终保留为强制门禁，绝不受本开关影响。"""
     return os.environ.get("QBV_HYBRID_SKIP_LOCAL_VERIFY", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+# ── 路线A editorial-v1：编辑部 Design System 通道（默认优先；QBV_EDITORIAL_V1_ENABLED=0 秒级回滚） ──
+EDITORIAL_GUIDE = "guides/editorial-ui-prompt.md"
+
+
+def editorial_enabled():
+    """editorial-v1（路线A 编辑部版式）总开关；默认开启，QBV_EDITORIAL_V1_ENABLED=0 拒绝 editorial_* 参数。"""
+    return os.environ.get("QBV_EDITORIAL_V1_ENABLED", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 # ── R6-A：回测/多资产场景按需注入金融组件提示（防 Token 膨胀：默认不带，命中场景
@@ -668,6 +679,10 @@ def _ship_hybrid(params, task, turn, build_context):
     params_hybrid = {key: value for key, value in params.items() if key != "spec_file"}
     params_hybrid["html_file"] = str(compiled_path)
     params_hybrid["_hybrid_render_engine"] = HC.RENDER_ENGINE
+    if not str(params_hybrid.get("description") or "").strip():
+        derived_description = _hybrid_description_from_spec(spec)
+        if derived_description:
+            params_hybrid["description"] = derived_description
     out = ship(params_hybrid)
     if isinstance(out, dict) and out.get("code") == 0:
         out["render_engine"] = HC.RENDER_ENGINE
@@ -676,8 +691,155 @@ def _ship_hybrid(params, task, turn, build_context):
     return out
 
 
+def _hybrid_description_from_spec(spec, limit=200):
+    """从 hybrid-v1 spec 提取一段干净纯文本作为页面 description（≤200 字）。
+
+    远端缺 description 时会从 HTML 自行抽摘要，可能抓到分享壳顶部隐藏进度抽屉
+    文案（如「○ ① 刷新数据 等待开始…」）。优先 ExecSummaryCard.props.conclusion，
+    其次 summary（仅字符串，跳过 $ref），最后 ResearchHeader.props.subtitle。
+    """
+    if not isinstance(spec, dict):
+        return ""
+    elements = spec.get("elements") if isinstance(spec.get("elements"), dict) else {}
+    candidates = []
+    for node in elements.values():
+        if not isinstance(node, dict):
+            continue
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        node_type = str(node.get("type") or "")
+        if node_type == "ExecSummaryCard":
+            candidates.append(props.get("conclusion"))
+            candidates.append(props.get("summary") if isinstance(props.get("summary"), str) else None)
+        elif node_type == "ResearchHeader":
+            candidates.append(props.get("subtitle"))
+    for value in candidates:
+        text = re.sub(r"<[^>]+>", " ", str(value or ""))
+        text = re.sub(r"\s+", " ", text).strip()
+        if len(text) >= 6:
+            return text[:limit]
+    return ""
+
+
 def _failure(error, message, **extra):
     return {"code": 1, "error": error, "message": message, **extra}
+
+
+def _editorial_description_from_body(body_html, limit=200):
+    """从语义正文提取一段干净纯文本作为页面 description（≤200 字）。
+
+    远端缺 description 时会从 HTML 自行抽摘要，可能抓到非正文文案。优先
+    .qbe-lead-text 导语段，其次首个 <p>，最后 <h1>。
+    """
+    for pattern in (r'<p\s+class="qbe-lead-text"[^>]*>(.*?)</p>',
+                    r'<p[^>]*>(.*?)</p>',
+                    r'<h1[^>]*>(.*?)</h1>'):
+        match = re.search(pattern, str(body_html or ""), re.S | re.I)
+        if match:
+            text = re.sub(r"<[^>]+>", " ", match.group(1))
+            text = re.sub(r"\s+", " ", text).strip()
+            if len(text) >= 6:
+                return text[:limit]
+    return ""
+
+
+def _resolve_skill_file(path_text):
+    """工作区相对路径优先按 cwd 解析，其次回退 skill 根；都找不到返回空串。"""
+    text = str(path_text or "").strip()
+    if not text:
+        return ""
+    if Path(text).is_file():
+        return str(Path(text).resolve())
+    if (Path(C.SKILL_ROOT) / text).is_file():
+        return str((Path(C.SKILL_ROOT) / text).resolve())
+    return ""
+
+
+def _ship_editorial(params, task, turn, build_context):
+    """ship_bespoke 的 editorial-v1（路线A 编辑部版式）通道。
+
+    editorial_html_file（0 CSS/0 JS .qbe-* 语义正文）+ editorial_data_file（数据束
+    JSON，可含 _liveSources 声明）→ editorial_composer.compile_editorial_fragment
+    生成标准片段并经 compile_bespoke_page 正式装配官网 ShareShell → 复用 ship 主链
+    （本地五视口验收 → upload/publish_verified → 公网冒烟 → 回复骨架），绝不绕过
+    任何既有门禁。源文件结构性错误返回结构化 problems，不记 ship 失败计数。
+    """
+    import editorial_composer as EC
+    body_path = _resolve_skill_file(params.get("editorial_html_file"))
+    if not body_path:
+        return _failure("EDITORIAL_BODY_FILE_MISSING",
+                        f"editorial_html_file 不存在（按 cwd 与 skill 根均未找到）: {params.get('editorial_html_file')}",
+                        fix_hint="把 0 CSS/0 JS 的语义正文片段落盘后传路径；版式骨架见 guides/editorial-ui-prompt.md。",
+                        guide=EDITORIAL_GUIDE)
+    try:
+        body_html = Path(body_path).read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        return _failure("EDITORIAL_BODY_FILE_UNREADABLE", str(exc), task_id=task)
+    data_bundle = {}
+    data_ref = str(params.get("editorial_data_file") or "").strip()
+    if data_ref:
+        data_path = _resolve_skill_file(data_ref)
+        if not data_path:
+            return _failure("EDITORIAL_DATA_FILE_MISSING",
+                            f"editorial_data_file 不存在（按 cwd 与 skill 根均未找到）: {data_ref}", task_id=task)
+        try:
+            data_bundle = json.loads(Path(data_path).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            return _failure("EDITORIAL_DATA_FILE_INVALID", f"数据束 JSON 解析失败: {exc}", task_id=task)
+    mood = str(params.get("editorial_mood") or "precision-light").strip() or "precision-light"
+    theme_tokens = params.get("editorial_theme_tokens")
+    if isinstance(theme_tokens, str) and theme_tokens.strip():
+        try:
+            theme_tokens = json.loads(theme_tokens)
+        except ValueError:
+            return _failure("EDITORIAL_THEME_TOKENS_INVALID",
+                            "editorial_theme_tokens 必须是对象或 JSON 对象字符串", task_id=task)
+    title = str(params.get("title") or build_context.get("title") or "").strip()
+    if not title:
+        return _failure("TITLE_REQUIRED",
+                        "editorial-v1 编译需要最终业务标题（params.title 或 prepare_bespoke 落盘的标题）", task_id=task)
+    compiled_path = C.task_temp_path(task, COMPILED_SUBDIR + "/editorial.html", create_parent=True)
+    try:
+        compiled = EC.compile_editorial_fragment(
+            body_html, data_bundle, out_file=str(compiled_path), title=title, mood=mood,
+            as_of=str(params.get("editorial_as_of") or "").strip(),
+            theme_tokens=theme_tokens,
+            credentials=build_context.get("credentials")
+            if isinstance(build_context.get("credentials"), list) else [],
+            task_id=task)
+    except ValueError as exc:
+        return {
+            "code": 1, "step": "ship_bespoke", "error": "EDITORIAL_COMPILE_FAILED",
+            "message": "editorial-v1 片段编译未通过；按 problems 修正语义正文/数据束后重跑 ship_bespoke。",
+            "task_id": task,
+            "problems": [_compact_text(str(exc), 240)],
+            "fix_hint": "编译错误是源正文的结构性问题（缺 h1 / 标题不一致 / 白名单外标签 / mood 或 theme_tokens 非法），修正一次即可，不要盲改重试。",
+            "guide": EDITORIAL_GUIDE,
+        }
+    if not (isinstance(compiled, dict) and compiled.get("code") == 0):
+        problems = [_compact_text(str(item), 200) for item in (compiled.get("problems") or [])[:8]]
+        return {
+            "code": 1, "step": "ship_bespoke", "error": "EDITORIAL_COMPILE_FAILED",
+            "message": "editorial-v1 编译未通过；按 problems 修正后重跑 ship_bespoke。",
+            "task_id": task,
+            "problems": problems,
+            "fix_hints": _hints_for(_problem_codes(problems)),
+            "source_file": body_path,
+            "guide": EDITORIAL_GUIDE,
+        }
+    params_editorial = {key: value for key, value in params.items()
+                        if not str(key).startswith("editorial_")}
+    params_editorial["html_file"] = str(compiled.get("out_file") or compiled_path)
+    params_editorial["_editorial_render_engine"] = EC.RENDER_ENGINE
+    if not str(params_editorial.get("description") or "").strip():
+        derived = _editorial_description_from_body(body_html)
+        if derived:
+            params_editorial["description"] = derived
+    out = ship(params_editorial)
+    if isinstance(out, dict) and out.get("code") == 0:
+        out["render_engine"] = EC.RENDER_ENGINE
+        out["editorial"] = {key: compiled[key] for key in ("charts", "folded_tables", "sparks", "mood")
+                            if key in compiled}
+    return out
 
 
 def _now():
@@ -1897,6 +2059,9 @@ def prepare(params):
     engine_is_hybrid = engine_choice["recommended_engine"] == "hybrid-v1"
     hybrid_recommended = hybrid_enabled() and deferred_page_creation and engine_is_hybrid \
         and not researched_static
+    # 路线A（editorial-v1 编辑部版式）：结构化看板题型在 hybrid-v1 之上默认优先推荐；
+    # hybrid_v1 兼容字段与 spec_file 通道完整保留（editorial 表达不了的题型可随时改道）。
+    editorial_recommended = editorial_enabled() and hybrid_recommended
     # R6-A：回测/多资产场景按需附带金融组件提示（组件被禁用或未命中场景时为 None）
     r6_hints = r6_component_hints(user_query, title) if hybrid_recommended else None
     hybrid_variant = (
@@ -1917,6 +2082,24 @@ def prepare(params):
                 "sources:[{title,url,publisher,published_at,supports}] 或 sources_manifest_file）。"
                 "调用 ship_bespoke 一次完成编译、本地五视口验收、直出 v1 与回复骨架；"
                 "本档不绑定实时凭证，不混排实时行情。"
+            ),
+        }
+    elif hybrid_recommended and editorial_recommended:
+        # 路线A 默认：编辑部版式直通（研报/选股/对比/策略监控等结构化看板题型）。
+        next_action = {
+            "command": "ship_bespoke",
+            "params": {"task_id": task, "turn_id": turn,
+                       **({"page_id": page_id} if page_id else {}),
+                       "editorial_html_file": "<body.html：语义正文>",
+                       "editorial_data_file": "<data.json：数据束>",
+                       "editorial_mood": "precision-light|warm-paper|terminal-dark",
+                       "editorial_theme_tokens": {"primary": "#1E3A5F"}},
+            "instruction": (
+                "【优先走 editorial-v1 编辑部版式】先读 guides/editorial-ui-prompt.md，"
+                "写 0 CSS/0 JS 语义正文 body.html + 数据束 data.json（图表 data-qbe-ref 引数据束，"
+                "实时刷新在 _liveSources 声明，凭证自动注入勿手抄），按行业选 mood 配 theme_tokens，"
+                "ship_bespoke 传 editorial_html_file + editorial_data_file 完成装配/五视口/直出；"
+                "表达不了改传 spec_file 走 hybrid-v1（失败 2 次回退 legacy-html）。"
             ),
         }
     elif hybrid_recommended:
@@ -1965,12 +2148,24 @@ def prepare(params):
             {
                 "hybrid_v1": {
                     "recommended": True,
-                    "layoutVariant": hybrid_variant,
                     "spec_guide": "workflows/hybrid-v1-spec.md",
-                    "note": "直接按 workflows/hybrid-v1-spec.md 写 2-3KB spec.json 传 ship_bespoke.spec_file，不要手写 content.html。",
                 },
-                "runtime_snippet": "优先走 hybrid-v1（workflows/hybrid-v1-spec.md），凭证由编译器自动注入 window.__QB_CREDENTIALS__ 按 credentialRole 绑定，无需手写 HTML/JS。",
-                "engine_recommendation": {"recommended_engine": "hybrid-v1", "reason": engine_choice["reason"]},
+                **(
+                    {
+                        "editorial_v1": {
+                            "recommended": True,
+                            "guide": EDITORIAL_GUIDE,
+                            "ship_params_example": {"editorial_html_file": "body.html",
+                                                    "editorial_data_file": "data.json",
+                                                    "editorial_theme_tokens": {"primary": "#065F46"}},
+                        },
+                    } if editorial_recommended else {}
+                ),
+                "runtime_snippet": (
+                    "优先 editorial-v1，凭证自动注入 window.__QB_CREDENTIALS__；表达不了走 hybrid-v1。"
+                ),
+                "engine_recommendation": {"recommended_engine": "hybrid-v1",
+                                          "reason": "看板题型默认声明式"},
                 **({"r6_component_hints": r6_hints} if r6_hints else {}),
             }
             if hybrid_recommended
@@ -2063,7 +2258,8 @@ def _enforce_compact(result, budget=MAX_RESULT_BYTES):
         keep_keys = {"code", "error", "message", "step", "task_id", "turn_id", "page_id",
                      "public_url", "title", "plan_hash", "plan_revision", "target_scope",
                      "live_data_mode", "route_receipt_file", "context_file", "receipts_reused",
-                     "credentials", "hybrid_v1", "deferred_page_creation", "next_action", "compact_notice",
+                     "credentials", "hybrid_v1", "editorial_v1", "deferred_page_creation",
+                     "next_action", "compact_notice",
                      "r6_component_hints",
                      "published", "verified", "compiled_file", "version_no", "status",
                      "result_url", "progress_url", "one_shot_upload", "reply",
@@ -2716,6 +2912,21 @@ def ship(params):
             params.pop("spec_file", None)  # 同传 html_file 时静默走 legacy
         else:
             return _ship_hybrid(params, task, turn, build_context)
+    # 路线A editorial-v1：editorial_html_file 通道（编辑部版式；优先于 spec_file/html_file）。
+    editorial_html = str(params.get("editorial_html_file") or "").strip()
+    if editorial_html:
+        if not editorial_enabled():
+            if not str(params.get("html_file") or "").strip():
+                return _failure(
+                    "EDITORIAL_V1_DISABLED",
+                    "editorial-v1 通道已通过 QBV_EDITORIAL_V1_ENABLED=0 关闭，editorial_html_file 被拒绝。",
+                    fix_hint="改写 content.html 中间业务片段并传 html_file 走 legacy-html 通道交付。",
+                    next_action={"command": "ship_bespoke",
+                                 "params": {"html_file": "<content.html 路径>"},
+                                 "instruction": "请传 html_file 走 legacy-html 通道交付。"})
+            params.pop("editorial_html_file", None)  # 同传 html_file 时静默走 legacy
+        else:
+            return _ship_editorial(params, task, turn, build_context)
     html_file = str(params.get("html_file") or "").strip()
     if not html_file:
         return _failure("HTML_FILE_REQUIRED", "ship_bespoke 需要 html_file（未编译的 content.html 片段或已编译 HTML）",
@@ -2754,7 +2965,9 @@ def ship(params):
     # 公开来源清单自动合成（params.sources → HTML data-qb-sources）。
     sources_manifest_file = ""
     if live_mode == "researched_static":
-        user_source = "" if params.get("_hybrid_render_engine") else html_file
+        # 声明式引擎（hybrid/editorial）的编译产物即最终文档：不做源文件归一化。
+        declarative_engine = bool(params.get("_hybrid_render_engine") or params.get("_editorial_render_engine"))
+        user_source = "" if declarative_engine else html_file
         normalize_error = _normalize_researched_static_document(compiled_path, source_path=user_source)
         if normalize_error:
             return _failure("RESEARCHED_STATIC_ARTIFACT_INVALID", normalize_error, task_id=task)
@@ -2821,6 +3034,22 @@ def ship(params):
         value = str(params.get(key) or "").strip()
         if value:
             publish_params[key] = value
+    # 同轮原位更新：显式透传并发基线，避免第二次 ship 撞自己造出的 VERSION_CHANGED。
+    expected_version_id = str(params.get("expected_current_version_id") or "").strip()
+    if expected_version_id:
+        publish_params["expected_current_version_id"] = expected_version_id
+    # description 透传：避免远端缺摘要时从分享壳隐藏进度抽屉抽错文案。
+    description = str(params.get("description") or "").strip()
+    if description:
+        publish_params["description"] = description
+    # 发布前的远端版本状态决定 version_no 兜底口径：本任务此前已有已确认写入/
+    # last_good_version 即为原位更新，缺版本号时绝不假报 1。
+    try:
+        prior_delivery = DS.load(task, page_id)
+    except EP.PlanError:
+        prior_delivery = {}
+    first_own_version = not (prior_delivery.get("last_good_version")
+                             or ((prior_delivery.get("last_write") or {}).get("remote")))
     if roles:
         publish_params.update({
             "live_data_mode": live_mode,
@@ -2879,6 +3108,18 @@ def ship(params):
     reply = _build_reply_deliverable(task, turn, published, title)
     reply = _light_followup_deliverable(params, build_context, published, reply)
     compact_published = SP._publish_verified_cli_result(published, task)
+    # 版本号：优先 CLI 摘要，其次 publish_final 阶段（两种字段名）。仅明确新建首版
+    # 才回退 1；原位更新缺版本号时省略字段，绝不假报 1。
+    publish_final_stage = (published.get("stages") or {}).get("publish_final")
+    if not isinstance(publish_final_stage, dict):
+        publish_final_stage = {}
+    version_no = compact_published.get("version_no")
+    if not isinstance(version_no, int) or isinstance(version_no, bool):
+        version_no = publish_final_stage.get("version_no")
+    if not isinstance(version_no, int) or isinstance(version_no, bool):
+        version_no = publish_final_stage.get("current_version_no")
+    if not isinstance(version_no, int) or isinstance(version_no, bool):
+        version_no = 1 if first_own_version else None
     result = {
         "code": 0,
         "step": "ship_bespoke",
@@ -2887,7 +3128,6 @@ def ship(params):
         "public_url": compact_published.get("public_url") or "",
         "published": True,
         "verified": True,
-        "version_no": compact_published.get("version_no") or 1,
         "compiled_file": str(compiled_path),
         "compile_soft_warnings": (compiled.get("soft_warnings") or [])[:6],
         "live_data_mode": publish_params.get("live_data_mode"),
@@ -2897,5 +3137,7 @@ def ship(params):
             "instruction": "最终回复直接使用 reply.validated_markdown 原文（或按 reply.next_action 校验后发送）：" + FINAL_REPLY_INSTRUCTION,
         },
     }
+    if version_no is not None:
+        result["version_no"] = version_no
     import soft_gates as SG
     return SG.attach(_enforce_compact(_write_out_file(result, params, "result_file", "out_file")))

@@ -307,6 +307,11 @@ def mark_verified(plan, result, *, complete, failure_kind=None, params=None, blo
             state['degraded_live_fallback'] = True
         else:
             state.pop('degraded_live_fallback', None)
+            # 正常验收通过且非降级时，清掉历史 always_deliver 残留的降级标记，
+            # 避免 export_delivery 把新一轮正常交付误标成 degraded_published。
+            # always_deliver 自身在 mark_verified 之后才写 degraded_published，不受影响。
+            state.pop('degraded_published', None)
+            state.pop('fallback_level', None)
         if (block_proof is not None and block_proof == state.get('pending_block_changes')
                 and write.get('status') == 'confirmed' and write.get('turn_id') == state.get('turn_id')
                 and block_proof.get('sha256') == write['remote'].get('sha256')

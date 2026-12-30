@@ -21,6 +21,8 @@ class _BespokeRuntime(HTMLParser):
 
     Explicit presentation scripts are DOM-only additions, sealed separately by
     the candidate hash. They cannot replace existing runtime scripts.
+    hybrid-v1 pages are recognized by their root/render-engine markers so the
+    presentation contract can seal the compiled runtime without BOOT.
     """
     BINDINGS = {'data-package-role', 'data-outputs', 'data-formulas', 'data-stats',
                 'data-unit', 'data-qb-runtime-src', 'data-grant-id', 'data-package-id'}
@@ -33,11 +35,15 @@ class _BespokeRuntime(HTMLParser):
         self.scripts, self.bindings = [], []
         self.active = None
         self.bespoke = False
+        self.hybrid = False
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
         if values.get('data-qb-page-design') == 'bespoke-v1':
             self.bespoke = True
+        if values.get('data-qb-page-design') == 'hybrid-v1' \
+                or values.get('data-qb-render-engine') == 'hybrid-v1':
+            self.hybrid = True
         bindings = sorted((k, v) for k, v in attrs if k in self.BINDINGS)
         if bindings:
             self.bindings.append((tag, values.get('id'), bindings))
@@ -65,17 +71,68 @@ def sha(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
-def contract(document):
+def _hybrid_spec_script(attrs):
+    values = dict(attrs)
+    return values.get('id') == 'qb-hybrid-spec' and values.get('type') == 'application/json'
+
+
+def _hybrid_contract(parsed, kernels):
+    """hybrid-v1 数据合同：锁定数据层，展示层（theme/文案/布局/样式）可改。
+
+    除 qb-hybrid-spec JSON（只锁数据字段）与纯 DOM 展示脚本（NETWORK 黑名单校验）
+    外，其余所有 script（credentials/runtime/data kernel）与声明式绑定保持不可变。
+    kernel 只允许整体保持：源页有则必须唯一且哈希不变，源页无则必须保持为空，
+    维护中不得凭空新增或删除实时取数内核。
+    """
+    spec_bodies, scripts = [], []
+    for attrs, body in parsed.scripts:
+        if _hybrid_spec_script(attrs):
+            spec_bodies.append(body)
+        else:
+            scripts.append((attrs, body))
+    if len(spec_bodies) != 1:
+        raise EP.PlanError('MAINTENANCE_RUNTIME_UNSUPPORTED',
+                           'hybrid-v1维护要求存在且仅存在一个qb-hybrid-spec数据合同脚本')
+    try:
+        spec = json.loads(spec_bodies[0])
+    except (ValueError, TypeError) as exc:
+        raise EP.PlanError('MAINTENANCE_RUNTIME_INVALID', 'hybrid-v1数据合同不可解析') from exc
+    if not isinstance(spec, dict):
+        raise EP.PlanError('MAINTENANCE_RUNTIME_INVALID', 'hybrid-v1数据合同必须是JSON对象')
+    if len(kernels) > 1:
+        raise EP.PlanError('MAINTENANCE_RUNTIME_UNSUPPORTED',
+                           'hybrid-v1维护至多保留唯一实时取数内核')
+    elements = spec.get('elements') if isinstance(spec.get('elements'), dict) else {}
+    element_sources = {}
+    for element_id, node in elements.items():
+        props = node.get('props') if isinstance(node, dict) and isinstance(node.get('props'), dict) else {}
+        if 'dataSource' in props:
+            element_sources[element_id] = props['dataSource']
+    return {'kind': 'hybrid-v1', 'scripts': scripts, 'bindings': parsed.bindings,
+            'kernel_sha256': sha(kernels[0]) if kernels else '',
+            'spec': {'schemaVersion': spec.get('schemaVersion'),
+                     'renderEngine': spec.get('renderEngine'),
+                     'dataSources': spec.get('dataSources'),
+                     'snapshots': spec.get('snapshots'),
+                     'sources': spec.get('sources'),
+                     'elementDataSource': element_sources}}
+
+
+def _contract_dict(document):
     document = document.replace('\r\n', '\n')
     matches = re.findall(r'^const BOOT = (.+);$', document, re.M)
     kernels = re.findall(r'/\* QB_DATA_KERNEL_START:v2 \*/.*?/\* QB_DATA_KERNEL_END:v2 \*/', document, re.S)
     if not matches:
         parsed = _BespokeRuntime()
         parsed.feed(document)
-        if not parsed.bespoke or len(kernels) != 1 or not parsed.scripts or parsed.active is not None:
-            raise EP.PlanError('MAINTENANCE_RUNTIME_UNSUPPORTED', '维护要求标准BOOT或具备完整数据内核的bespoke-v1页面')
-        return EP.digest({'kind': 'bespoke-v1', 'scripts': parsed.scripts,
-                          'bindings': parsed.bindings, 'kernel_sha256': sha(kernels[0])})
+        if parsed.active is not None:
+            raise EP.PlanError('MAINTENANCE_RUNTIME_UNSUPPORTED', '维护要求标准BOOT、bespoke-v1或hybrid-v1页面')
+        if parsed.hybrid:
+            return _hybrid_contract(parsed, kernels)
+        if not parsed.bespoke or len(kernels) != 1 or not parsed.scripts:
+            raise EP.PlanError('MAINTENANCE_RUNTIME_UNSUPPORTED', '维护要求标准BOOT、bespoke-v1或hybrid-v1页面')
+        return {'kind': 'bespoke-v1', 'scripts': parsed.scripts,
+                'bindings': parsed.bindings, 'kernel_sha256': sha(kernels[0])}
     if len(matches) != 1:
         raise EP.PlanError('MAINTENANCE_RUNTIME_UNSUPPORTED', '标准看板必须保留唯一BOOT合同')
     try:
@@ -87,7 +144,11 @@ def contract(document):
     source = {k: v for k, v in boot.items() if k not in ('panels', 'share', 'generatedAt')}
     if len(kernels) != 1:
         raise EP.PlanError('MAINTENANCE_RUNTIME_UNSUPPORTED', '维护必须保留唯一标准实时取数内核')
-    return EP.digest({'boot': source, 'kernel_sha256': sha(kernels[0])})
+    return {'boot': source, 'kernel_sha256': sha(kernels[0])}
+
+
+def contract(document):
+    return EP.digest(_contract_dict(document))
 
 
 def _context(sp, params, plan):
@@ -167,6 +228,9 @@ def prepare(sp, params):
         runtime = contract(source)
         loading_review = None
         if mode == 'runtime_loading':
+            if _contract_dict(source).get('kind') == 'hybrid-v1':
+                raise EP.PlanError('MAINTENANCE_RUNTIME_UNSUPPORTED',
+                                   'hybrid-v1页面仅支持presentation展示维护；实时加载钩子维护只支持bespoke-v1页面')
             import loading_maintenance as LM
             # Validate standard bespoke/kernel eligibility before the narrow hook review.
             contract(document)

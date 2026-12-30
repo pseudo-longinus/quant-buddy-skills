@@ -30,8 +30,46 @@ def candidate_key(params):
     metadata = {key: params.get(key) for key in ('page_context', 'agent_reply_template', 'change_aspect')}
     return EP.digest([hashlib.sha256(Path(params['html_file']).read_bytes()).hexdigest(), params.get('title'), params.get('description'), params.get('plan_hash'),params.get('live_data_mode'),params.get('asset'),evidence,metadata])
 
+def _bespoke_publish_context_params(task):
+    """磁盘存在 bespoke-build-context.json 时补齐 publish 复发参数（仅非空项）。
+
+    之前 next_action.params 只有 task_id/plan_hash，Agent 补参数时连撞预检报错
+    （HTML_REQUIRED / LIVE_DATA_ROUTE_* 等）；这里自动带上最近一次构建上下文。
+    """
+    try:
+        import bespoke_workflow as BW
+        context = BW.read_build_context(task)
+    except Exception:
+        return {}
+    if not isinstance(context, dict):
+        return {}
+    params = {}
+    html_file = ''
+    compiled = C.task_temp_path(task, BW.COMPILED_SUBDIR + '/compiled.html')
+    if compiled.is_file():
+        html_file = str(compiled)
+    else:
+        verified = context.get('verified_html')
+        if (isinstance(verified, dict) and isinstance(verified.get('file'), str)
+                and Path(verified['file']).is_file()):
+            html_file = verified['file']
+    if html_file:
+        params['html_file'] = html_file
+    for key in ('live_data_mode', 'route_receipt_file', 'asset'):
+        value = str(context.get(key) or '').strip()
+        if value:
+            params[key] = value
+    for key in ('grant_validation_receipt_files', 'validation_receipt_files'):
+        value = context.get(key)
+        if isinstance(value, list) and value:
+            params[key] = value
+    return params
+
+
 def next_action(task, plan):
-    return {'command': 'recover_delivery', 'params': {'task_id': task, 'plan_hash': plan['plan_hash']}}
+    return {'command': 'recover_delivery',
+            'params': {'task_id': task, 'plan_hash': plan['plan_hash'],
+                       **_bespoke_publish_context_params(task)}}
 
 REPAIR_BUDGET = 2
 # Real compose_page builds per task/turn: the initial build plus REPAIR_BUDGET repairs.
@@ -488,6 +526,23 @@ def record(params, result):
     # candidate defects; they must not consume the repair budget, mark the
     # candidate as failed, nor trigger forced methodology-page recovery.
     if result.get('retired_path') or result.get('error') in CALLER_INPUT_ERRORS or result.get('error') == DS.STYLE_RECHECK_REQUIRED:
+        return result
+    # VERSION_CHANGED / BLOCK_BASE_VERSION_CHANGED 是并发基线冲突，不是候选 HTML
+    # 缺陷：不累加 failures、不消耗修复预算、不把 last_candidate 标为失败，避免
+    # 同一 HTML 哈希被 DELIVERY_REPAIR_REQUIRED 拉黑。刷新线上基线后可重发同一候选。
+    if result.get('error') in ('VERSION_CHANGED', 'BLOCK_BASE_VERSION_CHANGED'):
+        result = dict(result)
+        result.update(recoverable=True, terminal=False)
+        result['message'] = (str(result.get('message') or '')
+                             + '；并发基线冲突不是候选缺陷：先刷新当前线上版本基线'
+                               '（version 下载当前版本或 delivery_status refresh_remote），'
+                               '随后可直接重发同一已过检候选，本轮不消耗修复预算')
+        context_params = _bespoke_publish_context_params(task)
+        if context_params:
+            base_params = {'task_id': task, 'page_id': plan['target_page_id'], 'plan_hash': plan['plan_hash']}
+            result['next_action'] = {'command': 'publish_verified',
+                                     'params': {**base_params, **context_params},
+                                     'instruction': '刷新线上版本基线后，用这里的完整参数重发同一已过检候选'}
         return result
     # Stale plan parameters are an input error carrying the current plan.
     if result.get('error') == 'PLAN_REVISION_CONFLICT': return result

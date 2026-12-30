@@ -25,18 +25,21 @@
 > 提示：`grants` / `packages` 至少传一项（可直接复用 QBS 返回的 `qbv_contract_hint`）；若仅构建静态页显式传 `"allow_static": true`。**平台未收录标的/实时取数非系统级失败时**，可传 `"live_data_mode":"researched_static"`（不传 packages/grants/asset）走 LLM+宿主 Web Search 公开来源静态页直通：`ship_bespoke` 自动从 HTML `<section data-qb-sources>` 的 `https://` 链接（或参数 `sources` 数组）合成来源收据，误标 LIVE 会归一为 SNAPSHOT，详见 [researched-static-fallback](../guides/researched-static-fallback.md)。同任务已有合法收据会自动免重算复用；显式成员齐备且凭证注册成功时自动继承磁盘 `research-contracts/<task_id>.audit.json` 审计证据。可选 `out_file` 将纯净 JSON 原子落盘（避免 `> out.json 2>&1` 混入 stderr）。
 
 2. **`ship_bespoke @ship.json`**（写完内容后一步完成：固定活页标准外框装配（自动接管官方页头/页尾/研报仓库/数据内核/凭证字典 `window.__QB_CREDENTIALS__`/`QBShareShell.init` 守护；裸 `header/footer/iframe/body` 选择器自动加 `.qb-bespoke-main` 前缀隔离）→ 占位符自愈编译 → 本地五视口验收（仅 1 次，写 OSS 前）→ 一次直出 v1（失败远端 0 写入）→ 公网冒烟 → 自动预填并校验回复草稿）。
-   **新建自建研究页按题型分层路由（R5-v23 方案 A）**：选股筛选、多股/多资产对比、财报与估值解读、盘中盯盘/信号监测、期货基差、市场状态诊断、事件日历、常规复盘等**结构化看板题型**默认优先传 `spec_file` 走 `hybrid-v1` 声明式规格（`prepare_bespoke` 返回 `hybrid_v1.recommended=true` 时按其 `next_action` 写 2–3KB `spec.json`，勿手写 `content.html`；模板与字段见 [hybrid-v1 规范](../workflows/hybrid-v1-spec.md)）；`engine_recommendation.recommended_engine="bespoke"`（策略复刻/多维归因研究、交互式压力测试/参数模拟器/教育互动实验室、开放式深度专题研报）直接写 `content.html` 传 `html_file`；连续校验失败 2 次自动回退 `html_file`（legacy-html），极端交互无法表达时也可主动改写 `content.html`：
+   **新建自建研究页按题型分层路由（路线A editorial-v1 默认优先）**：研报/选股筛选、多股对比、财报估值、策略监控、盯盘/基差、市场状态、事件日历、常规复盘等**结构化看板题型**默认走 `editorial-v1` 编辑部版式——写 `body.html`（0 CSS/0 JS 语义正文，`prepare_bespoke` 返回 `editorial_v1.recommended=true` 时按其 `next_action` 与 [编辑部版式指南](../guides/editorial-ui-prompt.md) 创作）+ `data.json`（数据束，实时刷新在 `_liveSources` 按 role_id 声明），传 `ship_bespoke {"editorial_html_file":"body.html","editorial_data_file":"data.json","editorial_mood":"precision-light","editorial_theme_tokens":{"primary":"#1E3A5F","accent":"#EA580C","radius":"8px"}}`（mood 三选一 `precision-light|warm-paper|terminal-dark`，正文唯一 `<h1>` 须与 title 一致；正式装配/五视口验收/直出与既有门禁全部不变）；编辑部版式表达不了时传 `spec_file` 走 `hybrid-v1` 声明式规格（模板与字段见 [hybrid-v1 规范](../workflows/hybrid-v1-spec.md)）；`engine_recommendation.recommended_engine="bespoke"`（策略复刻/多维归因研究、交互式压力测试/参数模拟器/教育互动实验室、开放式深度专题研报）直接写 `content.html` 传 `html_file`；hybrid-v1 连续校验失败 2 次自动回退 `html_file`（legacy-html）：
 
 ```json
 {
   "task_id": "<QB_HOST_TASK_ID>",
   "page_id": "page_xxx",
-  "spec_file": "output/qbv_draft/spec.json",
+  "editorial_html_file": "output/qbv_draft/body.html",
+  "editorial_data_file": "output/qbv_draft/data.json",
+  "editorial_mood": "warm-paper",
+  "editorial_theme_tokens": {"canvas": "#F4F8F6", "primary": "#065F46", "accent": "#D97706", "radius": "10px"},
   "title": "最终业务标题",
   "change_note": "首次发布实时活页"
 }
 ```
-（legacy-html 回退通道把 `spec_file` 换成 `html_file`，其余不变。）
+（hybrid-v1 通道把前四个 editorial 字段换成 `"spec_file": "spec.json"`；legacy-html 回退通道换成 `"html_file": "content.html"`，其余不变。）
 
 > **凭证字典（编译时自动注入，勿手抄签名）**：`window.__QB_CREDENTIALS__ = { endpoint: "https://.../skill", roles: { "<role_id>": { kind: "package"|"grant", id: "...", signature: "..." } } }`；content.html 里直接取 `CRED.roles.<role_id>.id/.signature` 与顶层 `endpoint`。独立 CLI 编译传 `task_id` 未显式传 `credentials` 时自动从 bespoke-build-context.json 注入。
 

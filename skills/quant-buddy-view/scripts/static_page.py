@@ -8907,6 +8907,24 @@ def _publish_verified_cli_result(result, task_id, report_name="publish-verified-
         )
         if persisted_result.get(key) is not None
     }
+    # 原位更新必须透出真实版本号/版本ID：调用方（bespoke_workflow 等）据它上报，
+    # 绝不回退假 1。优先顶层，其次 stages.publish_final 的两种字段名。
+    publish_final_stage = (persisted_result.get("stages") or {}).get("publish_final")
+    if not isinstance(publish_final_stage, dict):
+        publish_final_stage = {}
+    version_no = persisted_result.get("version_no")
+    if version_no is None:
+        version_no = publish_final_stage.get("version_no")
+    if version_no is None:
+        version_no = persisted_result.get("current_version_no")
+    if version_no is None:
+        version_no = publish_final_stage.get("current_version_no")
+    if version_no is not None:
+        summary["version_no"] = version_no
+    version_id = (persisted_result.get("version_id") or persisted_result.get("current_version_id")
+                  or publish_final_stage.get("version_id") or publish_final_stage.get("current_version_id"))
+    if version_id is not None:
+        summary["version_id"] = version_id
     summary["stages"] = stage_summaries
     summary["full_report_file"] = report_file
     return summary
@@ -10766,6 +10784,13 @@ def _write_agent_reply_artifacts(task_id, finalized):
     params_file = str(temp_root / "reply-validate.json")
     contract_bytes = json.dumps(contract, ensure_ascii=False, indent=2).encode("utf-8")
     contract_sha256 = hashlib.sha256(contract_bytes).hexdigest()
+    # 新 terminal 合同落盘时清掉历史轮次/上次发布残留的 reply-draft.md：旧草稿绑定旧
+    # 合同，留着会让 Agent 误读上一轮相反结论。同一轮内正常次序是先写合同再由 Agent
+    # 写草稿、后校验，因此删除必然发生在任何新草稿之前。
+    try:
+        Path(draft_file).unlink()
+    except OSError:
+        pass
     with open(contract_file, "wb") as handle:
         handle.write(contract_bytes)
     plan = EP.load(str(task_id or ""))

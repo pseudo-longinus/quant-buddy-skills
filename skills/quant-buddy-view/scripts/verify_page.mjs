@@ -1562,11 +1562,84 @@ function pageMetricsExpression() {
     return items;
   }
 
+  // P0（2026-12-30）hybrid-v1 两级布局 IR 几何美学硬门禁（桌面视口、确定性）：
+  // 1) LAYOUT_ROW_HEIGHT_IMBALANCE：同一 .qbh-band 内并排 .qbh-slot 的真实内容
+  //    高度比 R_h = max(H)/min(H) > 1.65 且绝对差 > 260px（切忌读被 grid
+  //    align-items:stretch 拉平的外壳高度——这里取槽内可见子块 top/bottom 并集）；
+  // 2) LAYOUT_BAND_DEAD_SPACE：宽 ≥768px 的多列带，Band 外接矩形面积扣除内部
+  //    可见组件真实面积与规范网格间距面积后，死白占比 V_dead > 0.20。
+  // 仅对 hybrid-v1（[data-qb-hybrid-root]）且含 .qbh-band 的页面生效，
+  // 非 hybrid 静态页与单列/full 带天然豁免，避免误报。
+  function layoutBandMetrics() {
+    const items = [];
+    if (window.innerWidth <= 680) return items; // 仅桌面视口检测
+    if (!document.querySelector('[data-qb-hybrid-root]')) return items;
+    const rounded = value => Number(value.toFixed(1));
+    // 槽内真实内容外接盒：所有可见后代元素 rect 的并集（排除被拉伸的空外壳）。
+    const contentBox = slot => {
+      let top = Infinity, bottom = -Infinity, left = Infinity, right = -Infinity, found = false;
+      for (const el of slot.querySelectorAll('*')) {
+        if (!isVisible(el)) continue;
+        const rect = el.getBoundingClientRect();
+        top = Math.min(top, rect.top);
+        bottom = Math.max(bottom, rect.bottom);
+        left = Math.min(left, rect.left);
+        right = Math.max(right, rect.right);
+        found = true;
+      }
+      if (!found) return null;
+      return { top, bottom, left, right, width: right - left, height: bottom - top };
+    };
+    for (const band of document.querySelectorAll('.qbh-band')) {
+      if (!isVisible(band)) continue;
+      const slots = Array.from(band.children).filter(el => el.classList.contains('qbh-slot') && isVisible(el));
+      if (slots.length < 2) continue; // 单列/full 带豁免
+      const slotRects = slots.map(slot => slot.getBoundingClientRect());
+      // 并排判定：同一网格行（外壳 top 对齐 ±2px）且水平相邻不重叠。
+      const sameRow = slotRects.every(rect => Math.abs(rect.top - slotRects[0].top) <= 2);
+      if (!sameRow) continue;
+      const boxes = slots.map(contentBox);
+      if (boxes.some(box => !box || box.height <= 0)) continue;
+      const heights = boxes.map(box => box.height);
+      const maxH = Math.max(...heights);
+      const minH = Math.min(...heights);
+      const ratio = minH > 0 ? maxH / minH : Infinity;
+      if (ratio > 1.65 && maxH - minH > 260) {
+        items.push({
+          kind: 'ROW_HEIGHT_IMBALANCE',
+          selector: elementLabel(band, ''),
+          ratio: Number(ratio.toFixed(2)),
+          maxHeight: rounded(maxH),
+          minHeight: rounded(minH),
+          diff: rounded(maxH - minH),
+        });
+      }
+      const bandRect = band.getBoundingClientRect();
+      if (bandRect.width < 768 || bandRect.height <= 0) continue;
+      const gap = Number.parseFloat(getComputedStyle(band).columnGap) || 12;
+      const bandArea = bandRect.width * bandRect.height;
+      const contentArea = boxes.reduce((sum, box) => sum + Math.max(0, box.width) * Math.max(0, box.height), 0);
+      const gapArea = (slots.length - 1) * gap * bandRect.height;
+      const dead = (bandArea - contentArea - gapArea) / bandArea;
+      if (dead > 0.20) {
+        items.push({
+          kind: 'BAND_DEAD_SPACE',
+          selector: elementLabel(band, ''),
+          deadPct: Math.round(dead * 100),
+          width: rounded(bandRect.width),
+          height: rounded(bandRect.height),
+        });
+      }
+    }
+    return items;
+  }
+
   const stockComparison = stockComparisonMetrics();
   return {
     hiddenAttr: hiddenAttrMetrics(),
     emptyTables: emptyTableMetrics(),
     layoutSqueezeWarnings: layoutSqueezeMetrics(),
+    layoutBandProblems: layoutBandMetrics(),
     scrollWidth: doc.scrollWidth,
     clientWidth: doc.clientWidth,
     scrollHeight: doc.scrollHeight,
@@ -1642,6 +1715,7 @@ function viewportResult(viewport, metrics, options = {}) {
     hiddenAttr: metrics.hiddenAttr || { scanned: false, items: [] },
     emptyTables: metrics.emptyTables || { scanned: false, items: [] },
     layoutSqueezeWarnings: metrics.layoutSqueezeWarnings || [],
+    layoutBandProblems: metrics.layoutBandProblems || [],
     liveValues: metrics.liveValues || { modules: 0, emptyValues: [] },
     visibleFonts: metrics.visibleFonts || { minimumPx: null, smallest: [] },
     shareModal: metrics.shareModal || null,
@@ -2186,6 +2260,17 @@ function summarize(staticResult, browserResult, options) {
       for (const item of (r.layoutSqueezeWarnings || [])) {
         const coverage = item.coverage_pct != null ? ` coverage=${item.coverage_pct}%` : '';
         warnings.push(`${r.viewport}: LAYOUT_SQUEEZE_${item.kind} ${item.selector} width=${item.width} height=${item.height}${coverage} 桌面端布局疑似被挤压（软告警，不阻断上线）`);
+      }
+      // P0（2026-12-30）hybrid-v1 几何美学硬门禁：同行高度严重失衡 / 单带大面积
+      // 死白属于确定性排版缺陷，进 problems 阻断（仅桌面视口、仅 hybrid-v1 多列带）。
+      if (options.checkLayout !== false) {
+        for (const item of (r.layoutBandProblems || [])) {
+          if (item.kind === 'ROW_HEIGHT_IMBALANCE') {
+            problems.push(`${r.viewport}: LAYOUT_ROW_HEIGHT_IMBALANCE ${item.selector} R_h=${item.ratio} maxH=${item.maxHeight} minH=${item.minHeight} diff=${item.diff} 同行并排槽位真实内容高度严重失衡（R_h>1.65 且差>260px；把长表/动态榜单改为独占全宽 Band）`);
+          } else if (item.kind === 'BAND_DEAD_SPACE') {
+            problems.push(`${r.viewport}: LAYOUT_BAND_DEAD_SPACE ${item.selector} V_dead=${item.deadPct}% width=${item.width} height=${item.height} 多列带大面积死白（V_dead>20%；收口孤儿半行或重排该带）`);
+          }
+        }
       }
       if (!r.hasH1) problems.push(`${r.viewport}: 缺少可见 h1`);
       if (r.placeholderHits.length) problems.push(`${r.viewport}: 占位符残留 ${r.placeholderHits.join(', ')}`);

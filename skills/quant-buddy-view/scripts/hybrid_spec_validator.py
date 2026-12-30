@@ -182,6 +182,7 @@ FIX_HINTS = {
     "HYBRID_CUSTOM_SLOT_PLACEHOLDER": "CustomSlot 内容含占位符/NaN/undefined 等疑似未填数据；换成本轮已验证的真实数据。",
     "TITLE_MISMATCH": "ResearchHeader.title 与最终发布标题不一致（仅允许日期后缀差异）；对齐 title 后重试。",
     "RANK_TABLE_ROWS_MISSING": "RankedScreenerTable 既无 props.rows，绑定 dataSource 对应快照也无非空 rows，会渲染空榜单表；把已验证 rows 填入 fallbackSnapshotRef 快照或直接写 props.rows。",
+    "RANK_TABLE_PROP_INVALID": "RankedScreenerTable 的 showRank 必须是 bool、nameLabel 必须是非空字符串、column.type 只能是 \"text\" 或 \"number\"（代码/前导零数字串列请用 type:\"text\" 按文本原样渲染）、dynamicCardinality（可选）必须是 bool。",
     "KPI_STRIP_PADDING": "禁止为满足 LIVE 数据源绑定校验额外拆出 1-item 重复单值 KpiStrip；把指标合并进主 KPI 条 items，或把主 KPI 条/主图表直接绑定该数据源（区块带 dataSource 即完成绑定，无需独立凑数区块）。",
     "COMPONENT_DISABLED": "该 R6 组件已被 QB_HYBRID_DISABLED_COMPONENTS 开关禁用；删除该区块改用 QuantChart/PivotCompareTable 等标准原语表达，或移除环境变量后重试。",
     "BACKTEST_DATES_INVALID": "BacktestChart.encode.x 必须是至少 20 个合法升序 YYYY-MM-DD 真实交易日（防 3 点假回测）；把已验证日频序列填入快照后用 $ref 绑定。",
@@ -484,6 +485,29 @@ def _check_charts(spec, problems, receipts):
             if field and field not in known and field not in receipt_columns:
                 problems.add("FIELD_NOT_IN_RECEIPTS",
                              f"{key} 绑定字段 {field!r} 不在快照行键与收据列中")
+    # RankedScreenerTable 扩展 props 类型门禁：showRank(bool) / nameLabel(str) / column.type(text|number)
+    for key, node in elements.items():
+        if not isinstance(node, dict) or node.get("type") != "RankedScreenerTable":
+            continue
+        props = node.get("props") if isinstance(node.get("props"), dict) else {}
+        show_rank = props.get("showRank")
+        if show_rank is not None and not isinstance(show_rank, bool):
+            problems.add("RANK_TABLE_PROP_INVALID",
+                         f"{key} 的 showRank={show_rank!r} 必须是 bool")
+        name_label = props.get("nameLabel")
+        if name_label is not None and (not isinstance(name_label, str) or not name_label.strip()):
+            problems.add("RANK_TABLE_PROP_INVALID",
+                         f"{key} 的 nameLabel={name_label!r} 必须是非空字符串")
+        for col in props.get("columns") or []:
+            ctype = col.get("type") if isinstance(col, dict) else None
+            if ctype is not None and ctype not in ("text", "number"):
+                problems.add("RANK_TABLE_PROP_INVALID",
+                             f"{key} 的 column.type={ctype!r} 只支持 \"text\" / \"number\"")
+        # P0（2026-12-30）：可选动态基数声明（true 时编译层强制榜单独占全宽 Band）
+        dynamic = props.get("dynamicCardinality")
+        if dynamic is not None and not isinstance(dynamic, bool):
+            problems.add("RANK_TABLE_PROP_INVALID",
+                         f"{key} 的 dynamicCardinality={dynamic!r} 必须是 bool")
 
 
 def _collect_refs(value, out=None):

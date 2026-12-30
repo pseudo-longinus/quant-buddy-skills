@@ -64,6 +64,11 @@ def version(params):
         path=C.task_temp_path(task,'history/'+EP.digest([params['page_id'],target])+'.html',create_parent=True)
         SP._atomic_write_bytes(str(path),content)
         result['html_file']=str(path)
+        # 下载当前版本即确认了线上最新内容：同步刷新编辑基线，避免历史下载后
+        # 同轮原位更新仍拿着旧 expected 撞 VERSION_CHANGED。
+        if detail.get('is_current') is True:
+            import page_baseline
+            page_baseline.remember(task,params['page_id'],detail.get('version_id') or target)
     return result
 
 

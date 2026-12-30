@@ -4,14 +4,14 @@ slug: quant-buddy-view
 displayName: QuantBuddy 宽宝活页
 summary: 将量化分析与多媒体成果一键生成可分享的 QuantBuddy 活页与实时看板，支持实时数据绑定、自适应多端展示与持续原位更新。
 author: guanzhao
-version: 0.8.58
+version: 0.8.60
 description: |
   把量化分析结果，或用户已有的图片、HTML、PDF，发布成可公开分享、实时刷新的 QuantBuddy 活页或看板；也负责修改、复用、回滚已有活页，以及解读用户提供的活页链接。
   用户要求生成页面、看板、复盘、监控、画图、K线或回测展示，提供活页 URL，或显式输入 /qbv、/quant-buddy-view 时使用；单只 A 股的个股快页由 quant-buddy-skill 完成分析后交接本技能。明确只要文字回复时不使用。
 runtime: python
 primaryCredential: quant-buddy API Key
 metadata:
-  version: 0.8.58
+  version: 0.8.60
   author: guanzhao
   category: quant-finance
   tags: [quant, dashboard, formula-package, static-page, publish, visualization]
@@ -41,7 +41,7 @@ runtimeRequirements: {python: "3.8+", packages: [tree-sitter, PyMuPDF]}
 1. **单一 A 股简单综合分析**（无定制/额外指标/对比/多标的）：先按 [先答后建页](guides/answer-first.md) 完成 QBS 验证并发送完整非终止业务首答，再同轮 `static_page.py new_asset_page '{"task_id":...,"asset":"贵州茅台","user_query":...,"reply_mode":"page_followup"}'`（固定快页，自动生成前五章与 Grant）；宿主开启 `page_first_fast` 时页面 API 是主路径，页面 ready 先展示页面与前五章，Agent 补综合观察。
 2. **已有文件转活页** → 见下方专节（静态托管优先，高于查数与范式路由）。
 3. **已有页面解读 / 原位修改 / 恢复 V1** → 见下方「新会话路由」与专章锚点。
-4. **新建 `unmatched` 自建研究页（两步直出 V1）**：QBS 完整首答后执行 **`static_page.py prepare_bespoke`**（不建进度页；产出含签名凭证 build_context）→ 写中间内容片段（固定外框自动接管页头/页尾/内核/凭证）→ **`static_page.py ship_bespoke`**（装配编译+五视口验收+直出 v1+公网冒烟+预填回复；本地验收失败远端 0 写入）。**`prepare_bespoke` 按题型分层路由：看板型研究（筛选/对比/财报/盯盘/基差/市场状态/日历/复盘）默认写 `spec.json` 传 `ship_bespoke {"spec_file":...}` 走 `hybrid-v1` 直通发布（见 [hybrid-v1 规范](workflows/hybrid-v1-spec.md)），连续失败 2 次或极端交互无法表达才回退 `html_file`；策略复刻/归因、交互压力测试/模拟器/教育实验室、开放深度专题返 `bespoke` 手写 `content.html`。无平台实时数据时可传 `live_data_mode:"researched_static"` 走 LLM+联网公开来源静态页直出（见 [联网兜底](guides/researched-static-fallback.md)）。**详见 [tools/static_page.md](tools/static_page.md)、[bespoke 指南](guides/bespoke-page.md)；旧版本无这两个子命令时按下方新会话路由手写整页 + `upload`。**严禁 `verify_page` 返回 `code:0` 后再自写截图或反复微调。**
+4. **新建 `unmatched` 自建研究页（两步直出 V1）**：QBS 完整首答后执行 **`static_page.py prepare_bespoke`**（不建进度页；产出签名凭证 build_context）→ 写中间片段（外框自动接管页头页尾内核凭证）→ **`static_page.py ship_bespoke`**（编译+五视口验收+直出 v1+公网冒烟+预填回复；本地验收失败远端 0 写入）。**`prepare_bespoke` 按题型分层路由：看板型研究（研报/筛选/对比/财报/策略监控/盯盘/基差/市场状态等）默认走 `editorial-v1` 编辑部版式（路线A）：按 [路线A 指南](guides/editorial-ui-prompt.md) 写 `body.html`+`data.json` 传 `ship_bespoke` 四个 `editorial_*` 参数（html/data/mood/tokens；实时刷新在 `_liveSources` 声明）；表达不了传 `spec_file` 走 `hybrid-v1`（见 [hybrid-v1 规范](workflows/hybrid-v1-spec.md)），连续失败 2 次或极端交互回退 `html_file`；策略复刻/归因、交互压力测试/模拟器/教育实验室、开放深度专题返 `bespoke` 手写 `content.html`。无平台实时数据时可传 `live_data_mode:"researched_static"` 走 LLM+联网公开来源静态页直出（见 [联网兜底](guides/researched-static-fallback.md)）。**详见 [tools/static_page.md](tools/static_page.md)、[bespoke 指南](guides/bespoke-page.md)；旧版本无这两个子命令时按下方新会话路由手写整页 + `upload`。**严禁 `verify_page` 返回 `code:0` 后再自写截图或反复微调。**
 
 ## 已有文件转活页（静态托管优先）
 
