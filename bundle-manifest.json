@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "bundle_version": "4.25.89",
+  "bundle_version": "4.25.90",
   "components": {
     "quant-buddy-skill": {
-      "version": "4.25.89"
+      "version": "4.25.90"
     },
     "quant-buddy-view": {
       "version": "0.8.60",

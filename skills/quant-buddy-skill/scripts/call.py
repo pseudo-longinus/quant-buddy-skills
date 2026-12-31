@@ -74,6 +74,7 @@ EXECUTOR = os.path.join(SCRIPT_DIR, "executor.py")
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 import executor as _ex  # noqa: E402
+import formula_normalizer as _fn  # noqa: E402  # 公式 DSL 确定性预纠错（纯本地，无副作用）
 
 
 # call.py 自身处理（不走 executor）的本地工具
@@ -1532,16 +1533,22 @@ def _normalize_params(tool_name, params):
 
     # runMultiFormulaBatchStream: formulas 元素必须是字符串，不能是对象
     if tool_name == "runMultiFormulaBatchStream" and "formulas" in params:
-        fixed = []
-        for item in params["formulas"]:
-            if isinstance(item, str):
-                fixed.append(item)
-            elif isinstance(item, dict):
-                # 尝试从对象中提取公式字符串
-                f = item.get("formula") or item.get("expression") or item.get("value") or ""
-                if f:
-                    fixed.append(f)
-        params["formulas"] = fixed
+        # 委托 formula_normalizer 做确定性预纠错（对象转赋值 / 函数别名 / 全角逗号 /
+        # 板块去引号 / 盘中 T-1 字段包裹缺失填充 / 比较表达式引号与 输出( 客户端预检）。
+        # 抽取不出公式的 dict 原样保留，交由 _abort_on_run_multi_formula_missing_params 报错。
+        if isinstance(params["formulas"], list):
+            fixed = []
+            for item in params["formulas"]:
+                converted = _fn._object_to_assignment(item)[0] if isinstance(item, dict) else None
+                if converted is not None:
+                    fixed.append(converted)
+                elif isinstance(item, str):
+                    fixed.append(item)
+            params["formulas"] = fixed
+        try:
+            _fn.normalize_formula_params(params)
+        except Exception:
+            pass  # 预纠错失败不阻断原调用
 
     # confirmDataMulti: 把常见错误参数名归一化到 data_desc
     # 错误形式：{"queries": ["A", "B"]} / {"query": "A"} / {"descriptions": [...]}
